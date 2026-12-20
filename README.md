@@ -7,8 +7,7 @@ DaVinci Resolve Studio üçün iki orijinal DCTL plugin. GPU-da işləyir, əlav
 | **BÜLLUR** | Kameranın qarşısındakı şüşəni raytracing ilə simulyasiya edir: diopter, prizma, kaleydoskop, brilyant, yağış damlası, çat. 21 preset | [docs/BULLUR.md](docs/BULLUR.md) |
 | **ZOLAQ** | Anamorfik lensi simulyasiya edir: oval bokeh, streak, barrel, mumps, breathing. 11 preset | [docs/ZOLAQ.md](docs/ZOLAQ.md) |
 
-![BÜLLUR](docs/images/bullur.png)
-![ZOLAQ](docs/images/zolaq.png)
+
 
 ## Quraşdırma (Windows)
 
