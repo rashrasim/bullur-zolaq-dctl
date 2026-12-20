@@ -1,0 +1,911 @@
+// ============================================================================
+//  BULLUR - Optical Glass for DaVinci Resolve Studio          [Bullur 15 Rain Window]
+//  Original GPU ray tracer: real glass volumes, Snell refraction, total
+//  internal reflection, spectral dispersion and a thin-lens virtual aperture.
+//  GENERATED FILE: edit src/bullur.template.dctl and run src/build.py
+// ============================================================================
+
+DEFINE_UI_PARAMS(ui_shape, Glass Shape, DCTLUI_COMBO_BOX, 9, { SH_LENS, SH_SPLIT, SH_CYL, SH_CONE, SH_KALEIDO, SH_STRIPS, SH_WEDGE, SH_PRISM, SH_BALL, SH_PANE, SH_DIAMOND, SH_ROD, SH_CUBE, SH_TUBE }, { Round Diopter, Split Diopter, Cylinder Streak, Halo Cone, Kaleido Facets, Linear Facets, Wedge Prism, Triangle Prism, Crystal Ball, Beveled Pane, Brilliant Diamond, Crystal Rod, Glass Cube, Glass Tube })
+DEFINE_UI_PARAMS(ui_size, Size, DCTLUI_SLIDER_FLOAT, 2.2, 0.05, 4.0, 0.01)
+DEFINE_UI_PARAMS(ui_thick, Thickness, DCTLUI_SLIDER_FLOAT, 0.12, 0.01, 1.5, 0.01)
+DEFINE_UI_PARAMS(ui_curve, Curvature, DCTLUI_SLIDER_FLOAT, 0.02, -0.95, 0.95, 0.01)
+DEFINE_UI_PARAMS(ui_facets, Facet Count, DCTLUI_SLIDER_INT, 6, 2, 8, 1)
+DEFINE_UI_PARAMS(ui_core, Facet Core, DCTLUI_SLIDER_FLOAT, 0.95, 0.0, 0.9, 0.01)
+DEFINE_UI_PARAMS(ui_hole, Center Hole, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 0.95, 0.01)
+
+DEFINE_UI_PARAMS(ui_posX, Position X, DCTLUI_SLIDER_FLOAT, 0.0, -2.5, 2.5, 0.005)
+DEFINE_UI_PARAMS(ui_posY, Position Y, DCTLUI_SLIDER_FLOAT, 0.0, -2.5, 2.5, 0.005)
+DEFINE_UI_PARAMS(ui_dist, Glass Distance, DCTLUI_SLIDER_FLOAT, 1.2, 0.5, 6.0, 0.01)
+DEFINE_UI_PARAMS(ui_tiltX, Tilt X, DCTLUI_SLIDER_FLOAT, 0.0, -180.0, 180.0, 0.5)
+DEFINE_UI_PARAMS(ui_tiltY, Tilt Y, DCTLUI_SLIDER_FLOAT, 0.0, -180.0, 180.0, 0.5)
+DEFINE_UI_PARAMS(ui_roll, Roll, DCTLUI_SLIDER_FLOAT, 0.0, -180.0, 180.0, 0.5)
+
+DEFINE_UI_PARAMS(ui_mat, Glass Material, DCTLUI_COMBO_BOX, 5, { MT_CUSTOM, MT_CROWN, MT_FLINT, MT_SILICA, MT_ACRYLIC, MT_WATER, MT_SAPPHIRE, MT_DIAMOND }, { Custom IOR, Crown Glass BK7, Dense Flint SF11, Fused Silica, Acrylic, Water, Sapphire, Diamond })
+DEFINE_UI_PARAMS(ui_ior, Strength IOR, DCTLUI_SLIDER_FLOAT, 1.5, 1.0, 2.6, 0.005)
+DEFINE_UI_PARAMS(ui_disp, Chromatic Aberration, DCTLUI_SLIDER_FLOAT, 0.15, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_fstop, F Stop, DCTLUI_SLIDER_FLOAT, 11.0, 0.7, 32.0, 0.1)
+DEFINE_UI_PARAMS(ui_blades, Aperture Blades, DCTLUI_SLIDER_INT, 0, 0, 11, 1)
+DEFINE_UI_PARAMS(ui_squeeze, Anamorphic Bokeh, DCTLUI_SLIDER_FLOAT, 1.0, 1.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_focus, Focus Shift, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_frost, Frost, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_smudge, Smudges, DCTLUI_SLIDER_FLOAT, 0.25, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_film, Iridescent Coating, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_filmNm, Coating Thickness nm, DCTLUI_SLIDER_FLOAT, 420.0, 80.0, 1200.0, 1.0)
+DEFINE_UI_PARAMS(ui_ghost, Internal Ghosts, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 10.0, 0.05)
+DEFINE_UI_PARAMS(ui_boost, Highlight Boost, DCTLUI_SLIDER_FLOAT, 0.3, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_thresh, Highlight Threshold, DCTLUI_SLIDER_FLOAT, 0.6, 0.0, 4.0, 0.01)
+DEFINE_UI_PARAMS(ui_tint, Glass Tint, DCTLUI_COLOR_PICKER, 1.0f, 1.0f, 1.0f)
+
+DEFINE_UI_PARAMS(ui_pattern, Surface Pattern, DCTLUI_COMBO_BOX, 3, { PT_NONE, PT_RIBS, PT_LIQUID, PT_RAIN, PT_CRACK, PT_HAMMER, PT_RINGS }, { Smooth, Ribbed, Liquid, Rain Drops, Cracked, Hammered, Fresnel Rings })
+DEFINE_UI_PARAMS(ui_patAmt, Pattern Amount, DCTLUI_SLIDER_FLOAT, 0.8, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_patNum, Pattern Scale, DCTLUI_SLIDER_FLOAT, 11.0, 1.0, 40.0, 0.5)
+
+DEFINE_UI_PARAMS(ui_patMove, Pattern Motion, DCTLUI_SLIDER_FLOAT, 0.5, -2.0, 2.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_edge, Beyond Frame, DCTLUI_COMBO_BOX, 0, { ED_MIRROR, ED_REPEAT, ED_STRETCH, ED_BLACK }, { Mirror, Repeat, Stretch, Black })
+DEFINE_UI_PARAMS(ui_edgeSoft, Beyond Frame Blur, DCTLUI_SLIDER_FLOAT, 0.3, 0.0, 2.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_refl, Reflection Source, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 5.0, 0.05)
+DEFINE_UI_PARAMS(ui_light, Light Power, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 10.0, 0.05)
+DEFINE_UI_PARAMS(ui_lightH, Light Angle H, DCTLUI_SLIDER_FLOAT, 35.0, -90.0, 90.0, 1.0)
+DEFINE_UI_PARAMS(ui_lightV, Light Angle V, DCTLUI_SLIDER_FLOAT, 30.0, -90.0, 90.0, 1.0)
+DEFINE_UI_PARAMS(ui_lightS, Light Size, DCTLUI_SLIDER_FLOAT, 0.25, 0.02, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_lightC, Light Color, DCTLUI_COLOR_PICKER, 1.0f, 0.95f, 0.88f)
+
+DEFINE_UI_PARAMS(ui_anim, Animation, DCTLUI_COMBO_BOX, 0, { AN_OFF, AN_HAND, AN_SPIN, AN_SWING, AN_SLIDE, AN_TUMBLE }, { Off, Handheld Drift, Spin, Swing, Slide Across, Tumble })
+DEFINE_UI_PARAMS(ui_animAmt, Animation Amount, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_animSpd, Animation Speed, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 5.0, 0.01)
+DEFINE_UI_PARAMS(ui_animOfs, Animation Offset, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 60.0, 0.1)
+
+DEFINE_UI_PARAMS(ui_shutter, Motion Blur, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 2.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_mist, Mist Diffusion, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_mistR, Mist Radius, DCTLUI_SLIDER_FLOAT, 0.35, 0.02, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_space, Input Gamma, DCTLUI_COMBO_BOX, 0, { CS_REC709, CS_SRGB, CS_LINEAR, CS_DI, CS_ACESCCT, CS_LOGC3, CS_LOGC4, CS_SLOG3, CS_VLOG, CS_LOG3G10 }, { Rec709 Gamma 2.4, sRGB, Linear, DaVinci Intermediate, ACEScct, ARRI LogC3, ARRI LogC4, Sony SLog3, Panasonic VLog, RED Log3G10 })
+DEFINE_UI_PARAMS(ui_quality, Quality, DCTLUI_COMBO_BOX, 1, { QL_DRAFT, QL_STANDARD, QL_HIGH, QL_FINAL }, { Draft, Standard, High, Final Render })
+DEFINE_UI_PARAMS(ui_mix, Mix, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_view, View, DCTLUI_COMBO_BOX, 0, { VW_RESULT, VW_GUIDE, VW_MASK }, { Result, Placement Guide, Glass Mask })
+
+#ifdef DEVICE_IS_METAL
+#define GPTR thread
+#else
+#define GPTR
+#endif
+
+#define G_PI      3.14159265f
+#define G_TAN     0.4f      // tan of half the vertical field of view
+#define G_SCENE   8.0f      // distance of the picture plane
+#define G_MAXQ    20
+#define G_BOUNCES 10
+#define G_FAR     1.0e20f
+
+// ---------------------------------------------------------------- vectors ---
+__DEVICE__ float3 g_add(float3 a, float3 b) { return make_float3(a.x + b.x, a.y + b.y, a.z + b.z); }
+__DEVICE__ float3 g_sub(float3 a, float3 b) { return make_float3(a.x - b.x, a.y - b.y, a.z - b.z); }
+__DEVICE__ float3 g_mul(float3 a, float3 b) { return make_float3(a.x * b.x, a.y * b.y, a.z * b.z); }
+__DEVICE__ float3 g_scl(float3 a, float s) { return make_float3(a.x * s, a.y * s, a.z * s); }
+__DEVICE__ float3 g_mad(float3 a, float3 b, float s) { return make_float3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s); }
+__DEVICE__ float g_dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+__DEVICE__ float3 g_norm(float3 a) { return g_scl(a, 1.0f / _sqrtf(_fmaxf(g_dot(a, a), 1.0e-20f))); }
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+typedef struct { float3 x, y, z; } GBasis;    // columns: local axes in world space
+__DEVICE__ float3 g_toWorld(GBasis b, float3 v)
+{
+    return make_float3(b.x.x * v.x + b.y.x * v.y + b.z.x * v.z,
+                       b.x.y * v.x + b.y.y * v.y + b.z.y * v.z,
+                       b.x.z * v.x + b.y.z * v.y + b.z.z * v.z);
+}
+__DEVICE__ float3 g_toLocal(GBasis b, float3 v) { return make_float3(g_dot(b.x, v), g_dot(b.y, v), g_dot(b.z, v)); }
+
+__DEVICE__ GBasis g_basis(float tiltX, float tiltY, float roll)
+{
+    float a = tiltX * G_PI / 180.0f, b = tiltY * G_PI / 180.0f, c = roll * G_PI / 180.0f;
+    float sa = _sinf(a), ca = _cosf(a), sb = _sinf(b), cb = _cosf(b), sc = _sinf(c), cc = _cosf(c);
+    GBasis r;                                  // Ry * Rx * Rz
+    r.x = make_float3(cb * cc + sb * sa * sc, ca * sc, -sb * cc + cb * sa * sc);
+    r.y = make_float3(-cb * sc + sb * sa * cc, ca * cc, sb * sc + cb * sa * cc);
+    r.z = make_float3(sb * ca, -sa, cb * ca);
+    return r;
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return make_float3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return make_float3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+// --------------------------------------------------------- glass geometry ---
+// A glass solid is the intersection of up to 20 quadrics
+//     f(p) = a x^2 + b y^2 + c z^2 + g x + h y + k z + d  <= 0
+// which covers planes, convex and concave spheres, cylinders and cones.
+typedef struct { float a, b, c, g, h, k, d; int front; } GQuad;
+typedef struct { GQuad q[G_MAXQ]; int n; int convex; float bound; } GSolid;
+
+__DEVICE__ GQuad g_quad(float a, float b, float c, float g, float h, float k, float d, int front)
+{
+    GQuad q;
+    q.a = a; q.b = b; q.c = c; q.g = g; q.h = h; q.k = k; q.d = d; q.front = front;
+    return q;
+}
+__DEVICE__ float g_f(GPTR const GQuad* q, float3 p)
+{
+    return p.x * (q->a * p.x + q->g) + p.y * (q->b * p.y + q->h) + p.z * (q->c * p.z + q->k) + q->d;
+}
+__DEVICE__ float3 g_grad(GPTR const GQuad* q, float3 p)
+{
+    return g_norm(make_float3(2.0f * q->a * p.x + q->g, 2.0f * q->b * p.y + q->h, 2.0f * q->c * p.z + q->k));
+}
+
+__DEVICE__ void g_push(GPTR GSolid* s, GQuad q)
+{
+    if (s->n < G_MAXQ) { s->q[s->n] = q; s->n = s->n + 1; }
+}
+__DEVICE__ void g_plane(GPTR GSolid* s, float g, float h, float k, float d, int front)
+{
+    g_push(s, g_quad(0.0f, 0.0f, 0.0f, g, h, k, d, front));
+}
+// Curved face with signed curvature: dir = -1 faces the camera, +1 faces the scene.
+__DEVICE__ void g_face(GPTR GSolid* s, float curv, float v, float dir, float useY)
+{
+    float w = -v;                              // distance of the vertex from the centre plane
+    g_push(s, g_quad(0.5f * curv, 0.5f * curv * useY, 0.5f * curv, 0.0f, 0.0f,
+                     dir * (1.0f - w * curv), 0.5f * w * w * curv - w, dir < 0.0f ? 1 : 0));
+}
+
+__DEVICE__ GSolid g_build(int shape, float thick, float curve, int facets, float core, float hole)
+{
+    GSolid s;
+    s.n = 0;
+    float half_e = 0.5f * thick;
+    float ac = _fminf(_fabs(curve), 0.95f);
+    float sag = ac > 1.0e-4f ? (1.0f - _sqrtf(1.0f - ac * ac)) / ac : 0.0f;
+    float zext = half_e;
+    int rim = 1;
+
+    if (shape == SH_LENS || shape == SH_SPLIT || shape == SH_CYL)
+    {
+        float useY = shape == SH_CYL ? 0.0f : 1.0f;
+        float v = curve >= 0.0f ? -(half_e + sag) : -half_e;
+        g_face(&s, curve, v, -1.0f, useY);
+        g_face(&s, curve, v, 1.0f, useY);
+        zext = half_e + sag;
+        if (curve < 0.0f)
+        {
+            g_plane(&s, 0.0f, 0.0f, -1.0f, -zext, 1);
+            g_plane(&s, 0.0f, 0.0f, 1.0f, -zext, 0);
+        }
+        if (shape == SH_SPLIT) g_plane(&s, 1.0f, 0.0f, 0.0f, 0.0f, 0);
+    }
+    else if (shape == SH_CONE)
+    {
+        float m = _fmaxf(ac, 0.01f);
+        float za = -(half_e + m);
+        g_push(&s, g_quad(m, m, -1.0f / m, 0.0f, 0.0f, 2.0f * za / m, -za * za / m, 1));
+        g_plane(&s, 0.0f, 0.0f, -1.0f, za, 1);
+        g_plane(&s, 0.0f, 0.0f, 1.0f, -half_e, 0);
+        zext = half_e + m;
+    }
+    else if (shape == SH_KALEIDO)
+    {
+        for (int i = 0; i < facets; i++)
+        {
+            float ph = 2.0f * G_PI * ((float)i + 0.5f) / (float)facets;
+            g_plane(&s, ac * _cosf(ph), ac * _sinf(ph), -1.0f, -ac - half_e, 1);
+        }
+        g_plane(&s, 0.0f, 0.0f, -1.0f, -half_e - ac * (1.0f - core), 1);
+        g_plane(&s, 0.0f, 0.0f, 1.0f, -half_e, 0);
+        zext = half_e + ac;
+    }
+    else if (shape == SH_STRIPS)
+    {
+        float m = _fmaxf(ac, 0.05f);
+        float sg = (1.0f - _sqrtf(1.0f - m * m)) / m;
+        float R = 1.0f / m;
+        float z0 = R - (half_e + sg);
+        float amax = _asinf(m * 0.85f);
+        for (int i = 0; i < facets; i++)
+        {
+            float an = amax * (2.0f * (float)i / (float)(facets - 1) - 1.0f);
+            g_plane(&s, _sinf(an), 0.0f, -_cosf(an), z0 * _cosf(an) - R, 1);
+        }
+        g_plane(&s, 0.0f, 0.0f, 1.0f, -half_e, 0);
+        zext = half_e + sg + 0.3f;
+    }
+    else if (shape == SH_WEDGE)
+    {
+        g_plane(&s, curve, 0.0f, -1.0f, -ac - half_e, 1);
+        g_plane(&s, 0.0f, 0.0f, 1.0f, -half_e, 0);
+        zext = half_e + 2.0f * ac;
+    }
+    else if (shape == SH_PRISM)
+    {
+        rim = 0;                               // equilateral bar, axis along Y
+        g_plane(&s, 0.8660254f, 0.0f, -0.5f, -0.45f, 1);
+        g_plane(&s, -0.8660254f, 0.0f, -0.5f, -0.45f, 1);
+        g_plane(&s, 0.0f, 0.0f, 1.0f, -0.45f, 0);
+        g_plane(&s, 0.0f, 1.0f, 0.0f, -1.6f, 0);
+        g_plane(&s, 0.0f, -1.0f, 0.0f, -1.6f, 0);
+        zext = 1.6f;
+    }
+    else if (shape == SH_DIAMOND)
+    {
+        // round brilliant: 34.5 degree crown, 40.75 degree pavilion, table towards the camera
+        for (int i = 0; i < 8; i++)
+        {
+            float ph = 0.25f * G_PI * (float)i;
+            float cp = _cosf(ph), sp = _sinf(ph);
+            float cq = _cosf(ph + 0.125f * G_PI), sq = _sinf(ph + 0.125f * G_PI);
+            g_plane(&s, 0.6873f * cp, 0.6873f * sp, -1.0f, -0.6873f - 0.04f, 1);
+            g_plane(&s, 0.8617f * cq, 0.8617f * sq, 1.0f, -0.8617f - 0.04f, 0);
+        }
+        g_plane(&s, 0.0f, 0.0f, -1.0f, -0.04f - 0.6873f * (1.0f - _clampf(core, 0.2f, 0.8f)), 1);
+        zext = 0.91f;
+    }
+    else if (shape == SH_ROD)
+    {
+        rim = 0;                               // regular prism with Facet Count sides, axis along Y
+        int m = max(3, facets);
+        for (int i = 0; i < m; i++)
+        {
+            float ph = 2.0f * G_PI * ((float)i + 0.5f) / (float)m;
+            g_plane(&s, _sinf(ph), 0.0f, -_cosf(ph), -0.45f, _cosf(ph) > 0.0f ? 1 : 0);
+        }
+        g_plane(&s, 0.0f, 1.0f, 0.0f, -1.6f, 0);
+        g_plane(&s, 0.0f, -1.0f, 0.0f, -1.6f, 0);
+        zext = 1.6f;
+    }
+    else if (shape == SH_CUBE)
+    {
+        rim = 0;
+        g_plane(&s, 1.0f, 0.0f, 0.0f, -0.7f, 0);
+        g_plane(&s, -1.0f, 0.0f, 0.0f, -0.7f, 0);
+        g_plane(&s, 0.0f, 1.0f, 0.0f, -0.7f, 0);
+        g_plane(&s, 0.0f, -1.0f, 0.0f, -0.7f, 0);
+        g_plane(&s, 0.0f, 0.0f, 1.0f, -0.7f, 0);
+        g_plane(&s, 0.0f, 0.0f, -1.0f, -0.7f, 1);
+        zext = 0.8f;
+    }
+    else if (shape == SH_TUBE)
+    {
+        rim = 0;                               // cylinder along Y, Facet Core is the bore
+        g_push(&s, g_quad(1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, -0.25f, 1));
+        float bore = 0.5f * core;
+        if (bore > 0.01f) g_push(&s, g_quad(-0.5f / bore, 0.0f, -0.5f / bore, 0.0f, 0.0f, 0.0f, 0.5f * bore, 0));
+        g_plane(&s, 0.0f, 1.0f, 0.0f, -1.6f, 0);
+        g_plane(&s, 0.0f, -1.0f, 0.0f, -1.6f, 0);
+        zext = 1.4f;
+    }
+    else if (shape == SH_BALL)
+    {
+        rim = 0;
+        g_push(&s, g_quad(0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, -0.5f, 1));
+        zext = 0.2f;
+    }
+    else
+    {
+        rim = 0;                               // rectangular pane with four bevels
+        float m = _fmaxf(ac, 0.01f);
+        float bw = 1.0f - core;                // bevel width
+        g_plane(&s, 1.0f, 0.0f, 0.0f, -1.5f, 0);
+        g_plane(&s, -1.0f, 0.0f, 0.0f, -1.5f, 0);
+        g_plane(&s, 0.0f, 1.0f, 0.0f, -1.0f, 0);
+        g_plane(&s, 0.0f, -1.0f, 0.0f, -1.0f, 0);
+        g_plane(&s, m, 0.0f, -1.0f, -m * 1.5f - half_e, 1);
+        g_plane(&s, -m, 0.0f, -1.0f, -m * 1.5f - half_e, 1);
+        g_plane(&s, 0.0f, m, -1.0f, -m - half_e, 1);
+        g_plane(&s, 0.0f, -m, -1.0f, -m - half_e, 1);
+        g_plane(&s, 0.0f, 0.0f, -1.0f, -half_e - m * bw, 1);
+        g_plane(&s, 0.0f, 0.0f, 1.0f, -half_e, 0);
+        zext = half_e + m * bw + 0.9f;
+    }
+
+    if (rim) g_push(&s, g_quad(0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, -0.5f, 0));
+    if (hole > 0.005f) g_push(&s, g_quad(-0.5f / hole, -0.5f / hole, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f * hole, 0));
+    s.convex = (hole > 0.005f || shape == SH_CONE || (shape == SH_TUBE && core > 0.02f) || (curve < 0.0f && (shape == SH_LENS || shape == SH_SPLIT || shape == SH_CYL))) ? 0 : 1;
+    s.bound = _sqrtf(1.0f + zext * zext);
+    return s;
+}
+
+// Both crossings of one quadric (x, y); G_FAR when there is none.
+__DEVICE__ float2 g_roots(GPTR const GQuad* q, float3 o, float3 d)
+{
+    float A = q->a * d.x * d.x + q->b * d.y * d.y + q->c * d.z * d.z;
+    float B = 2.0f * (q->a * o.x * d.x + q->b * o.y * d.y + q->c * o.z * d.z) + q->g * d.x + q->h * d.y + q->k * d.z;
+    float C = g_f(q, o);
+    if (_fabs(A) < 1.0e-7f)
+    {
+        if (_fabs(B) < 1.0e-9f) return make_float2(G_FAR, G_FAR);
+        return make_float2(-C / B, G_FAR);
+    }
+    float D = B * B - 4.0f * A * C;
+    if (D <= 0.0f) return make_float2(G_FAR, G_FAR);
+    float w = -0.5f * (B + _copysignf(_sqrtf(D), B));
+    return make_float2(w / A, _fabs(w) > 1.0e-12f ? C / w : G_FAR);
+}
+__DEVICE__ float g_slope(GPTR const GQuad* q, float3 p, float3 d)
+{
+    return (2.0f * q->a * p.x + q->g) * d.x + (2.0f * q->b * p.y + q->h) * d.y + (2.0f * q->c * p.z + q->k) * d.z;
+}
+
+typedef struct { float t; int id; } GHit;
+
+// Leaving the solid = leaving any one of its members, so this is exact for
+// concave faces and holes as well.
+__DEVICE__ GHit g_exit(GPTR const GSolid* s, float3 o, float3 d)
+{
+    GHit h;
+    h.t = G_FAR; h.id = -1;
+    for (int i = 0; i < s->n; i++)
+    {
+        float2 r = g_roots(&s->q[i], o, d);
+        if (r.x > 1.0e-4f && r.x < h.t && g_slope(&s->q[i], g_mad(o, d, r.x), d) > 0.0f) { h.t = r.x; h.id = i; }
+        if (r.y > 1.0e-4f && r.y < h.t && g_slope(&s->q[i], g_mad(o, d, r.y), d) > 0.0f) { h.t = r.y; h.id = i; }
+    }
+    return h;
+}
+__DEVICE__ GHit g_enter(GPTR const GSolid* s, float3 o, float3 d)
+{
+    GHit h;
+    h.t = G_FAR; h.id = -1;
+    float b = g_dot(o, d);
+    if (b * b - (g_dot(o, o) - s->bound * s->bound) < 0.0f) return h;
+    if (s->convex)                              // one interval per member: latest way in, earliest way out
+    {
+        float tin = -G_FAR, tout = G_FAR;
+        int id = -1;
+        for (int i = 0; i < s->n; i++)
+        {
+            float2 r = g_roots(&s->q[i], o, d);
+            if (r.x >= G_FAR && r.y >= G_FAR)
+            {
+                if (g_f(&s->q[i], o) > 0.0f) return h;
+                continue;
+            }
+            float t0 = _fminf(r.x, r.y), t1 = _fmaxf(r.x, r.y);
+            if (t1 >= G_FAR)                    // plane: a single crossing
+            {
+                if (g_slope(&s->q[i], o, d) > 0.0f) { t1 = t0; t0 = -G_FAR; }
+            }
+            if (t0 > tin) { tin = t0; id = i; }
+            tout = _fminf(tout, t1);
+            if (tin >= tout) return h;
+        }
+        if (tin > 1.0e-4f && id >= 0) { h.t = tin; h.id = id; }
+        return h;
+    }
+    for (int i = 0; i < s->n; i++)
+    {
+        float2 r = g_roots(&s->q[i], o, d);
+        for (int k = 0; k < 2; k++)
+        {
+            float t = k == 0 ? r.x : r.y;
+            if (t <= 1.0e-4f || t >= h.t) continue;
+            float3 p = g_mad(o, d, t);
+            if (g_slope(&s->q[i], p, d) >= 0.0f) continue;
+            int ok = 1;
+            for (int j = 0; j < s->n && ok; j++)
+                if (j != i && g_f(&s->q[j], p) > 1.0e-5f) ok = 0;
+            if (ok) { h.t = t; h.id = i; }
+        }
+    }
+    return h;
+}
+
+// Everything the tracer needs that comes from the user interface.
+typedef struct
+{
+    int W, H, space, edge, pattern;
+    float edgeSoft, boost, thresh, refl, light, lightCos0, lightCos1, patAmt, patNum, patTime, frost, smudge, film, filmNm, ghost, size;
+    float3 lightDir, lightCol, tintLog, pos;
+    GBasis basis;
+} GEnv;
+
+// ----------------------------------------------------------- picture plane ---
+__DEVICE__ float g_fold(float x, float n, int mode)   // x in pixel edges 0..n
+{
+    if (mode == ED_REPEAT) return x - n * _floorf(x / n);
+    if (mode == ED_MIRROR)
+    {
+        float m = x - 2.0f * n * _floorf(x / (2.0f * n));
+        return m > n ? 2.0f * n - m : m;
+    }
+    return _clampf(x, 0.0f, n);
+}
+
+// u, v: picture plane, v in [-1, 1] over the frame height. Returns linear light.
+__DEVICE__ float3 g_picture(GEnv e, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB, float u, float v, float j1, float j2)
+{
+    float hh = 0.5f * (float)e.H, hw = 0.5f * (float)e.W;
+    float asp = hw / hh;
+    float ox = _fmaxf(_fabs(u) - asp, 0.0f), oy = _fmaxf(_fabs(v) - 1.0f, 0.0f);
+    float outside = _sqrtf(ox * ox + oy * oy);
+    if (outside > 0.0f)
+    {
+        if (e.edge == ED_BLACK) return make_float3(0.0f, 0.0f, 0.0f);
+        float len = _sqrtf(u * u + v * v);
+        float lim = 2.5f * asp;
+        if (len > lim)                          // compress extreme angles instead of aliasing
+        {
+            float k = (lim + _logf(1.0f + len - lim)) / len;
+            u *= k; v *= k;
+        }
+        float r = e.edgeSoft * _fminf(outside, 1.0f) * 0.5f * _sqrtf(j1);
+        u += r * _cosf(2.0f * G_PI * j2);
+        v += r * _sinf(2.0f * G_PI * j2);
+    }
+    float x = g_fold(hw + u * hh, (float)e.W, e.edge) - 0.5f;
+    float y = g_fold(hh - v * hh, (float)e.H, e.edge) - 0.5f;
+    float fx = _floorf(x), fy = _floorf(y);
+    float ax = x - fx, ay = y - fy;
+    int x0 = max(0, min((int)fx, e.W - 1)), x1 = max(0, min((int)fx + 1, e.W - 1));
+    int y0 = max(0, min((int)fy, e.H - 1)), y1 = max(0, min((int)fy + 1, e.H - 1));
+    float w00 = (1.0f - ax) * (1.0f - ay), w10 = ax * (1.0f - ay), w01 = (1.0f - ax) * ay, w11 = ax * ay;
+    float3 c;
+    c.x = _tex2D(tR, x0, y0) * w00 + _tex2D(tR, x1, y0) * w10 + _tex2D(tR, x0, y1) * w01 + _tex2D(tR, x1, y1) * w11;
+    c.y = _tex2D(tG, x0, y0) * w00 + _tex2D(tG, x1, y0) * w10 + _tex2D(tG, x0, y1) * w01 + _tex2D(tG, x1, y1) * w11;
+    c.z = _tex2D(tB, x0, y0) * w00 + _tex2D(tB, x1, y0) * w10 + _tex2D(tB, x0, y1) * w01 + _tex2D(tB, x1, y1) * w11;
+    return g_toLin(c, e.space);
+}
+
+// What a ray sees after it leaves the glass (world space).
+__DEVICE__ float3 g_world(GEnv e, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB, float3 p, float3 d, float j1, float j2)
+{
+    float gain = 1.0f;
+    float3 c = make_float3(0.0f, 0.0f, 0.0f);
+    float dz = d.z;
+    if (d.z < 0.0f)                             // looking back past the camera
+    {
+        gain = e.refl * 0.5f;
+        dz = -d.z;
+        if (e.light > 0.0f)
+            c = g_scl(e.lightCol, e.light * 10.0f * g_smooth(e.lightCos0, e.lightCos1, g_dot(d, e.lightDir)));
+    }
+    if (gain > 0.0f)
+    {
+        float t = (G_SCENE - p.z) / _fmaxf(dz, 0.08f);
+        float u = (p.x + d.x * t) / (G_SCENE * G_TAN), v = (p.y + d.y * t) / (G_SCENE * G_TAN);
+        c = g_mad(c, g_picture(e, tR, tG, tB, u, v, j1, j2), gain);
+    }
+    return c;
+}
+
+// ------------------------------------------------------------ light paths ---
+__DEVICE__ float g_fresnel(float cosi, float n1, float n2)
+{
+    float g2 = n2 * n2 / (n1 * n1) - 1.0f + cosi * cosi;
+    if (g2 <= 0.0f) return 1.0f;                // total internal reflection
+    float g = _sqrtf(g2);
+    float rs = (cosi * n1 - g * n1) / (cosi * n1 + g * n1);
+    float q = n2 / n1;
+    float rp = (g - q * q * cosi) / (g + q * q * cosi);
+    return 0.5f * (rs * rs + rp * rp);
+}
+__DEVICE__ float3 g_refract(float3 d, float3 n, float cosi, float eta)
+{
+    float k = 1.0f - eta * eta * (1.0f - cosi * cosi);
+    return g_norm(g_mad(g_scl(d, eta), n, eta * cosi - _sqrtf(_fmaxf(k, 0.0f))));
+}
+
+// Cellular noise: x, y = offset from the nearest cell centre, z = cell id in [0, 1).
+__DEVICE__ float3 g_cell(float x, float y, int seed)
+{
+    int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    float3 best = make_float3(0.0f, 0.0f, 0.0f);
+    float bd = G_FAR;
+    for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++)
+        {
+            float cx = (float)(ix + i) + 0.1f + 0.8f * g_rand(ix + i, iy + j, seed, 11);
+            float cy = (float)(iy + j) + 0.1f + 0.8f * g_rand(ix + i, iy + j, seed, 12);
+            float dx = x - cx, dy = y - cy, dd = dx * dx + dy * dy;
+            if (dd < bd) { bd = dd; best = make_float3(dx, dy, g_rand(ix + i, iy + j, seed, 13)); }
+        }
+    return best;
+}
+__DEVICE__ float g_noise(float x, float y, int seed)
+{
+    float fx = _floorf(x), fy = _floorf(y);
+    int ix = (int)fx, iy = (int)fy;
+    float ax = x - fx, ay = y - fy;
+    ax = ax * ax * (3.0f - 2.0f * ax);
+    ay = ay * ay * (3.0f - 2.0f * ay);
+    return _mix(_mix(g_rand(ix, iy, seed, 21), g_rand(ix + 1, iy, seed, 21), ax),
+                _mix(g_rand(ix, iy + 1, seed, 21), g_rand(ix + 1, iy + 1, seed, 21), ax), ay);
+}
+// Water beads on the glass: one layer of round caps, one random bead per grid cell.
+__DEVICE__ float2 g_beads(float x, float y, float fall, int seed)
+{
+    float col = _floorf(x);
+    y += fall * (0.4f + 1.2f * g_rand((int)col, 0, seed, 31));      // every column runs at its own speed
+    float row = _floorf(y);
+    float r = 0.12f + 0.30f * g_rand((int)col, (int)row, seed, 32);
+    float dx = x - col - r - (1.0f - 2.0f * r) * g_rand((int)col, (int)row, seed, 33);
+    float dy = (y - row - r - (1.0f - 2.0f * r) * g_rand((int)col, (int)row, seed, 34));
+    float q = (dx * dx + dy * dy) / (r * r);
+    if (q >= 1.0f || g_rand((int)col, (int)row, seed, 35) < 0.25f) return make_float2(0.0f, 0.0f);
+    float k = 1.0f / (r * _sqrtf(1.3f - q));
+    return make_float2(dx * k, dy * k);
+}
+
+__DEVICE__ float3 g_surface(GEnv e, GPTR const GQuad* q, float3 p, float3 n, float r1, float r2)
+{
+    if (q->front && e.pattern != PT_NONE)
+    {
+        float sx = 0.0f, sy = 0.0f;
+        if (e.pattern == PT_RIBS) sx = 2.0f * g_frac(p.x * e.patNum * 0.5f - e.patTime * 0.3f) - 1.0f;
+        else if (e.pattern == PT_RAIN)
+        {
+            float f = e.patNum * 0.35f;
+            float2 a = g_beads(p.x * f, p.y * f, e.patTime * 0.6f, 5);
+            if (a.x == 0.0f && a.y == 0.0f) a = g_beads(p.x * f * 2.3f + 7.3f, p.y * f * 2.3f, e.patTime * 0.15f, 6);
+            sx = a.x; sy = a.y;
+        }
+        else if (e.pattern == PT_CRACK)
+        {
+            float3 c = g_cell(p.x * e.patNum * 0.3f, p.y * e.patNum * 0.3f + e.patTime * 0.1f, 7);
+            float an = 2.0f * G_PI * c.z;
+            sx = 0.6f * _cosf(an); sy = 0.6f * _sinf(an);
+        }
+        else if (e.pattern == PT_HAMMER)
+        {
+            float3 c = g_cell(p.x * e.patNum * 0.4f, p.y * e.patNum * 0.4f + e.patTime * 0.1f, 8);
+            sx = -1.2f * c.x; sy = -1.2f * c.y;
+        }
+        else if (e.pattern == PT_RINGS)
+        {
+            float rr = _sqrtf(p.x * p.x + p.y * p.y) + 1.0e-5f;
+            float w = 2.0f * g_frac(rr * e.patNum * 0.5f - e.patTime * 0.3f) - 1.0f;
+            sx = w * p.x / rr; sy = w * p.y / rr;
+        }
+        else
+        {
+            float f = e.patNum * 0.6f;
+            sx = _sinf(p.x * f + e.patTime * 1.3f + 1.7f * _sinf(p.y * f * 0.83f - e.patTime)) * 0.6f + _sinf(p.y * f * 1.9f + p.x * f * 0.7f + 2.1f) * 0.4f;
+            sy = _cosf(p.y * f * 1.1f + e.patTime * 0.9f + 1.5f * _sinf(p.x * f * 0.77f)) * 0.6f + _sinf(p.x * f * 2.1f - p.y * f * 0.5f) * 0.4f;
+        }
+        n = g_norm(make_float3(n.x + sx * e.patAmt * 0.8f, n.y + sy * e.patAmt * 0.8f, n.z));
+    }
+    float frost = e.frost;
+    if (e.smudge > 0.0f)                        // greasy patches: frost that varies over the surface
+    {
+        float m = 0.65f * g_noise(p.x * 3.0f + 5.0f, p.y * 3.0f + 5.0f, 41) + 0.35f * g_noise(p.x * 11.0f, p.y * 5.0f, 42);
+        frost = _fminf(1.0f, frost + 0.5f * e.smudge * g_smooth(0.42f, 0.75f, m));
+    }
+    if (frost > 0.0f)
+    {
+        float r = frost * frost * 0.45f * _sqrtf(-_logf(1.0f - 0.98f * r1));
+        float c = r * _cosf(2.0f * G_PI * r2), s = r * _sinf(2.0f * G_PI * r2);
+        float3 up = _fabs(n.z) < 0.9f ? make_float3(0.0f, 0.0f, 1.0f) : make_float3(1.0f, 0.0f, 0.0f);
+        float3 t = g_norm(make_float3(up.y * n.z - up.z * n.y, up.z * n.x - up.x * n.z, up.x * n.y - up.y * n.x));
+        float3 b = make_float3(n.y * t.z - n.z * t.y, n.z * t.x - n.x * t.z, n.x * t.y - n.y * t.x);
+        n = g_norm(g_add(n, g_add(g_scl(t, c), g_scl(b, s))));
+    }
+    return n;
+}
+
+// Reflectance per channel. The coating is a single interference layer (index 1.38):
+// what it reflects is removed from the transmitted light, so energy is conserved.
+__DEVICE__ float3 g_reflectance(GEnv e, float F, float cosi)
+{
+    if (e.film <= 0.0f) return make_float3(F, F, F);
+    float ct = _sqrtf(1.0f - (1.0f - cosi * cosi) / (1.38f * 1.38f));
+    float ph = 2.0f * G_PI * 1.38f * e.filmNm * ct;
+    float3 c = make_float3(0.5f - 0.5f * _cosf(2.0f * ph / 630.0f), 0.5f - 0.5f * _cosf(2.0f * ph / 532.0f), 0.5f - 0.5f * _cosf(2.0f * ph / 455.0f));
+    float k = 0.55f * e.film;
+    return make_float3(F + (1.0f - F) * k * c.x, F + (1.0f - F) * k * c.y, F + (1.0f - F) * k * c.z);
+}
+
+// Follows one wavelength through the glass. o, d are local; first hit is known.
+// A second pass follows the light reflected at the first exit (internal ghost).
+__DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB,
+                          float3 o, float3 d, GHit h, float ior, float r1, float r2, float j1, float j2)
+{
+    float3 sum = make_float3(0.0f, 0.0f, 0.0f);
+    float3 thru = make_float3(1.0f, 1.0f, 1.0f);
+    float path = 0.0f;
+    int inside = 0;
+    int ghost = 0;                              // 1: a ghost ray is stored below
+    float3 go = o, gd = d, gt = thru;
+    float gp = 0.0f;
+
+    for (int pass = 0; pass < 2; pass++)
+    {
+        if (pass == 1)
+        {
+            if (!ghost) break;
+            o = go; d = gd; thru = gt; path = gp; inside = 1;
+        }
+        for (int b = pass; b < G_BOUNCES; b++)
+        {
+            if (b > 0)
+            {
+                if (inside) h = g_exit(s, o, d);
+                else h = g_enter(s, o, d);
+                if (h.id < 0) break;
+            }
+            o = g_mad(o, d, h.t);
+            if (inside) path += h.t;
+            float3 gn = g_grad(&s->q[h.id], o);      // true outward normal
+            float3 n = gn;
+            if (inside == 0 || s->q[h.id].front) n = g_surface(e, &s->q[h.id], o, gn, r1, r2);
+            if (inside) { n = g_scl(n, -1.0f); gn = g_scl(gn, -1.0f); }
+            float cosi = -g_dot(d, n);
+            if (cosi < 0.001f) { n = gn; cosi = _fmaxf(-g_dot(d, n), 0.0f); }
+
+            float n1 = inside ? ior : 1.0f, n2 = inside ? 1.0f : ior;
+            float F = g_fresnel(cosi, n1, n2);
+            float3 rd = g_norm(g_mad(d, n, 2.0f * cosi));
+
+            if (inside && F >= 1.0f) d = rd;
+            else
+            {
+                float3 R = g_reflectance(e, F, inside ? _sqrtf(_fmaxf(1.0f - ior * ior * (1.0f - cosi * cosi), 0.0f)) : cosi);
+                if (b == 0 && (e.refl > 0.0f || e.light > 0.0f))
+                    sum = g_mul(g_world(e, tR, tG, tB, g_mad(e.pos, g_toWorld(e.basis, o), e.size), g_toWorld(e.basis, rd), j1, j2), R);
+                if (inside && pass == 0 && !ghost && e.ghost > 0.0f)
+                {
+                    ghost = 1;
+                    go = o; gd = rd; gp = path;
+                    gt = g_scl(g_mul(thru, R), e.ghost);
+                }
+                d = g_refract(d, n, cosi, n1 / n2);
+                thru = make_float3(thru.x * (1.0f - R.x), thru.y * (1.0f - R.y), thru.z * (1.0f - R.z));
+                inside = 1 - inside;
+            }
+        }
+
+        float3 c = g_world(e, tR, tG, tB, g_mad(e.pos, g_toWorld(e.basis, o), e.size), g_toWorld(e.basis, d), j1, j2);
+        float peak = _fmaxf(c.x, _fmaxf(c.y, c.z));
+        c = g_scl(g_mul(c, thru), 1.0f + 4.0f * e.boost * g_smooth(e.thresh, e.thresh + 0.5f, peak));
+        c = g_mul(c, make_float3(_expf(e.tintLog.x * path), _expf(e.tintLog.y * path), _expf(e.tintLog.z * path)));
+        sum = g_add(sum, c);
+    }
+    return sum;
+}
+
+// Smooth pseudo-random drift in [-1, 1].
+__DEVICE__ float g_drift(float t, float k)
+{
+    return 0.5f * _sinf(t * 0.83f + k * 1.7f) + 0.3f * _sinf(t * 1.91f + k * 3.1f) + 0.2f * _sinf(t * 3.37f + k * 5.3f);
+}
+
+typedef struct { float px, py, tx, ty, ro; } GPose;
+
+__DEVICE__ GPose g_pose(GPose p, int mode, float am, float tm)
+{
+    if (mode == AN_HAND)
+    {
+        p.px += 0.22f * am * g_drift(tm, 1.0f);
+        p.py += 0.18f * am * g_drift(tm, 2.0f);
+        p.tx += 16.0f * am * g_drift(tm, 3.0f);
+        p.ty += 16.0f * am * g_drift(tm, 4.0f);
+        p.ro += 12.0f * am * g_drift(tm, 5.0f);
+    }
+    else if (mode == AN_SPIN) p.ro += 90.0f * am * tm;
+    else if (mode == AN_SWING) { p.ty += 50.0f * am * _sinf(tm * 1.5f); p.px += 0.2f * am * _sinf(tm * 1.5f + 0.6f); }
+    else if (mode == AN_SLIDE) p.px += 5.0f * am * (g_frac(tm * 0.2f) - 0.5f);
+    else if (mode == AN_TUMBLE) { p.tx += 50.0f * am * tm; p.ty += 37.0f * am * tm; }
+    return p;
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
+{
+    const float3 src = make_float3(_tex2D(p_TexR, p_X, p_Y), _tex2D(p_TexG, p_X, p_Y), _tex2D(p_TexB, p_X, p_Y));
+
+    // --- animation
+    GPose rest;
+    rest.px = ui_posX; rest.py = ui_posY; rest.tx = ui_tiltX; rest.ty = ui_tiltY; rest.ro = ui_roll;
+    const float sec = (float)TIMELINE_FRAME_INDEX / 24.0f;
+    const float tm = sec * ui_animSpd + ui_animOfs;
+    const float open = ui_anim == AN_OFF ? 0.0f : ui_shutter / 24.0f * ui_animSpd;    // shutter in animation time
+    const GPose pose = g_pose(rest, ui_anim, ui_animAmt, tm);
+
+    // --- camera: thin lens at the origin looking along +Z
+    const float hh = 0.5f * (float)p_Height;
+    const float u = ((float)p_X + 0.5f - 0.5f * (float)p_Width) / hh;
+    const float v = (0.5f * (float)p_Height - (float)p_Y - 0.5f) / hh;
+    const float lens = 0.14f / ui_fstop;
+    const float focusZ = 1.0f / _mix(1.0f / G_SCENE, 1.0f / ui_dist, ui_focus);
+    const float3 aim = make_float3(u * G_TAN * focusZ, v * G_TAN * focusZ, focusZ);
+
+    // --- glass placement. Position is in frame heights at unit distance.
+    GEnv e;
+    e.W = p_Width; e.H = p_Height; e.space = ui_space; e.edge = ui_edge; e.pattern = ui_pattern;
+    e.size = ui_size * G_TAN;
+    e.pos = make_float3(pose.px * G_TAN * ui_dist, pose.py * G_TAN * ui_dist, ui_dist);
+    e.basis = g_basis(pose.tx, pose.ty, pose.ro);
+
+    const GSolid solid = g_build(ui_shape, ui_thick, ui_curve, ui_facets, ui_core, ui_hole);
+
+    // --- pixels that cannot see the glass stay bit-exact
+    const float reach = solid.bound * e.size + lens;
+    const float3 cdir = g_norm(aim);
+    int miss = 1;
+    for (int i = -1; i <= 1; i++)               // shutter open, middle, close
+    {
+        if (i != 0 && open <= 0.0f) continue;
+        const GPose q = g_pose(rest, ui_anim, ui_animAmt, tm + 0.5f * (float)i * open);
+        const float3 c = make_float3(q.px * G_TAN * ui_dist, q.py * G_TAN * ui_dist, ui_dist);
+        const float along = g_dot(c, cdir);
+        const float rr = reach + (open > 0.0f ? 0.1f * open * ui_animAmt * ui_dist : 0.0f);
+        if (g_dot(c, c) - along * along <= rr * rr) miss = 0;
+    }
+    if (miss && ((ui_focus <= 0.0f && ui_mist <= 0.0f) || ui_view != VW_RESULT))
+    {
+        if (ui_view == VW_MASK) return make_float3(0.0f, 0.0f, 0.0f);
+        return src;
+    }
+
+    e.edgeSoft = ui_edgeSoft; e.boost = ui_boost; e.thresh = ui_thresh; e.refl = ui_refl; e.light = ui_light;
+    e.patAmt = ui_patAmt; e.patNum = ui_patNum; e.frost = ui_frost;
+    e.patTime = sec * ui_patMove; e.smudge = ui_smudge; e.film = ui_film; e.filmNm = ui_filmNm; e.ghost = ui_ghost;
+
+    // --- glass: index and red-to-blue index spread. Real glasses use their Abbe number;
+    //     Chromatic Aberration 0.1 is then the physical amount and 1.0 is ten times that.
+    float nd = ui_ior, spread = ui_disp * 0.35f * (ui_ior - 1.0f);
+    if (ui_mat != MT_CUSTOM)
+    {
+        float abbe = 64.2f;
+        nd = 1.5168f;
+        if (ui_mat == MT_FLINT) { nd = 1.7847f; abbe = 25.7f; }
+        else if (ui_mat == MT_SILICA) { nd = 1.4585f; abbe = 67.8f; }
+        else if (ui_mat == MT_ACRYLIC) { nd = 1.4917f; abbe = 57.4f; }
+        else if (ui_mat == MT_WATER) { nd = 1.333f; abbe = 55.7f; }
+        else if (ui_mat == MT_SAPPHIRE) { nd = 1.768f; abbe = 72.2f; }
+        else if (ui_mat == MT_DIAMOND) { nd = 2.417f; abbe = 55.3f; }
+        spread = 10.0f * ui_disp * (nd - 1.0f) / abbe;
+    }
+    const float lh = ui_lightH * G_PI / 180.0f, lv = ui_lightV * G_PI / 180.0f;
+    e.lightDir = make_float3(_sinf(lh) * _cosf(lv), _sinf(lv), -_cosf(lh) * _cosf(lv));
+    e.lightCos0 = _cosf(ui_lightS * 1.2f);
+    e.lightCos1 = _cosf(ui_lightS * 0.7f);
+    e.lightCol = make_float3(ui_lightC.r, ui_lightC.g, ui_lightC.b);
+    e.tintLog = make_float3(_logf(_clampf(ui_tint.r, 0.002f, 1.0f)), _logf(_clampf(ui_tint.g, 0.002f, 1.0f)), _logf(_clampf(ui_tint.b, 0.002f, 1.0f)));
+
+    const int N = ui_quality == QL_DRAFT ? 6 : (ui_quality == QL_STANDARD ? 16 : (ui_quality == QL_HIGH ? 48 : 128));
+    const int frame = TIMELINE_FRAME_INDEX;
+    const float s1 = g_rand(p_X, p_Y, frame, 1), s2 = g_rand(p_X, p_Y, frame, 2), s3 = g_rand(p_X, p_Y, frame, 3);
+    const float s4 = g_rand(p_X, p_Y, frame, 4), s5 = g_rand(p_X, p_Y, frame, 5);
+    const int waves = ui_disp > 0.0f ? 3 : 1;
+
+    float3 acc = make_float3(0.0f, 0.0f, 0.0f), wgt = make_float3(0.0f, 0.0f, 0.0f);
+    float cover = 0.0f;
+
+    const GBasis basis0 = e.basis;
+    const float3 pos0 = e.pos;
+    const int M = (miss && ui_focus <= 0.0f) ? 0 : N;      // mist only: no rays needed
+    for (int i = 0; i < M; i++)
+    {
+        const float fi = (float)i;
+        if (open > 0.0f)
+        {
+            const GPose q = g_pose(rest, ui_anim, ui_animAmt, tm + open * (g_frac(s2 + fi * 0.6180340f) - 0.5f));
+            e.basis = g_basis(q.tx, q.ty, q.ro);
+            e.pos = make_float3(q.px * G_TAN * ui_dist, q.py * G_TAN * ui_dist, ui_dist);
+        }
+        const float th = 2.39996323f * fi + 2.0f * G_PI * s2;
+        float rr = lens * _sqrtf((fi + s1) / (float)N);
+        if (ui_blades >= 3)                     // polygonal iris of the same inner reach
+        {
+            const float seg = 2.0f * G_PI / (float)ui_blades;
+            rr *= _cosf(0.5f * seg) / _cosf(g_frac(th / seg) * seg - 0.5f * seg);
+        }
+        const float3 org = make_float3(rr * _cosf(th) / ui_squeeze, rr * _sinf(th), 0.0f);
+        // a quarter-pixel footprint anti-aliases facet edges without softening them
+        const float qx = (g_frac(s4 + fi * 0.7548777f) - 0.5f) / hh * G_TAN * focusZ;
+        const float qy = (g_frac(s5 + fi * 0.5698403f) - 0.5f) / hh * G_TAN * focusZ;
+        const float3 dir = g_norm(g_sub(make_float3(aim.x + qx, aim.y + qy, aim.z), org));
+        const float3 lo = g_scl(g_toLocal(e.basis, g_sub(org, e.pos)), 1.0f / e.size);
+        const float3 ld = g_toLocal(e.basis, dir);
+        const float j1 = g_frac(s3 + fi * 0.8191725f), j2 = g_frac(s1 + fi * 0.6710436f);
+        const GHit first = g_enter(&solid, lo, ld);
+
+        if (first.id < 0)
+        {
+            const float3 d0 = g_norm(g_sub(aim, org));   // no sub-pixel jitter: the clean picture stays sharp
+            const float t = G_SCENE / d0.z;
+            const float3 c = g_picture(e, p_TexR, p_TexG, p_TexB, (org.x + d0.x * t) / (G_SCENE * G_TAN), (org.y + d0.y * t) / (G_SCENE * G_TAN), j1, j2);
+            acc = g_add(acc, c);
+            wgt = g_add(wgt, make_float3(1.0f, 1.0f, 1.0f));
+            continue;
+        }
+        cover += 1.0f;
+        if (ui_view != VW_RESULT) continue;
+        const float r1 = g_frac(s4 + fi * 0.6180340f), r2 = g_frac(s5 + fi * 0.7320508f);
+        for (int k = 0; k < waves; k++)
+        {
+            float3 w = make_float3(1.0f, 1.0f, 1.0f);
+            float ior = nd;
+            if (waves == 3)
+            {
+                const float lam = ((float)k + g_frac(s3 + fi * 0.6180340f)) / 3.0f;   // 0 red .. 1 blue
+                ior = _fmaxf(1.0f, nd + spread * (lam - 0.5f));
+                w = make_float3(_fmaxf(0.0f, 1.0f - 2.0f * lam), 1.0f - _fabs(2.0f * lam - 1.0f), _fmaxf(0.0f, 2.0f * lam - 1.0f));
+                w = g_mul(w, make_float3(4.0f / 3.0f, 2.0f / 3.0f, 4.0f / 3.0f));      // unit mean per channel
+            }
+            acc = g_add(acc, g_mul(w, g_trace(e, &solid, p_TexR, p_TexG, p_TexB, lo, ld, first, ior, r1, r2, j1, j2)));
+            wgt = g_add(wgt, w);
+        }
+    }
+
+    cover /= (float)N;
+    e.basis = basis0;
+    e.pos = pos0;
+    if (ui_view == VW_MASK) return make_float3(cover, cover, cover);
+    if (ui_view == VW_GUIDE)
+    {
+        const float cx = _fabs(u - pose.px), cy = _fabs(v - pose.py);
+        if ((cx < 0.004f && cy < 0.05f) || (cy < 0.004f && cx < 0.05f)) return make_float3(1.0f, 0.75f, 0.1f);
+        return make_float3(src.x * (1.0f - 0.5f * cover) + 0.10f * cover, src.y * (1.0f - 0.5f * cover) + 0.35f * cover, src.z * (1.0f - 0.5f * cover) + 0.45f * cover);
+    }
+    if (cover <= 0.0f && ui_focus <= 0.0f && ui_mist <= 0.0f) return src;
+
+    float3 lin = make_float3(acc.x / _fmaxf(wgt.x, 1.0e-6f), acc.y / _fmaxf(wgt.y, 1.0e-6f), acc.z / _fmaxf(wgt.z, 1.0e-6f));
+    if (cover <= 0.0f && ui_focus <= 0.0f) lin = g_toLin(src, ui_space);
+
+    // --- mist filter: part of the light is scattered into a wide halo with a long tail
+    if (ui_mist > 0.0f)
+    {
+        const int T = max(N, 24);
+        float3 halo = make_float3(0.0f, 0.0f, 0.0f);
+        float hw = 0.0f;
+        for (int i = 0; i < T; i++)
+        {
+            const float q = ((float)i + s3) / (float)T;
+            const float rad = ui_mistR * q * q * hh;
+            const float an = 2.39996323f * (float)i + 2.0f * G_PI * s4;
+            const int hx = p_X + (int)_floorf(rad * _cosf(an) + 0.5f), hy = p_Y + (int)_floorf(rad * _sinf(an) + 0.5f);
+            if (hx < 0 || hy < 0 || hx >= p_Width || hy >= p_Height) continue;
+            halo = g_mad(halo, g_toLin(make_float3(_tex2D(p_TexR, hx, hy), _tex2D(p_TexG, hx, hy), _tex2D(p_TexB, hx, hy)), ui_space), 1.0f);
+            hw += 1.0f;
+        }
+        const float k = 0.45f * ui_mist;
+        if (hw > 0.0f) lin = g_add(g_scl(lin, 1.0f - k), g_scl(halo, k / hw));
+    }
+    if (ui_mix < 1.0f) lin = g_add(g_scl(g_toLin(src, ui_space), 1.0f - ui_mix), g_scl(lin, ui_mix));
+    const float3 res = g_fromLin(lin, ui_space);
+    if (isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z)) return src;
+    return res;
+}

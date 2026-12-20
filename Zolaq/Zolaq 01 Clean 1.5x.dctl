@@ -1,0 +1,416 @@
+// ============================================================================
+//  ZOLAQ - Anamorphic Lens for DaVinci Resolve Studio         [Zolaq 01 Clean 1.5x]
+//  Original lens model: separate horizontal and vertical power, oval entrance
+//  pupil, astigmatism, mumps, breathing, cylinder flare and ghosts.
+//  GENERATED FILE: edit src/zolaq.template.dctl and run src/build_zolaq.py
+// ============================================================================
+
+DEFINE_UI_PARAMS(ui_squeeze, Squeeze Ratio, DCTLUI_SLIDER_FLOAT, 1.5, 1.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_group, Cylinder Position, DCTLUI_COMBO_BOX, 0, { GR_FRONT, GR_REAR }, { Front Oval Bokeh, Rear Round Bokeh })
+DEFINE_UI_PARAMS(ui_focusM, Focus Distance m, DCTLUI_SLIDER_FLOAT, 3.0, 0.4, 30.0, 0.05)
+
+DEFINE_UI_PARAMS(ui_barX, Barrel Horizontal, DCTLUI_SLIDER_FLOAT, 0.1, -0.5, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_barY, Barrel Vertical, DCTLUI_SLIDER_FLOAT, 0.04, -0.5, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_bar4, Mustache, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_cyl, Cylindrical Perspective, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_mumps, Mumps, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_breath, Breathing, DCTLUI_SLIDER_FLOAT, 0.25, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_rot, Cylinder Misalignment, DCTLUI_SLIDER_FLOAT, 0.0, -5.0, 5.0, 0.05)
+DEFINE_UI_PARAMS(ui_fill, Fill Frame, DCTLUI_CHECK_BOX, 1)
+
+DEFINE_UI_PARAMS(ui_defocus, Defocus, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_mode, Defocus Area, DCTLUI_COMBO_BOX, 0, { FM_ALL, FM_OVAL }, { Whole Frame, Outside Focus Oval })
+DEFINE_UI_PARAMS(ui_fx, Focus X, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_fy, Focus Y, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_fs, Focus Size, DCTLUI_SLIDER_FLOAT, 0.5, 0.02, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_ff, Focus Feather, DCTLUI_SLIDER_FLOAT, 0.6, 0.02, 2.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_astig, Astigmatism, DCTLUI_SLIDER_FLOAT, 0.05, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_edge, Edge Softness, DCTLUI_SLIDER_FLOAT, 0.12, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_cat, Cat Eye, DCTLUI_SLIDER_FLOAT, 0.25, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_ring, Bokeh Ring, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_blades, Iris Blades, DCTLUI_SLIDER_INT, 0, 0, 11, 1)
+DEFINE_UI_PARAMS(ui_boost, Highlight Recovery, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 3.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_caL, Lateral Color, DCTLUI_SLIDER_FLOAT, 0.05, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_caA, Axial Color, DCTLUI_SLIDER_FLOAT, 0.08, 0.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_thresh, Flare Threshold, DCTLUI_SLIDER_FLOAT, 0.6, 0.0, 4.0, 0.01)
+DEFINE_UI_PARAMS(ui_streak, Streak, DCTLUI_SLIDER_FLOAT, 0.2, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_sLen, Streak Length, DCTLUI_SLIDER_FLOAT, 0.35, 0.02, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_sThick, Streak Thickness, DCTLUI_SLIDER_FLOAT, 1.0, 0.1, 4.0, 0.05)
+DEFINE_UI_PARAMS(ui_coat, Coating, DCTLUI_COMBO_BOX, 0, { CO_BLUE, CO_AMBER, CO_SOURCE, CO_CUSTOM }, { Classic Blue, Warm Amber, Light Source Color, Custom Color })
+DEFINE_UI_PARAMS(ui_coatC, Custom Coating Color, DCTLUI_COLOR_PICKER, 0.2f, 0.8f, 1.0f)
+DEFINE_UI_PARAMS(ui_ghost, Oval Ghosts, DCTLUI_SLIDER_FLOAT, 0.1, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_glow, Glow, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_veil, Veiling Glare, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_vig, Vignette, DCTLUI_SLIDER_FLOAT, 0.1, 0.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_bars, Frame Mask, DCTLUI_COMBO_BOX, 0, { BR_OFF, BR_239, BR_255, BR_266, BR_200, BR_185 }, { Off, 2.39 Scope, 2.55 Classic Scope, 2.66 Full Width, 2.00, 1.85 })
+DEFINE_UI_PARAMS(ui_space, Input Gamma, DCTLUI_COMBO_BOX, 0, { CS_REC709, CS_SRGB, CS_LINEAR, CS_DI, CS_ACESCCT, CS_LOGC3, CS_LOGC4, CS_SLOG3, CS_VLOG, CS_LOG3G10 }, { Rec709 Gamma 2.4, sRGB, Linear, DaVinci Intermediate, ACEScct, ARRI LogC3, ARRI LogC4, Sony SLog3, Panasonic VLog, RED Log3G10 })
+DEFINE_UI_PARAMS(ui_quality, Quality, DCTLUI_COMBO_BOX, 1, { QL_DRAFT, QL_STANDARD, QL_HIGH, QL_FINAL }, { Draft, Standard, High, Final Render })
+DEFINE_UI_PARAMS(ui_mix, Mix, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_view, View, DCTLUI_COMBO_BOX, 0, { VW_RESULT, VW_FOCUS, VW_FLARE, VW_GRID }, { Result, Focus Map, Flare Only, Distortion Grid })
+
+#define G_PI 3.14159265f
+#define G_BLUR 0.12f        // radius of full defocus, in half frame heights
+
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return make_float3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return make_float3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+
+
+__DEVICE__ float3 g_mad(float3 a, float3 b, float s) { return make_float3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s); }
+__DEVICE__ float3 g_scl(float3 a, float s) { return make_float3(a.x * s, a.y * s, a.z * s); }
+__DEVICE__ float3 g_mul(float3 a, float3 b) { return make_float3(a.x * b.x, a.y * b.y, a.z * b.z); }
+__DEVICE__ float z_peak(float3 c) { return _fmaxf(c.x, _fmaxf(c.y, c.z)); }
+
+// Everything geometric about the lens. Coordinates: y in [-1, 1] over the frame
+// height pointing up, x in [-asp, asp].
+typedef struct
+{
+    int W, H, space;
+    float asp, hh, bx, by, mumps, kx, ky, k4, cyl, m00, m01, m10, m11, fill;
+} ZLens;
+
+// Output position -> position in the source picture.
+__DEVICE__ float2 z_map(ZLens L, float x, float y)
+{
+    x *= L.fill; y *= L.fill;
+    x /= L.bx; y /= L.by;                                   // breathing: each axis by its own power
+    float xi = x / L.asp;
+    x /= 1.0f + L.mumps * (1.0f - 1.5f * _fminf(xi * xi, 1.0f));  // squeeze varies over the field
+    float r2 = (x * x + y * y) / (L.asp * L.asp + 1.0f);
+    float r4 = r2 * r2;
+    x *= 1.0f + L.kx * r2 + L.k4 * r4;
+    y *= 1.0f + L.ky * r2 + L.k4 * r4;
+    if (L.cyl > 0.001f)                                     // cylindrical projection in the squeezed axis
+    {
+        float th = _clampf(x * L.cyl, -1.3f, 1.3f);
+        x = _tanf(th) / L.cyl;
+        y = y / _cosf(th);
+    }
+    return make_float2(L.m00 * x + L.m01 * y, L.m10 * x + L.m11 * y);
+}
+
+__DEVICE__ float3 z_px(ZLens L, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB, int x, int y)
+{
+    x = max(0, min(x, L.W - 1)); y = max(0, min(y, L.H - 1));
+    return make_float3(_tex2D(tR, x, y), _tex2D(tG, x, y), _tex2D(tB, x, y));
+}
+__DEVICE__ float2 z_toPx(ZLens L, float x, float y)
+{
+    return make_float2(0.5f * (float)L.W + x * L.hh - 0.5f, 0.5f * (float)L.H - y * L.hh - 0.5f);
+}
+__DEVICE__ float z_cubic(float x)                           // Catmull-Rom
+{
+    x = _fabs(x);
+    if (x < 1.0f) return (1.5f * x - 2.5f) * x * x + 1.0f;
+    if (x < 2.0f) return ((-0.5f * x + 2.5f) * x - 4.0f) * x + 2.0f;
+    return 0.0f;
+}
+// Linear light. sharp = 1 uses a bicubic kernel, 0 the nearest pixel (inside a blur).
+__DEVICE__ float3 z_fetch(ZLens L, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB, float x, float y, int sharp)
+{
+    float2 p = z_toPx(L, x, y);
+    if (!sharp) return g_toLin(z_px(L, tR, tG, tB, (int)_floorf(p.x + 0.5f), (int)_floorf(p.y + 0.5f)), L.space);
+    float fx = _floorf(p.x), fy = _floorf(p.y);
+    float ax = p.x - fx, ay = p.y - fy;
+    float3 c = make_float3(0.0f, 0.0f, 0.0f);
+    for (int j = -1; j <= 2; j++)
+    {
+        float wy = z_cubic(ay - (float)j);
+        if (wy == 0.0f) continue;
+        for (int i = -1; i <= 2; i++)
+        {
+            float w = wy * z_cubic(ax - (float)i);
+            if (w != 0.0f) c = g_mad(c, z_px(L, tR, tG, tB, (int)fx + i, (int)fy + j), w);
+        }
+    }
+    return g_toLin(c, L.space);
+}
+__DEVICE__ float3 z_bright(float3 c, float th)              // what is strong enough to flare
+{
+    return g_scl(c, g_smooth(th, th + 0.4f, z_peak(c)));
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
+{
+    const float3 src = make_float3(_tex2D(p_TexR, p_X, p_Y), _tex2D(p_TexG, p_X, p_Y), _tex2D(p_TexB, p_X, p_Y));
+    const float S = ui_squeeze;
+
+    // --- lens geometry
+    ZLens L;
+    L.W = p_Width; L.H = p_Height; L.space = ui_space;
+    L.hh = 0.5f * (float)p_Height;
+    L.asp = (float)p_Width / (float)p_Height;
+    const float power = _fminf(1.0f / ui_focusM, 2.5f);      // dioptres of focus travel, 0 at infinity
+    const float by = 0.045f * ui_breath * power;
+    L.by = 1.0f + by;                                       // the long (vertical) focal length breathes more
+    L.bx = 1.0f + by / (S * S);
+    L.mumps = 0.10f * ui_mumps * (S - 1.0f) * power;
+    L.kx = 0.35f * ui_barX; L.ky = 0.35f * ui_barY; L.k4 = 0.25f * ui_bar4;
+    L.cyl = 0.45f * ui_cyl;
+    {   // cylinders turned against the sensor: squeeze along a tilted axis, then a straight desqueeze
+        const float a = ui_rot * G_PI / 180.0f, ca = _cosf(a), sa = _sinf(a), q = 1.0f / S;
+        const float a00 = ca * ca * q + sa * sa, a01 = ca * sa * (q - 1.0f), a11 = sa * sa * q + ca * ca;
+        const float f00 = S * a00, f01 = S * a01, f10 = a01, f11 = a11;
+        const float det = f00 * f11 - f01 * f10;
+        L.m00 = f11 / det; L.m01 = -f01 / det; L.m10 = -f10 / det; L.m11 = f00 / det;
+    }
+    L.fill = 1.0f;
+    if (ui_fill)
+    {
+        for (int k = 0; k < 5; k++)
+        {
+            float e = 0.0f;
+            for (int i = 0; i < 8; i++)                     // points on half of the frame border
+            {
+                const float bx = i < 3 ? L.asp : (i == 3 ? 0.5f * L.asp : (i == 4 ? 0.0f : (i == 5 ? -0.5f * L.asp : -L.asp)));
+                const float bh = i == 0 ? 0.0f : (i == 1 ? 0.5f : (i == 7 ? 0.5f : 1.0f));
+                const float2 q = z_map(L, bx, bh);
+                e = _fmaxf(e, _fmaxf(_fabs(q.x) / L.asp, _fabs(q.y)));
+            }
+            if (_fabs(e - 1.0f) < 1.0e-5f) break;
+            L.fill = _clampf(L.fill / e, 0.3f, 2.0f);
+        }
+    }
+
+    const float x = ((float)p_X + 0.5f - 0.5f * (float)p_Width) / L.hh;
+    const float y = (0.5f * (float)p_Height - (float)p_Y - 0.5f) / L.hh;
+    const float2 m = z_map(L, x, y);
+    const float fx = x / L.asp, fy = y;                     // field position, 1 at the frame edges
+    const float field2 = 0.8f * fx * fx + 0.2f * fy * fy;
+
+    // --- frame mask
+    const float target = ui_bars == BR_239 ? 2.39f : (ui_bars == BR_255 ? 2.55f : (ui_bars == BR_266 ? 2.66f : (ui_bars == BR_200 ? 2.0f : (ui_bars == BR_185 ? 1.85f : 0.0f))));
+    if (target > 0.0f && (target >= L.asp ? _fabs(y) > L.asp / target : _fabs(x) > target))
+        return make_float3(0.0f, 0.0f, 0.0f);
+
+    if (ui_view == VW_GRID)
+    {
+        const float gx = _fabs(g_frac(m.x * 4.0f + 0.5f) - 0.5f), gy = _fabs(g_frac(m.y * 4.0f + 0.5f) - 0.5f);
+        const float rr = _fabs(_sqrtf(m.x * m.x + m.y * m.y) - 0.6f);
+        const float ln = 5.0f / L.hh;
+        const float g = (gx < ln || gy < ln) ? 0.75f : 0.0f;
+        const float3 gc = make_float3(src.x * 0.35f + g, src.y * 0.35f + (rr < 0.4f * ln ? 0.8f : g), src.z * 0.35f + g);
+        return gc;
+    }
+
+    // --- signed defocus of this pixel: + behind the focus plane, - in front of it
+    float D = ui_defocus;
+    const float ex = (x - ui_fx * L.asp) / ui_fs, ey = (y - ui_fy) / ui_fs;
+    if (ui_mode == FM_OVAL) D *= g_smooth(0.0f, ui_ff / ui_fs, _sqrtf(ex * ex * 0.8f + ey * ey * 0.5f) - 1.0f);
+
+    if (ui_view == VW_FOCUS)
+    {
+        const float dn = ui_defocus > 0.0f ? D / ui_defocus : 0.0f;
+        const float3 fc = make_float3(_clampf(dn, 0.0f, 1.0f), _clampf(1.0f - _fabs(dn), 0.0f, 1.0f) * 0.6f, _clampf(-dn, 0.0f, 1.0f));
+        return fc;
+    }
+
+    const int frame = TIMELINE_FRAME_INDEX;
+    const float s1 = g_rand(p_X, p_Y, frame, 1), s2 = g_rand(p_X, p_Y, frame, 2), s3 = g_rand(p_X, p_Y, frame, 3);
+    const int ql = ui_quality == QL_DRAFT ? 0 : (ui_quality == QL_STANDARD ? 1 : (ui_quality == QL_HIGH ? 2 : 3));
+
+    // --- blur radii. The entrance pupil of a front anamorphic is S times narrower than tall,
+    //     and the cylinders put the horizontal focus at a different distance (astigmatism).
+    const float pupX = ui_group == GR_FRONT ? 1.0f / S : 1.0f;
+    const float Dr = D * G_BLUR + (D < 0.0f ? -1.0f : 1.0f) * 0.018f * ui_edge * field2;
+    const float As = 0.012f * ui_astig * (0.25f + 0.75f * field2);
+    const float rx0 = Dr * pupX + As, ry0 = Dr;
+    const float axial = 0.35f * ui_caA;
+    const float big = _fmaxf(_fabs(rx0), _fabs(ry0)) * L.hh * (1.0f + 0.5f * axial);      // pixels
+    const float latX = 0.006f * ui_caL * S, latY = 0.006f * ui_caL;                       // stronger along the squeeze
+    const int colored = (latX > 0.0f || (axial > 0.0f && big > 0.3f)) ? 1 : 0;
+    const int sharp = big < 1.5f ? 1 : 0;
+
+    int N = ql == 0 ? 12 : (ql == 1 ? 40 : (ql == 2 ? 96 : 256));
+    if (big < 0.3f) N = colored ? (ql == 0 ? 5 : 9) : 1;
+    else if (big < 3.0f) N = min(N, ql == 3 ? 64 : 24);
+
+    float3 acc = make_float3(0.0f, 0.0f, 0.0f), wgt = make_float3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < N; i++)
+    {
+        const float fi = (float)i;
+        float px = 0.0f, py = 0.0f, w = 1.0f;
+        if (big >= 0.3f)
+        {
+            float r = _sqrtf((fi + s1) / (float)N);
+            const float th = 2.39996323f * fi + 2.0f * G_PI * s2;
+            w = _fmaxf(0.05f, 1.0f + ui_ring * (2.0f * r * r * r * r - 0.667f));          // spherical aberration
+            if (ui_blades >= 3)
+            {
+                const float seg = 2.0f * G_PI / (float)ui_blades;
+                r *= _cosf(0.5f * seg) / _cosf(g_frac(th / seg) * seg - 0.5f * seg);
+            }
+            px = r * _cosf(th); py = r * _sinf(th);
+            const float kx = px + 1.1f * ui_cat * fx, ky = py + 0.7f * ui_cat * fy;       // barrel clips the pupil off axis
+            if (kx * kx + ky * ky > 1.0f) w *= 0.02f;
+        }
+        float lam = 0.5f;
+        float3 cw = make_float3(1.0f, 1.0f, 1.0f);
+        if (colored)
+        {
+            lam = big < 0.3f ? (fi + 0.5f) / (float)N : g_frac(s3 + fi * 0.6180340f);     // 0 red .. 1 blue
+            cw = make_float3(_fmaxf(0.0f, 1.0f - 2.0f * lam), 1.0f - _fabs(2.0f * lam - 1.0f), _fmaxf(0.0f, 2.0f * lam - 1.0f));
+        }
+        const float ax = 1.0f + axial * (lam - 0.5f) * 2.0f;
+        const float qx = m.x * (1.0f + latX * (lam - 0.5f)) + px * rx0 * ax;
+        const float qy = m.y * (1.0f + latY * (lam - 0.5f)) + py * ry0 * ax;
+        float3 c;
+        if (!ui_fill && (_fabs(qx) > L.asp || _fabs(qy) > 1.0f)) c = make_float3(0.0f, 0.0f, 0.0f);
+        else c = z_fetch(L, p_TexR, p_TexG, p_TexB, qx, qy, sharp);
+
+        if (!sharp) c = g_scl(c, 1.0f + 3.0f * ui_boost * g_smooth(ui_thresh, ui_thresh + 0.4f, z_peak(c)) * _fminf(big / 12.0f, 1.0f));
+        acc = g_mad(acc, g_mul(c, cw), w);
+        wgt = g_mad(wgt, cw, w);
+    }
+    float3 lin = make_float3(acc.x / _fmaxf(wgt.x, 1.0e-6f), acc.y / _fmaxf(wgt.y, 1.0e-6f), acc.z / _fmaxf(wgt.z, 1.0e-6f));
+
+    // --- flare
+    float3 flare = make_float3(0.0f, 0.0f, 0.0f);
+    const float2 mp = z_toPx(L, m.x, m.y);
+    float3 tint = make_float3(0.10f, 0.42f, 1.0f);
+    if (ui_coat == CO_AMBER) tint = make_float3(1.0f, 0.52f, 0.14f);
+    if (ui_coat == CO_SOURCE) tint = make_float3(1.0f, 1.0f, 1.0f);
+    if (ui_coat == CO_CUSTOM) tint = make_float3(ui_coatC.r, ui_coatC.g, ui_coatC.b);
+    const float own = ui_coat == CO_SOURCE ? 1.0f : 0.15f;   // how much of the lamp's own colour survives the coating
+
+    if (ui_streak > 0.0f)
+    {
+        // Fixed tap columns shared by the whole row keep the streak free of noise;
+        // each row is shifted so that together they see every small light.
+        const int T = ql == 0 ? 96 : (ql == 1 ? 240 : (ql == 2 ? 320 : 480));
+        const int K = ql < 2 ? 1 : 3;
+        const float step = (float)p_Width / (float)T;
+        const float len = ui_sLen * (float)p_Width * 0.5f;
+        const float thick = _fmaxf(0.7f, ui_sThick * (float)p_Height / 1080.0f);
+        const float rowStep = _fmaxf(1.0f, thick / (float)K);
+        const int r0 = (int)_floorf(mp.y / rowStep + 0.5f);
+        float3 sum = make_float3(0.0f, 0.0f, 0.0f);
+        float rw = 0.0f;
+        for (int k = -K; k <= K; k++)
+        {
+            const float row = (float)(r0 + k) * rowStep;
+            const float dy = (row - mp.y) / thick;
+            const float wy = _expf(-dy * dy);
+            const float off = g_frac((float)(r0 + k) * 0.6180340f) * step;
+            rw += wy;
+            for (int i = 0; i < T; i++)
+            {
+                const float tx = (float)i * step + off;
+                const float3 raw = z_px(L, p_TexR, p_TexG, p_TexB, (int)tx, (int)_floorf(row + 0.5f));
+                const float3 b = z_bright(g_toLin(raw, ui_space), ui_thresh);
+                const float pk = z_peak(b);
+                if (pk <= 0.0f) continue;
+                const float d = _fabs(tx - mp.x) / len;
+                const float w = wy / (1.0f + 6.0f * d + 30.0f * d * d);
+                sum = make_float3(sum.x + w * _mix(pk, b.x, own), sum.y + w * _mix(pk, b.y, own), sum.z + w * _mix(pk, b.z, own));
+            }
+        }
+        flare = g_mad(flare, g_mul(sum, tint), 2.4f * ui_streak * step / (rw * 0.12f * (float)p_Width));
+    }
+
+    if (ui_ghost > 0.0f)
+    {
+        const int T = ql == 0 ? 8 : (ql == 1 ? 20 : (ql == 2 ? 48 : 128));
+        for (int g = 0; g < 4; g++)
+        {
+            // each reflection pair images the light mirrored through the axis at its own size;
+            // the cylinders make every ghost an oval
+            const float k = g == 0 ? -1.35f : (g == 1 ? -2.3f : (g == 2 ? 1.9f : -0.75f));
+            const float rad = g == 0 ? 0.05f : (g == 1 ? 0.10f : (g == 2 ? 0.07f : 0.16f));
+            const float amp = g == 0 ? 0.10f : (g == 1 ? 0.12f : (g == 2 ? 0.06f : 0.05f));
+            const float3 gc = make_float3(_mix(1.0f, tint.x, 0.6f) * (g == 2 ? 0.5f : 1.0f), _mix(1.0f, tint.y, 0.6f) * (g == 1 ? 0.6f : 1.0f), _mix(1.0f, tint.z, 0.6f) * (g == 3 ? 0.5f : 1.0f));
+            float3 sum = make_float3(0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < T; i++)
+            {
+                const float r = rad * _sqrtf(((float)i + s1) / (float)T);
+                const float th = 2.39996323f * (float)i + 2.0f * G_PI * s2;
+                const float qx = k * x + r * _cosf(th) / S, qy = k * y + r * _sinf(th);
+                if (_fabs(qx) > L.asp || _fabs(qy) > 1.0f) continue;
+                sum = g_mad(sum, z_bright(z_fetch(L, p_TexR, p_TexG, p_TexB, qx, qy, 0), ui_thresh), 1.0f);
+            }
+            flare = g_mad(flare, g_mul(sum, gc), amp * ui_ghost / (float)T);
+        }
+    }
+
+    if (ui_glow > 0.0f)
+    {
+        const int T = ql == 0 ? 16 : (ql == 1 ? 32 : (ql == 2 ? 80 : 200));
+        float3 sum = make_float3(0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < T; i++)
+        {
+            const float q = ((float)i + s3) / (float)T;
+            const float r = 0.35f * q * q;
+            const float th = 2.39996323f * (float)i + 2.0f * G_PI * s1;
+            sum = g_mad(sum, z_fetch(L, p_TexR, p_TexG, p_TexB, m.x + r * _cosf(th) / S, m.y + r * _sinf(th), 0), 1.0f / (float)T);
+        }
+        lin = g_mad(g_scl(lin, 1.0f - 0.4f * ui_glow), sum, 0.4f * ui_glow);
+    }
+
+    if (ui_veil > 0.0f)                                     // stray light lifts the whole frame
+    {
+        float3 sum = make_float3(0.0f, 0.0f, 0.0f);
+        for (int j = 0; j < 9; j++)
+            for (int i = 0; i < 16; i++)
+                sum = g_mad(sum, g_toLin(z_px(L, p_TexR, p_TexG, p_TexB, (2 * i + 1) * p_Width / 32, (2 * j + 1) * p_Height / 18), ui_space), 1.0f / 144.0f);
+        flare = g_mad(flare, g_mul(sum, make_float3(_mix(1.0f, tint.x, 0.35f), _mix(1.0f, tint.y, 0.35f), _mix(1.0f, tint.z, 0.35f))), 0.25f * ui_veil);
+    }
+
+    lin = g_scl(lin, 1.0f / (1.0f + ui_vig * (0.9f * fx * fx + 0.35f * fy * fy) * (1.0f + 0.5f * fx * fx)));
+    if (ui_view == VW_FLARE) lin = flare;
+    else lin = g_mad(lin, flare, 1.0f);
+
+    if (ui_mix < 1.0f) lin = g_mad(g_scl(lin, ui_mix), g_toLin(src, ui_space), 1.0f - ui_mix);
+    const float3 res = g_fromLin(lin, ui_space);
+    const int broken = isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z);
+    const float3 fin = broken ? src : res;
+    return fin;
+}

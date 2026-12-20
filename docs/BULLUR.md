@@ -1,0 +1,91 @@
+# BÜLLUR: DaVinci Resolve Studio üçün optik şüşə simulyasiyası
+
+Kameranın qarşısına qoyulan şüşəni (diopter, prizma, kaleydoskop, kristal kürə) GPU-da raytracing ilə simulyasiya edən orijinal DCTL plugin.
+
+## Quraşdırma
+
+1. `install.bat` faylını iki dəfə klikləyin.
+2. DaVinci Resolve-u yenidən açın.
+3. **Color** səhifəsi → **Effects** → **ResolveFX Color → DCTL** effektini node-un üzərinə atın.
+4. **DCTL List** siyahısından `Bullur` qovluğundakı presetlərdən birini seçin.
+5. **Input Gamma**-nı node-a gələn görüntüyə uyğun seçin (Rec709, DaVinci Intermediate, S-Log3, LogC və s.).
+
+LUT menyusundan deyil, məhz **DCTL effekti** kimi əlavə edin. Əks halda slider-lər görünmür və animasiya işləmir.
+
+## Presetlər
+
+| Fayl | Effekt |
+|---|---|
+| 00 Glass | Dəyirmi diopter, başlanğıc nöqtəsi |
+| 01 Split Diopter | Kadrın yarısında böyüdücü şüşə |
+| 02 Halo Cone | Mərkəzi deşik konus, halqavari əks |
+| 03 Kaleido | 6 üzlü kaleydoskop, təkrarlanan obyekt |
+| 04 Linear Ghost | Yan-yana təkrarlar |
+| 05 Prism Bar | Üçbucaq prizma, rəng ayrılması |
+| 06 Crystal Ball | Kristal kürə, tərs səhnə |
+| 07 Streak Ring | Radial uzanan halqa |
+| 08 Ribbed Pane | Yivli şüşə |
+| 09 Liquid Dream | Dalğalı, yumşaq şüşə |
+| 10 Anamorphic Streak | Üfüqi sıxılma və uzanma |
+| 11 Brilliant | Brilyant kəsimli almaz, rəngli parıltı |
+| 12 Crystal Rod | Altıüzlü kristal çubuq, daxili əkslər |
+| 13 Glass Cube | Şüşə kub |
+| 14 Glass Tube | İçi boş şüşə boru |
+| 15 Rain Window | Axan yağış damlaları olan pəncərə |
+| 16 Cracked Glass | Çatlamış şüşə, parçalanmış kadr |
+| 17 Hammered Glass | Döymə naxışlı şüşə |
+| 18 Fresnel Lens | Konsentrik halqalar |
+| 19 Iridescent | İnterferensiya örtüklü çoxüzlü şüşə |
+| 20 Dream Mist | Yumşaq halqa və mist parıltısı |
+
+Hər presetdə bütün parametrlər açıqdır və dəyişdirilə bilər.
+
+## Əsas parametrlər
+
+| Parametr | Nə edir |
+|---|---|
+| Glass Shape, Size, Thickness, Curvature | Şüşənin forması. Mənfi Curvature lens formalarını çökük edir |
+| Facet Count, Facet Core, Center Hole | Üzlərin sayı, mərkəzi düz sahə, ortadakı deşik |
+| Position, Glass Distance, Tilt, Roll | Şüşənin 3D mövqeyi |
+| Glass Material | Real materiallar: BK7, SF11, kvars, akril, su, sapfir, almaz. Custom IOR seçilməyibsə, Strength IOR işləmir |
+| Strength IOR | Sınma gücü (adi şüşə 1.5, almaz 2.4) |
+| Chromatic Aberration | Rənglərin ayrılması. Real materialda 0.1 fiziki miqdardır, artığı bədii gücləndirmədir |
+| F Stop | Kiçik rəqəm yumşaq, böyük rəqəm kəskin kənar |
+| Aperture Blades, Anamorphic Bokeh | Diafraqma ləçəklərinin sayı (0-2 dairəvi), oval bokeh |
+| Focus Shift | 0: fokus səhnədə, 1: fokus şüşədə |
+| Frost, Smudges | Buzlu şüşə, səthdə ləkələr |
+| Surface Pattern | Yivli, dalğalı, yağış damlası, çat, döymə, Fresnel halqaları. Pattern Motion onları hərəkət etdirir |
+| Iridescent Coating, Coating Thickness nm | Nazik təbəqə interferensiyası. Qalınlıq rəngi dəyişir |
+| Internal Ghosts | Şüşənin içində əks olunan ikinci görüntü. 1.0 fiziki miqdardır |
+| Highlight Boost, Highlight Threshold | Şüşədən keçən parlaq nöqtələri gücləndirir |
+| Beyond Frame | Şüşə kadrdan kənara baxanda: güzgü, təkrar, uzatma, qara |
+| Reflection Source, Light ... | Səthdəki əkslər və virtual işıq |
+| Animation | Əl titrəməsi, fırlanma, yellənmə, sürüşmə, çevrilmə |
+| Motion Blur | Yalnız Animation işləyəndə. 0.5 = 180 dərəcə obtürator |
+| Mist Diffusion, Mist Radius | Bütün kadra yumşaq parıltı (mist filtri) |
+| View | Placement Guide yerləşdirmə üçün, Glass Mask şüşənin maskası |
+
+## Sürət (RTX 3050, 1920x1080, bir kadr)
+
+Resolve-dan kənarda, eyni GPU-da ölçülüb. 4K təxminən 4 dəfə yavaşdır.
+
+| Quality | Dairəvi şüşə, kürə | Kaleido, çubuq, boru | Brilyant, damla, çat, yiv |
+|---|---|---|---|
+| Draft | 8-9 ms | 46-84 ms | 130-270 ms |
+| Standard | 20 ms | 112-198 ms | 330-470 ms |
+| Final Render | 150-160 ms | 0.8-1.5 s | 2.3-3.4 s |
+
+İşləyərkən Draft və ya Standard, renderdən əvvəl **Final Render** seçin.
+
+## Məhdudiyyətlər
+
+- DCTL Studio versiyası tələb edir.
+- DCTL viewer-də siçanla sürükləməyə imkan vermir. Yerləşdirmə slider-lərlədir.
+- Xüsusi 3D model, HDRI və ya telefon hərəkəti idxalı yoxdur.
+- Çat, damla, döymə və yiv səthin əyilməsi ilə hesablanır, ayrıca 3D həndəsə deyil.
+- Keyframe ilə verilən hərəkətdə Motion Blur işləmir.
+- Yalnız NVIDIA CUDA ilə yoxlanılıb. AMD və Mac-da sınaqdan keçməyib.
+
+## Dəyişiklik etmək
+
+Kod `src/bullur.template.dctl`, preset dəyərləri `src/build.py` içindədir. `python src/build.py` faylları yenidən yaradır, `python src/test_bullur.py` yoxlayır.
