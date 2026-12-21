@@ -44,6 +44,11 @@ function self:AddInput(label, id, attrs)
         if attrs.INP_MinAllowed and o.v then
             check(o.v >= attrs.INP_MinAllowed and o.v <= attrs.INP_MaxAllowed, "default outside range " .. id)
         end
+        if attrs.INPID_InputControl == "MultiButtonControl" then
+            local n = 0
+            for _, e in ipairs(attrs) do if e.MBTNC_AddButton then n = n + 1 end end
+            check(n > 1 and o.v < n, "button row default out of range " .. id)
+        end
         if attrs.INPID_InputControl == "ComboControl" then
             local n = 0
             for _, e in ipairs(attrs) do if e.CCS_AddString then n = n + 1 end end
@@ -156,6 +161,53 @@ if S.I.MotionFile and MOTION_EXPECT then
     end
     print(string.format("motion cases %d", #MOTION_EXPECT))
 end
+-- every visibility rule names controls that exist, and flipping its source flips it
+local function shown(name)
+    local t = S.I[name] or S.I[name .. "_r"]
+    return t.attrs.IC_Visible ~= false
+end
+for _, r in ipairs(S.VISIBILITY) do
+    check(S.I[r[2]] ~= nil, "visibility source missing " .. r[2])
+    check(S.I[r[1]] ~= nil or S.I[r[1] .. "_r"] ~= nil, "visibility target missing " .. r[1])
+end
+local function set(name, v) S.I[name].v = v; S.NotifyChanged(S.I[name], Number(v), 0) end
+if S.I.shape then
+    set("shape", 8); check(not shown("thick") and not shown("facets"), "a ball hides thickness and facets")
+    set("shape", 4); check(shown("facets") and shown("curve"), "kaleido shows facets and curvature")
+    set("count", 1); check(not shown("spacing"), "one glass hides the array controls")
+    set("count", 3); check(shown("spacing") and shown("layout"), "three glasses show the array controls")
+    set("mat", 2); check(not shown("ior"), "a real material hides the IOR slider")
+    set("mat", 0); check(shown("ior"), "custom IOR shows the IOR slider")
+    set("light", 0); check(not shown("lightC"), "no light hides its colour")
+    S.I.MotionFile.v = "x.csv"; S.NotifyChanged(S.I.MotionFile, { Value = "x.csv" }, 0); check(shown("MotionAmount"), "a motion file shows its controls")
+    S.I.MotionFile.v = ""; S.NotifyChanged(S.I.MotionFile, { Value = "" }, 0); check(not shown("MotionAmount"), "no motion file hides its controls")
+else
+    set("mode", 0); check(not shown("FocusCenter") and not shown("dFocus"), "whole frame hides focus and depth controls")
+    set("mode", 1); check(shown("FocusCenter") and not shown("dFocus"), "focus oval shows its controls")
+    set("mode", 2); check(shown("dFocus") and not shown("FocusCenter"), "depth map shows its controls")
+    set("coat", 3); check(shown("coatC"), "custom coating shows the colour")
+end
+
+-- Surprise Me: forty looks, every value inside its control, every look renders
+for n = 1, 40 do
+    S.NotifyChanged(S.I.Surprise, Number(1), 0)
+    for _, o in ipairs(order) do
+        local a = o.attrs
+        if a.LINKID_DataType == "Number" and o.v ~= nil then
+            if a.INP_MinAllowed then check(o.v >= a.INP_MinAllowed - 1e-9 and o.v <= a.INP_MaxAllowed + 1e-9, "surprise out of range " .. o.id .. " = " .. o.v) end
+            local items = 0
+            for _, e in ipairs(a) do if e.CCS_AddString or e.MBTNC_AddButton then items = items + 1 end end
+            if items > 0 then check(o.v == math.floor(o.v) and o.v >= 0 and o.v < items, "surprise picks a missing item " .. o.id) end
+            if a.INP_Integer then check(o.v == math.floor(o.v), "surprise gives a fraction to " .. o.id) end
+        end
+    end
+    S.Process(req)
+end
+print("surprise looks 40")
+S.NotifyChanged(S.I.ResetPos, Number(1), 0)
+local c = S.I.Center or S.I.FocusCenter
+check(c.x == 0.5 and c.y == 0.5, "Reset Placement centres the glass")
+
 req.IsQuick = function() return true end
 S.Process(req)
 check(NODE.set.ui_quality == 1, "Auto quality should be Standard in quick mode")

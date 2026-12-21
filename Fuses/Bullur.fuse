@@ -1,5 +1,5 @@
 --[[
-  BULLUR Glass v2.0
+  BULLUR Glass v3.0
   Ray traced optical glass in front of the lens.
   GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
   The optical model is the same code as the DCTL version of this plugin.
@@ -1371,11 +1371,146 @@ function MotionAt(req)
     return out
 end
 
+-- Controls that only matter for some settings hide themselves: (control, source, test, value)
+VISIBILITY = {
+    { "thick", "shape", "notin", {7, 8, 10, 11, 12, 13} },
+    { "curve", "shape", "notin", {7, 8, 10, 11, 12, 13} },
+    { "facets", "shape", "in", {4, 5, 11} },
+    { "core", "shape", "in", {4, 9, 10, 13} },
+    { "hole", "shape", "notin", {7, 8, 9, 11, 12, 13} },
+    { "ior", "mat", "eq", 0 },
+    { "layout", "count", "gt", 1 },
+    { "spacing", "count", "gt", 1 },
+    { "arrAngle", "count", "gt", 1 },
+    { "arrRoll", "count", "gt", 1 },
+    { "arrDepth", "count", "gt", 1 },
+    { "scatter", "count", "gt", 1 },
+    { "patAmt", "pattern", "gt", 0 },
+    { "patNum", "pattern", "gt", 0 },
+    { "patMove", "pattern", "gt", 0 },
+    { "filmNm", "film", "gt", 0 },
+    { "lightH", "light", "gt", 0 },
+    { "lightV", "light", "gt", 0 },
+    { "lightS", "light", "gt", 0 },
+    { "lightC", "light", "gt", 0 },
+    { "edgeSoft", "edge", "ne", 3 },
+    { "mistR", "mist", "gt", 0 },
+    { "animAmt", "anim", "gt", 0 },
+    { "animSpd", "anim", "gt", 0 },
+    { "animOfs", "anim", "gt", 0 },
+    { "shutter", "anim", "gt", 0 },
+    { "MotionKind", "MotionFile", "text", nil },
+    { "MotionAmount", "MotionFile", "text", nil },
+    { "MotionOffset", "MotionFile", "text", nil },
+    { "MotionLoop", "MotionFile", "text", nil },
+}
+
+local function vis_targets(name)
+    if I[name] then return { I[name] } end
+    local t = {}
+    for _, k in ipairs({ "_r", "_g", "_b" }) do if I[name .. k] then t[#t + 1] = I[name .. k] end end
+    return t
+end
+
+function UpdateVisibility(time, inp, param)
+    local cache = {}
+    local function value(name)
+        if cache[name] == nil then
+            local src, v = I[name], nil
+            if src ~= nil and src == inp and param ~= nil then
+                v = param.Value
+            elseif src ~= nil then
+                local p = src:GetSource(time)
+                v = p and p.Value
+            end
+            cache[name] = v == nil and false or v
+        end
+        return cache[name]
+    end
+    for _, r in ipairs(VISIBILITY) do
+        local v, show = value(r[2]), true
+        if r[3] == "text" then
+            show = type(v) == "string" and v ~= ""
+        elseif type(v) == "number" then
+            local n = math.floor(v + 0.5)
+            if r[3] == "eq" then show = n == r[4]
+            elseif r[3] == "ne" then show = n ~= r[4]
+            elseif r[3] == "gt" then show = v > r[4]
+            else
+                local hit = false
+                for _, x in ipairs(r[4]) do if n == x then hit = true end end
+                show = (r[3] == "in") == hit
+            end
+        end
+        for _, t in ipairs(vis_targets(r[1])) do t:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
+    end
+end
+
+local function rnd(a, b) return a + (b - a) * math.random() end
+local function irnd(a, b) return math.random(a, b) end
+local function pick(t) return t[math.random(#t)] end
+local function chance(p) return math.random() < p end
+
+-- A random look that still makes sense: every value stays inside its slider.
+function SurpriseMe(time)
+    pcall(function() math.randomseed(os.time() + math.floor((os.clock() * 1000003) % 100000)) end)
+    local v = {
+        shape = irnd(0, 13),
+        mat = pick{0, 1, 1, 2, 3, 4, 6, 7},
+        ior = rnd(1.35, 1.9),
+        curve = rnd(0.15, 0.8) * pick{1, 1, 1, -1},
+        thick = rnd(0.04, 0.3),
+        facets = irnd(3, 8),
+        core = rnd(0.15, 0.7),
+        hole = chance(0.25) and rnd(0.1, 0.4) or 0,
+        Size = rnd(0.15, 0.5),
+        dist = rnd(0.8, 2.0),
+        tiltX = rnd(-25, 25),
+        tiltY = rnd(-25, 25),
+        roll = rnd(-180, 180),
+        Center = { rnd(0.32, 0.68), rnd(0.32, 0.68) },
+        count = chance(0.35) and irnd(2, 6) or 1,
+        layout = irnd(0, 2),
+        spacing = rnd(0.8, 1.6),
+        arrAngle = rnd(-90, 90),
+        arrRoll = rnd(-30, 30),
+        arrDepth = rnd(-0.3, 0.3),
+        scatter = rnd(0, 0.6),
+        disp = rnd(0.1, 0.7),
+        fstop = pick{2.8, 4.0, 5.6, 8.0, 11.0},
+        focus = chance(0.2) and rnd(0.2, 0.6) or 0,
+        frost = chance(0.2) and rnd(0.05, 0.3) or 0,
+        smudge = chance(0.2) and rnd(0.1, 0.5) or 0,
+        pattern = chance(0.3) and irnd(1, 6) or 0,
+        patAmt = rnd(0.2, 0.7),
+        patNum = rnd(6, 24),
+        film = chance(0.25) and rnd(0.4, 1.0) or 0,
+        filmNm = rnd(250, 900),
+        ghost = chance(0.4) and rnd(0.5, 2.5) or 0,
+        boost = rnd(0.2, 1.2),
+        light = chance(0.3) and rnd(0.2, 1.5) or 0,
+        mist = chance(0.15) and rnd(0.2, 0.6) or 0,
+    }
+    for k, x in pairs(v) do
+        local t = I[k]
+        if t then
+            if type(x) == "table" then t:SetSource(Point(x[1], x[2]), time) else t:SetSource(Number(x), time) end
+        end
+    end
+end
+
+function ResetPlacement(time)
+    I.Center:SetSource(Point(0.5, 0.5), time)
+    I.tiltX:SetSource(Number(0), time)
+    I.tiltY:SetSource(Number(0), time)
+    I.roll:SetSource(Number(0), time)
+end
+
 function Create()
-    I.PresetLabel = self:AddInput("BULLUR Glass  v2.0", "PresetLabel", {
+    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#7fd3ff\"><b>B&Uuml;LLUR</b></font><br><font color=\"#9aa4ad\">optical glass &middot; v3.0</font></center>", "PresetLabel", {
         LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
     })
-    I.Preset = self:AddInput("Look", "Preset", {
+    I.Preset = self:AddInput("Look", "Preset", { INPS_StatusText = "Hazır görünüş. Seçib Load Look düyməsini basın.",
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
         INP_External = false, INP_Passive = true, CC_LabelPosition = "Horizontal",
         { CCS_AddString = "Glass", },
@@ -1404,12 +1539,23 @@ function Create()
         { CCS_AddString = "Double Diopter", },
         { CCS_AddString = "Dream Mist", },
     })
-    I.Load = self:AddInput("Load Look", "Load", {
+    I.Load = self:AddInput("Load Look", "Load", { INPS_StatusText = "Seçilmiş görünüşü bütün parametrlərə yükləyir.",
         LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
         INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 1.0,
     })
+    I.Surprise = self:AddInput("Surprise Me", "Surprise", { INPS_StatusText = "Hər basışda təsadüfi, amma gözəl bir şüşə qurur.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.ResetPos = self:AddInput("Reset Placement", "ResetPos", { INPS_StatusText = "Şüşəni kadrın mərkəzinə qaytarır, əyilmə və fırlanmanı sıfırlayır.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.GlassIntro = self:AddInput("<font color=\"#8d969e\"><i>Formanı seçin. Viewer-də xaçla sürükləyin, kvadratla böyüdün, xətlə fırladın.</i></font>", "GlassIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
     self:BeginControlNest("Shape", "ShapeNest", true)
-    I.shape = self:AddInput("Glass Shape", "shape", {
+    I.shape = self:AddInput("Glass Shape", "shape", { INPS_StatusText = "Şüşənin forması: diopter, prizma, kristal, kub və s.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
         INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
         { CCS_AddString = "Round Diopter", },
@@ -1427,104 +1573,107 @@ function Create()
         { CCS_AddString = "Glass Cube", },
         { CCS_AddString = "Glass Tube", },
     })
-    I.Size = self:AddInput("Size on Screen", "Size", {
+    I.Size = self:AddInput("Size on Screen", "Size", { INPS_StatusText = "Şüşənin ekrandakı ölçüsü. Viewer-də kvadratı çəkərək də dəyişin.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
         INP_Default = 0.375, INP_MinScale = 0.01, INP_MaxScale = 1.5, INP_MinAllowed = 0.002, INP_MaxAllowed = 6.0,
     })
-    I.thick = self:AddInput("Thickness", "thick", {
+    I.thick = self:AddInput("Thickness", "thick", { INPS_StatusText = "Şüşənin qalınlığı. Qalın şüşə şəkli daha çox sındırır.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.12, INP_MinScale = 0.01, INP_MaxScale = 1.5,
         INP_MinAllowed = 0.01, INP_MaxAllowed = 1.5,
     })
-    I.curve = self:AddInput("Curvature", "curve", {
+    I.curve = self:AddInput("Curvature", "curve", { INPS_StatusText = "Səthin əyriliyi. Mənfi dəyər lensi çökük edir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.12, INP_MinScale = -0.95, INP_MaxScale = 0.95,
         INP_MinAllowed = -0.95, INP_MaxAllowed = 0.95,
     })
-    I.facets = self:AddInput("Facet Count", "facets", {
+    I.facets = self:AddInput("Facet Count", "facets", { INPS_StatusText = "Üzlərin sayı (kaleydoskop, xətti üzlər, kristal çubuq).",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
         INP_Default = 6, INP_MinScale = 2.0, INP_MaxScale = 8.0,
         INP_MinAllowed = 2.0, INP_MaxAllowed = 8.0,
     })
-    I.core = self:AddInput("Facet Core", "core", {
+    I.core = self:AddInput("Facet Core", "core", { INPS_StatusText = "Ortadakı düz sahənin ölçüsü.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 0.9,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 0.9,
     })
-    I.hole = self:AddInput("Center Hole", "hole", {
+    I.hole = self:AddInput("Center Hole", "hole", { INPS_StatusText = "Ortada deşik: içindən baxanda şəkil dəyişmir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 0.95,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 0.95,
     })
     self:EndControlNest()
     self:BeginControlNest("Placement", "PlacementNest", true)
-    I.Center = self:AddInput("Glass Center", "Center", {
+    I.Center = self:AddInput("Glass Center", "Center", { INPS_StatusText = "Şüşənin yeri. Viewer-də xaçı sürükləyin.",
         LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
         INP_DefaultX = 0.5, INP_DefaultY = 0.5, PC_GrabPriority = 2,
     })
-    I.dist = self:AddInput("Glass Distance", "dist", {
+    I.dist = self:AddInput("Glass Distance", "dist", { INPS_StatusText = "Şüşənin kameradan məsafəsi. Yaxın şüşə daha bulanıq görünür.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 1.2, INP_MinScale = 0.5, INP_MaxScale = 6.0,
         INP_MinAllowed = 0.5, INP_MaxAllowed = 6.0,
     })
-    I.tiltX = self:AddInput("Tilt X", "tiltX", {
+    I.tiltX = self:AddInput("Tilt X", "tiltX", { INPS_StatusText = "Şüşəni üfüqi ox ətrafında əyir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = -180.0, INP_MaxScale = 180.0,
         INP_MinAllowed = -180.0, INP_MaxAllowed = 180.0,
     })
-    I.tiltY = self:AddInput("Tilt Y", "tiltY", {
+    I.tiltY = self:AddInput("Tilt Y", "tiltY", { INPS_StatusText = "Şüşəni şaquli ox ətrafında əyir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = -180.0, INP_MaxScale = 180.0,
         INP_MinAllowed = -180.0, INP_MaxAllowed = 180.0,
     })
-    I.roll = self:AddInput("Roll", "roll", {
+    I.roll = self:AddInput("Roll", "roll", { INPS_StatusText = "Şüşəni öz oxu ətrafında fırladır. Viewer-dəki xətti də çevirə bilərsiniz.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = -180.0, INP_MaxScale = 180.0,
         INP_MinAllowed = -180.0, INP_MaxAllowed = 180.0,
     })
     self:EndControlNest()
     self:BeginControlNest("Array", "ArrayNest", true)
-    I.count = self:AddInput("Glass Count", "count", {
+    I.count = self:AddInput("Glass Count", "count", { INPS_StatusText = "Neçə şüşə: 1-dən 6-ya qədər.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
         INP_Default = 1, INP_MinScale = 1.0, INP_MaxScale = 6.0,
         INP_MinAllowed = 1.0, INP_MaxAllowed = 6.0,
     })
-    I.layout = self:AddInput("Array Layout", "layout", {
-        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
-        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
-        { CCS_AddString = "Line", },
-        { CCS_AddString = "Ring", },
-        { CCS_AddString = "Scatter", },
+    I.layout = self:AddInput("Array Layout", "layout", { INPS_StatusText = "Nüsxələrin düzülüşü: xətt, halqa və ya dağınıq.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Line", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Ring", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Scatter", MBTNCD_ButtonWidth = 0.3333333333333333, },
     })
-    I.spacing = self:AddInput("Array Spacing", "spacing", {
+    I.spacing = self:AddInput("Array Spacing", "spacing", { INPS_StatusText = "Nüsxələr arasındakı məsafə.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 1.1, INP_MinScale = 0.2, INP_MaxScale = 4.0,
         INP_MinAllowed = 0.2, INP_MaxAllowed = 4.0,
     })
-    I.arrAngle = self:AddInput("Array Angle", "arrAngle", {
+    I.arrAngle = self:AddInput("Array Angle", "arrAngle", { INPS_StatusText = "Xəttin istiqaməti və ya halqanın başlanğıc bucağı.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = -180.0, INP_MaxScale = 180.0,
         INP_MinAllowed = -180.0, INP_MaxAllowed = 180.0,
     })
-    I.arrRoll = self:AddInput("Roll Step", "arrRoll", {
+    I.arrRoll = self:AddInput("Roll Step", "arrRoll", { INPS_StatusText = "Hər növbəti nüsxənin əlavə fırlanması.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = -180.0, INP_MaxScale = 180.0,
         INP_MinAllowed = -180.0, INP_MaxAllowed = 180.0,
     })
-    I.arrDepth = self:AddInput("Array Depth", "arrDepth", {
+    I.arrDepth = self:AddInput("Array Depth", "arrDepth", { INPS_StatusText = "Nüsxələri bir-birinin arxasına düzür: işıq bir neçə şüşədən keçir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = -1.0, INP_MaxScale = 1.0,
         INP_MinAllowed = -1.0, INP_MaxAllowed = 1.0,
     })
-    I.scatter = self:AddInput("Array Randomness", "scatter", {
+    I.scatter = self:AddInput("Array Randomness", "scatter", { INPS_StatusText = "Nüsxələrin yerinə və bucağına təsadüfi fərq verir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
     self:EndControlNest()
     self:AddControlPage("Optics")
+    I.OpticsIntro = self:AddInput("<font color=\"#8d969e\"><i>Material, kamera lensi və səth: şüşənin xarakteri burada qurulur.</i></font>", "OpticsIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
     self:BeginControlNest("Material", "MaterialNest", true)
-    I.mat = self:AddInput("Glass Material", "mat", {
+    I.mat = self:AddInput("Glass Material", "mat", { INPS_StatusText = "Real şüşə növü. Custom IOR seçsəniz, sınma gücünü özünüz verirsiniz.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
         INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
         { CCS_AddString = "Custom IOR", },
@@ -1536,51 +1685,51 @@ function Create()
         { CCS_AddString = "Sapphire", },
         { CCS_AddString = "Diamond", },
     })
-    I.ior = self:AddInput("Strength IOR", "ior", {
+    I.ior = self:AddInput("Strength IOR", "ior", { INPS_StatusText = "Sınma gücü: adi şüşə 1.5, almaz 2.4.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 1.5, INP_MinScale = 1.0, INP_MaxScale = 2.6,
         INP_MinAllowed = 1.0, INP_MaxAllowed = 2.6,
     })
-    I.disp = self:AddInput("Chromatic Aberration", "disp", {
+    I.disp = self:AddInput("Chromatic Aberration", "disp", { INPS_StatusText = "Rəng ayrılması. Real materialda 0.1 fiziki miqdardır.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
     self:EndControlNest()
     self:BeginControlNest("Camera Lens", "CameraLensNest", true)
-    I.fstop = self:AddInput("F Stop", "fstop", {
+    I.fstop = self:AddInput("F Stop", "fstop", { INPS_StatusText = "Kamera diafraqması: kiçik rəqəm yumşaq, böyük rəqəm kəskin kənar.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 8.0, INP_MinScale = 0.7, INP_MaxScale = 32.0,
         INP_MinAllowed = 0.7, INP_MaxAllowed = 32.0,
     })
-    I.blades = self:AddInput("Aperture Blades", "blades", {
+    I.blades = self:AddInput("Aperture Blades", "blades", { INPS_StatusText = "Diafraqma ləçəkləri (0-2 dairəvi).",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
         INP_Default = 0, INP_MinScale = 0.0, INP_MaxScale = 11.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 11.0,
     })
-    I.squeeze = self:AddInput("Anamorphic Bokeh", "squeeze", {
+    I.squeeze = self:AddInput("Anamorphic Bokeh", "squeeze", { INPS_StatusText = "Oval bokeh: anamorfik kamera kimi.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 1.0, INP_MinScale = 1.0, INP_MaxScale = 2.0,
         INP_MinAllowed = 1.0, INP_MaxAllowed = 2.0,
     })
-    I.focus = self:AddInput("Focus Shift", "focus", {
+    I.focus = self:AddInput("Focus Shift", "focus", { INPS_StatusText = "0: fokus səhnədə, 1: fokus şüşənin üzərində.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
     self:EndControlNest()
     self:BeginControlNest("Surface", "SurfaceNest", true)
-    I.frost = self:AddInput("Frost", "frost", {
+    I.frost = self:AddInput("Frost", "frost", { INPS_StatusText = "Buzlu şüşə: işığı səpələyir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
-    I.smudge = self:AddInput("Smudges", "smudge", {
+    I.smudge = self:AddInput("Smudges", "smudge", { INPS_StatusText = "Səthdə barmaq izi kimi ləkələr.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
-    I.pattern = self:AddInput("Surface Pattern", "pattern", {
+    I.pattern = self:AddInput("Surface Pattern", "pattern", { INPS_StatusText = "Səth naxışı: yiv, dalğa, yağış damlası, çat, döymə, Fresnel halqaları.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
         INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
         { CCS_AddString = "Smooth", },
@@ -1591,136 +1740,142 @@ function Create()
         { CCS_AddString = "Hammered", },
         { CCS_AddString = "Fresnel Rings", },
     })
-    I.patAmt = self:AddInput("Pattern Amount", "patAmt", {
+    I.patAmt = self:AddInput("Pattern Amount", "patAmt", { INPS_StatusText = "Naxışın gücü.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
-    I.patNum = self:AddInput("Pattern Scale", "patNum", {
+    I.patNum = self:AddInput("Pattern Scale", "patNum", { INPS_StatusText = "Naxışın sıxlığı.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 12.0, INP_MinScale = 1.0, INP_MaxScale = 40.0,
         INP_MinAllowed = 1.0, INP_MaxAllowed = 40.0,
     })
-    I.patMove = self:AddInput("Pattern Motion", "patMove", {
+    I.patMove = self:AddInput("Pattern Motion", "patMove", { INPS_StatusText = "Naxış hərəkət edir: axan yağış, dalğalanan su.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = -2.0, INP_MaxScale = 2.0,
         INP_MinAllowed = -2.0, INP_MaxAllowed = 2.0,
     })
     self:EndControlNest()
     self:BeginControlNest("Coating and Ghosts", "CoatingandGhostsNest", true)
-    I.film = self:AddInput("Iridescent Coating", "film", {
+    I.film = self:AddInput("Iridescent Coating", "film", { INPS_StatusText = "Sabun köpüyü kimi rəngli örtük.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
-    I.filmNm = self:AddInput("Coating Thickness nm", "filmNm", {
+    I.filmNm = self:AddInput("Coating Thickness nm", "filmNm", { INPS_StatusText = "Örtüyün qalınlığı rəngi dəyişir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 420.0, INP_MinScale = 80.0, INP_MaxScale = 1200.0,
         INP_MinAllowed = 80.0, INP_MaxAllowed = 1200.0,
     })
-    I.ghost = self:AddInput("Internal Ghosts", "ghost", {
+    I.ghost = self:AddInput("Internal Ghosts", "ghost", { INPS_StatusText = "Şüşənin içində əks olunan ikinci, solğun görüntü.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 10.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 10.0,
     })
-    I.tint_r = self:AddInput("Red", "tintRed", {
+    I.tint_r = self:AddInput("Red", "tintRed", { INPS_StatusText = "Şüşənin rəngi: qalın yerlərdə daha tünd görünür.",
         ICS_Name = "Glass Tint", CLRC_ShowWheel = false, LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
         INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 547, IC_ControlID = 0,
     })
-    I.tint_g = self:AddInput("Green", "tintGreen", {
+    I.tint_g = self:AddInput("Green", "tintGreen", { INPS_StatusText = "Şüşənin rəngi: qalın yerlərdə daha tünd görünür.",
         LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
         INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 547, IC_ControlID = 1,
     })
-    I.tint_b = self:AddInput("Blue", "tintBlue", {
+    I.tint_b = self:AddInput("Blue", "tintBlue", { INPS_StatusText = "Şüşənin rəngi: qalın yerlərdə daha tünd görünür.",
         LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
         INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 547, IC_ControlID = 2,
     })
     self:EndControlNest()
     self:BeginControlNest("Highlights", "HighlightsNest", true)
-    I.boost = self:AddInput("Highlight Boost", "boost", {
+    I.boost = self:AddInput("Highlight Boost", "boost", { INPS_StatusText = "Şüşədən keçən parlaq nöqtələri gücləndirir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 2.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
     })
-    I.thresh = self:AddInput("Highlight Threshold", "thresh", {
+    I.thresh = self:AddInput("Highlight Threshold", "thresh", { INPS_StatusText = "Hansı parlaqlıqdan sonra gücləndirmə başlayır.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.6, INP_MinScale = 0.0, INP_MaxScale = 4.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 4.0,
     })
     self:EndControlNest()
     self:AddControlPage("Light")
+    I.LightIntro = self:AddInput("<font color=\"#8d969e\"><i>Əkslər, virtual işıq və kadrdan kənar nə görünəcəyi.</i></font>", "LightIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
     self:BeginControlNest("Reflections", "ReflectionsNest", true)
-    I.refl = self:AddInput("Reflection Source", "refl", {
+    I.refl = self:AddInput("Reflection Source", "refl", { INPS_StatusText = "Səthdə kadrın özünün əksi.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 5.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 5.0,
     })
-    I.light = self:AddInput("Light Power", "light", {
+    I.light = self:AddInput("Light Power", "light", { INPS_StatusText = "Virtual işıq mənbəyinin parıltısı.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 10.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 10.0,
     })
-    I.lightH = self:AddInput("Light Angle H", "lightH", {
+    I.lightH = self:AddInput("Light Angle H", "lightH", { INPS_StatusText = "İşığın üfüqi bucağı.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 35.0, INP_MinScale = -90.0, INP_MaxScale = 90.0,
         INP_MinAllowed = -90.0, INP_MaxAllowed = 90.0,
     })
-    I.lightV = self:AddInput("Light Angle V", "lightV", {
+    I.lightV = self:AddInput("Light Angle V", "lightV", { INPS_StatusText = "İşığın şaquli bucağı.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 30.0, INP_MinScale = -90.0, INP_MaxScale = 90.0,
         INP_MinAllowed = -90.0, INP_MaxAllowed = 90.0,
     })
-    I.lightS = self:AddInput("Light Size", "lightS", {
+    I.lightS = self:AddInput("Light Size", "lightS", { INPS_StatusText = "İşığın ölçüsü: kiçik dəyər kəskin parıltı verir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.25, INP_MinScale = 0.02, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.02, INP_MaxAllowed = 1.0,
     })
-    I.lightC_r = self:AddInput("Red", "lightCRed", {
+    I.lightC_r = self:AddInput("Red", "lightCRed", { INPS_StatusText = "İşığın rəngi.",
         ICS_Name = "Light Color", CLRC_ShowWheel = false, LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
         INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 703, IC_ControlID = 0,
     })
-    I.lightC_g = self:AddInput("Green", "lightCGreen", {
+    I.lightC_g = self:AddInput("Green", "lightCGreen", { INPS_StatusText = "İşığın rəngi.",
         LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
         INP_Default = 0.95, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 703, IC_ControlID = 1,
     })
-    I.lightC_b = self:AddInput("Blue", "lightCBlue", {
+    I.lightC_b = self:AddInput("Blue", "lightCBlue", { INPS_StatusText = "İşığın rəngi.",
         LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
         INP_Default = 0.88, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 703, IC_ControlID = 2,
     })
     self:EndControlNest()
     self:BeginControlNest("Beyond Frame", "BeyondFrameNest", true)
-    I.edge = self:AddInput("Beyond Frame", "edge", {
-        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
-        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
-        { CCS_AddString = "Mirror", },
-        { CCS_AddString = "Repeat", },
-        { CCS_AddString = "Stretch", },
-        { CCS_AddString = "Black", },
+    I.edge = self:AddInput("Beyond Frame", "edge", { INPS_StatusText = "Şüşə kadrdan kənara baxanda nə görsün.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Mirror", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Repeat", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Stretch", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Black", MBTNCD_ButtonWidth = 0.25, },
     })
-    I.edgeSoft = self:AddInput("Beyond Frame Blur", "edgeSoft", {
+    I.edgeSoft = self:AddInput("Beyond Frame Blur", "edgeSoft", { INPS_StatusText = "Kadrdan kənar hissəni yumşaldır.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 2.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
     })
-    I.UseEnv = self:AddInput("Use Environment Input", "UseEnv", {
+    I.UseEnv = self:AddInput("Use Environment Input", "UseEnv", { INPS_StatusText = "İkinci girişə qoşulmuş klipi kadrdan kənar və əkslər üçün işlədir.",
         LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1,
     })
     self:EndControlNest()
     self:BeginControlNest("Mist Filter", "MistFilterNest", true)
-    I.mist = self:AddInput("Mist Diffusion", "mist", {
+    I.mist = self:AddInput("Mist Diffusion", "mist", { INPS_StatusText = "Bütün kadra mist filtri kimi yumşaq parıltı.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
-    I.mistR = self:AddInput("Mist Radius", "mistR", {
+    I.mistR = self:AddInput("Mist Radius", "mistR", { INPS_StatusText = "Mist parıltısının genişliyi.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.35, INP_MinScale = 0.02, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.02, INP_MaxAllowed = 1.0,
     })
     self:EndControlNest()
     self:AddControlPage("Motion")
+    I.MotionIntro = self:AddInput("<font color=\"#8d969e\"><i>Hazır hərəkət, keyframe və ya telefonun giroskop faylı.</i></font>", "MotionIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
     self:BeginControlNest("Animation", "AnimationNest", true)
-    I.anim = self:AddInput("Animation", "anim", {
+    I.anim = self:AddInput("Animation", "anim", { INPS_StatusText = "Hazır hərəkət: əl titrəməsi, fırlanma, yellənmə və s.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
         INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
         { CCS_AddString = "Off", },
@@ -1730,52 +1885,55 @@ function Create()
         { CCS_AddString = "Slide Across", },
         { CCS_AddString = "Tumble", },
     })
-    I.animAmt = self:AddInput("Animation Amount", "animAmt", {
+    I.animAmt = self:AddInput("Animation Amount", "animAmt", { INPS_StatusText = "Hərəkətin gücü.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.5, INP_MinScale = 0.0, INP_MaxScale = 2.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
     })
-    I.animSpd = self:AddInput("Animation Speed", "animSpd", {
+    I.animSpd = self:AddInput("Animation Speed", "animSpd", { INPS_StatusText = "Hərəkətin sürəti.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 5.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 5.0,
     })
-    I.animOfs = self:AddInput("Animation Offset", "animOfs", {
+    I.animOfs = self:AddInput("Animation Offset", "animOfs", { INPS_StatusText = "Hərəkəti zamanda sürüşdürür.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 60.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 60.0,
     })
-    I.shutter = self:AddInput("Motion Blur", "shutter", {
+    I.shutter = self:AddInput("Motion Blur", "shutter", { INPS_StatusText = "Hərəkət bulanıqlığı. 0.5 = 180 dərəcə obtürator.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.5, INP_MinScale = 0.0, INP_MaxScale = 2.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
     })
     self:EndControlNest()
     self:BeginControlNest("Motion File", "MotionFileNest", true)
-    I.MotionFile = self:AddInput("Motion File", "MotionFile", {
+    I.MotionFile = self:AddInput("Motion File", "MotionFile", { INPS_StatusText = "Bucaq və ya giroskop məlumatı olan CSV faylı.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Text", INPID_InputControl = "FileControl", FC_IsSaver = false,
         FCS_FilterString = "Motion data (*.csv;*.txt)|*.csv;*.txt|All Files (*.*)|*.*||",
     })
-    I.MotionKind = self:AddInput("File Holds", "MotionKind", {
+    I.MotionKind = self:AddInput("File Holds", "MotionKind", { INPS_StatusText = "Faylda dərəcə ilə bucaqlar, yoxsa giroskop sürəti var.",
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
         { CCS_AddString = "Angles in degrees", },
         { CCS_AddString = "Gyroscope rate in rad/s", },
     })
-    I.MotionAmount = self:AddInput("Motion Amount", "MotionAmount", {
+    I.MotionAmount = self:AddInput("Motion Amount", "MotionAmount", { INPS_StatusText = "Fayldakı hərəkətin gücü.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
         INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 3.0, INP_MinAllowed = 0.0, INP_MaxAllowed = 20.0,
     })
-    I.MotionOffset = self:AddInput("Start Offset (s)", "MotionOffset", {
+    I.MotionOffset = self:AddInput("Start Offset (s)", "MotionOffset", { INPS_StatusText = "Faylın hansı saniyəsindən başlasın.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
         INP_Default = 0.0, INP_MinScale = -30.0, INP_MaxScale = 30.0,
     })
-    I.MotionLoop = self:AddInput("Loop Motion", "MotionLoop", {
+    I.MotionLoop = self:AddInput("Loop Motion", "MotionLoop", { INPS_StatusText = "Fayl bitəndə əvvəldən təkrarlansın.",
         LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1,
     })
     self:EndControlNest()
     self:AddControlPage("Output")
+    I.OutputIntro = self:AddInput("<font color=\"#8d969e\"><i>Giriş qamması, keyfiyyət və baxış rejimi.</i></font>", "OutputIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
     self:BeginControlNest("Output", "OutputNest", true)
-    I.space = self:AddInput("Input Gamma", "space", {
+    I.space = self:AddInput("Input Gamma", "space", { INPS_StatusText = "Node-a gələn görüntünün qamması.",
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
         INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
         { CCS_AddString = "Rec.709 Gamma 2.4", },
@@ -1789,26 +1947,26 @@ function Create()
         { CCS_AddString = "Panasonic VLog", },
         { CCS_AddString = "RED Log3G10", },
     })
-    I.quality = self:AddInput("Quality", "quality", {
-        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
-        INP_Default = 4, INP_Integer = true, CC_LabelPosition = "Horizontal",
-        { CCS_AddString = "Draft", },
-        { CCS_AddString = "Standard", },
-        { CCS_AddString = "High", },
-        { CCS_AddString = "Final Render", },
-        { CCS_AddString = "Auto: Standard in viewer, Final on render", },
+    I.quality = self:AddInput("Quality", "quality", { INPS_StatusText = "Auto: viewer-də sürətli, renderdə ən yaxşı keyfiyyət.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 4, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Draft", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Std", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "High", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Final", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Auto", MBTNCD_ButtonWidth = 0.2, },
     })
-    I.mix = self:AddInput("Mix", "mix", {
+    I.mix = self:AddInput("Mix", "mix", { INPS_StatusText = "Effektin gücü: 0 orijinal, 1 tam effekt.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
-    I.view = self:AddInput("View", "view", {
-        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
-        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
-        { CCS_AddString = "Result", },
-        { CCS_AddString = "Placement Guide", },
-        { CCS_AddString = "Glass Mask", },
+    I.view = self:AddInput("View", "view", { INPS_StatusText = "Guide şüşənin yerini, Mask isə maskasını göstərir.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Result", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Guide", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Mask", MBTNCD_ButtonWidth = 0.3333333333333333, },
     })
     self:EndControlNest()
     I.Size:SetAttrs({ INPID_PreviewControl = "RectangleControl", RCP_Center = I.Center, RCP_Angle = I.roll, RCD_LockAspect = 1.0 })
@@ -1817,11 +1975,26 @@ function Create()
     InImage = self:AddInput("Input", "Input", { LINKID_DataType = "Image", LINK_Main = 1 })
     InEnv = self:AddInput("Environment", "Environment", { LINKID_DataType = "Image", LINK_Main = 2, INP_Required = false })
     OutImage = self:AddOutput("Output", "Output", { LINKID_DataType = "Image", LINK_Main = 1 })
+
+    VIS_SOURCES = {}
+    for _, r in ipairs(VISIBILITY) do if I[r[2]] then VIS_SOURCES[I[r[2]]] = true end end
+end
+
+function OnAddToFlow()
+    UpdateVisibility(0)
+end
+
+-- Buttons, and controls that show or hide others.
+function NotifyChanged(inp, param, time)
+    if inp == nil then return end
+    if param ~= nil and inp == I.Load then LoadLook(time)
+    elseif param ~= nil and inp == I.Surprise then SurpriseMe(time)
+    elseif param ~= nil and inp == I.ResetPos then ResetPlacement(time) end
+    if (VIS_SOURCES and VIS_SOURCES[inp]) or inp == I.Load or inp == I.Surprise then UpdateVisibility(time, inp, param) end
 end
 
 -- "Load Look" copies the chosen preset into every control, as a keyframe if the control is animated.
-function NotifyChanged(inp, param, time)
-    if inp ~= I.Load or param == nil then return end
+function LoadLook(time)
     local choice = PRESETS[math.floor(I.Preset:GetSource(time).Value + 0.5) + 1]
     if not choice then return end
     for k, v in pairs(choice.values) do

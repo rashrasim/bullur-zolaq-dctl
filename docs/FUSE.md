@@ -12,6 +12,17 @@ BÜLLUR və ZOLAQ Fusion **Fuse** kimi də gəlir. Optik kod DCTL versiyası il�
 | İkinci giriş | Yoxdur | BÜLLUR: ətraf mühit klipi. ZOLAQ: dərinlik xəritəsi |
 | Keyfiyyət | Əl ilə | **Auto**: viewer-də Standard, renderdə Final |
 
+## Panel
+
+- **Başlıq və tablar:** hər tabın başında bir sətirlik izah var.
+- **Ağıllı görünmə:** yalnız işə yarayan parametrlər görünür. Məsələn, Facet Count yalnız üzlü formalarda çıxır. Light Angle yalnız işıq yanılıbsa, massiv ayarları yalnız bir neçə şüşə olanda, Strength IOR yalnız Custom IOR materialında, hərəkət faylı ayarları isə yalnız fayl seçiləndə görünür. ZOLAQ-da fokus və dərinlik ayarları seçilmiş rejimə görə dəyişir.
+- **Düymələr:** qısa seçimlər açılan siyahı yox, yan-yana düymələrdir: Layout, Beyond Frame, View, Quality, Cylinder Position, Coating, Defocus Area.
+- **Kömək:** siçanı istənilən parametrin üzərinə gətirin, Resolve-un status sətrində Azərbaycanca izahı görünəcək.
+- **Surprise Me:** hər basışda təsadüfi, amma məntiqli bir görünüş qurur. Forma, material, massiv, naxış, örtük və işıq dəyişir. Bəyəndiyiniz görünüşü keyframe ilə saxlaya bilərsiniz.
+- **Reset Placement:** BÜLLUR-da şüşəni mərkəzə qaytarır və əyilməni sıfırlayır, ZOLAQ-da fokus sahəsini mərkəzə qaytarır.
+
+Edit səhifəsindəki effektlərdə bütün idarəetmə elementləri görünür, ağıllı gizlətmə yalnız Fusion səhifəsində işləyir.
+
 ## Harada tapmaq olar
 
 - **Edit səhifəsi:** Effects → Fusion Effects → **BULLUR Glass** və ya **ZOLAQ Anamorphic**. Klipin üzərinə atın, Inspector-da tablar görünəcək.

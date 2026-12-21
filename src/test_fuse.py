@@ -153,7 +153,7 @@ class Tex(C.Structure):
 
 
 def fuse_parts(plugin):
-    text = (ROOT / "Fuses" / f"{plugin}.fuse").read_text()
+    text = (ROOT / "Fuses" / f"{plugin}.fuse").read_text(encoding="utf-8")
     decl = re.search(r"ParamsDecl = \[==\[\n(.*?)\]==\]", text, re.S).group(1)
     src = re.search(r"KernelSource = \[==\[\n(.*?)\]==\]", text, re.S).group(1)
     return decl, src

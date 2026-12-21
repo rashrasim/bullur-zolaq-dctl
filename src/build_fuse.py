@@ -9,9 +9,10 @@ from pathlib import Path
 import build
 import build_zolaq
 import motion
+import ui_extras as UX
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "2.0"
+VERSION = "3.0"
 ASPECT = 16.0 / 9.0      # frame aspect assumed when presets are converted to screen units
 
 UI_RE = re.compile(r"^DEFINE_UI_PARAMS\((\w+), ([^,]+), (\w+), (.*)\)$", re.M)
@@ -188,10 +189,21 @@ def params_decl(ui):
 
 
 # ------------------------------------------------------------------ Lua UI
-def lua_control(c, default=None):
+def lua_control(c, default=None, plugin=None):
     """One AddInput for an ordinary DCTL control."""
     v, d = c["var"][3:], c["default"] if default is None else default
     lab = lua_str(c["label"])
+    buttons = UX.MULTI.get(plugin, {}).get(v)
+    if c["kind"] == "DCTLUI_COMBO_BOX" and buttons:
+        n = len(c["items"]) + (1 if v == "quality" else 0)
+        assert len(buttons) == n, (v, buttons, c["items"])
+        if v == "quality":
+            d = len(c["items"])
+        rows = "".join(f"\n        {{ MBTNC_AddButton = {lua_str(b)}, MBTNCD_ButtonWidth = {1.0 / n!r}, }}," for b in buttons)
+        return f"""    I.{v} = self:AddInput({lab}, "{v}", {{
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = {d}, INP_Integer = true, MBTNC_StretchToFit = true,{rows}
+    }})"""
     if c["kind"] == "DCTLUI_COMBO_BOX":
         items = "".join(f"\n        {{ CCS_AddString = {lua_str(s.replace('Rec709', 'Rec.709').replace('Depth In Alpha', 'Depth Map'))}, }}," for s in c["items"])
         extra = ""
@@ -357,7 +369,7 @@ def build_fuse(plugin):
     sv = screen_values(plugin, base)
 
     placed = set()
-    create = [f"""    I.PresetLabel = self:AddInput("{spec['name']}  v{VERSION}", "PresetLabel", {{
+    create = [f"""    I.PresetLabel = self:AddInput({lua_str(UX.HEADER[plugin].format(v=VERSION))}, "PresetLabel", {{
         LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
     }})
     I.Preset = self:AddInput("Look", "Preset", {{
@@ -369,17 +381,29 @@ def build_fuse(plugin):
     I.Load = self:AddInput("Load Look", "Load", {
         LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
         INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 1.0,
+    })
+    I.Surprise = self:AddInput("Surprise Me", "Surprise", {
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.ResetPos = self:AddInput("Reset Placement", "ResetPos", {
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
     })""")
     for pi, (page, nests) in enumerate(spec["pages"]):
         if pi > 0:
             create.append(f'    self:AddControlPage("{page}")')
+        intro = '<font color="#8d969e"><i>' + UX.INTRO[plugin][page] + '</i></font>'
+        create.append(f"""    I.{page}Intro = self:AddInput({lua_str(intro)}, "{page}Intro", {{
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    }})""")
         for nest, names in nests:
             create.append(f'    self:BeginControlNest("{nest}", "{re.sub("[^A-Za-z]", "", nest)}Nest", true)')
             for n in names:
                 if n in SPECIAL:
                     create.append(lua_special(plugin, n, base, sv))
                 else:
-                    create.append(lua_control(by_var[n], base.get(n)))
+                    create.append(lua_control(by_var[n], base.get(n), plugin))
                 placed.add(n)
             create.append("    self:EndControlNest()")
     missing = set(by_var) - placed - REPLACED[plugin]
@@ -391,6 +415,104 @@ def build_fuse(plugin):
     I.roll:SetAttrs({ INPID_PreviewControl = "AngleControl", ACP_Center = I.Center, ACP_Radius = I.Size, PC_GrabPriority = 1 })""")
     else:
         create.append("""    I.FocusSize:SetAttrs({ INPID_PreviewControl = "RectangleControl", RCP_Center = I.FocusCenter, RCD_LockAspect = 1.0 })""")
+
+    help_ = UX.HELP[plugin]
+    sources = {r[1] for r in UX.VISIBILITY[plugin]}
+
+    def decorate(m):
+        cid = m.group(2)
+        key = re.sub("(Red|Green|Blue)$", "", cid) if cid not in help_ else cid
+        extra = ""
+        if key in help_:
+            extra += f" INPS_StatusText = {lua_str(help_[key])},"
+        if cid in sources:
+            extra += " INP_DoNotifyChanged = true,"
+        return m.group(0) + extra
+    text = "\n".join(create)
+    text = re.sub(r'self:AddInput\(("(?:[^"\\]|\\.)*"), "(\w+)", \{', decorate, text)
+    missing_help = {m for m in re.findall(r'self:AddInput\("(?:[^"\\]|\\.)*", "(\w+)", \{(?! INPS_StatusText)', text)
+                    if not m.endswith(("Intro", "Label"))}
+    assert not missing_help, f"{plugin}: controls without help: {missing_help}"
+    create = [text]
+
+    vis_rows = []
+    for target, src, test, val in UX.VISIBILITY[plugin]:
+        lv = "nil" if val is None else ("{" + ", ".join(map(str, val)) + "}" if isinstance(val, list) else repr(val))
+        vis_rows.append(f'    {{ "{target}", "{src}", "{test}", {lv} }},')
+    surprise = "\n".join(f"        {k} = {e}," for k, e in UX.SURPRISE[plugin].items())
+    reset = ('    I.Center:SetSource(Point(0.5, 0.5), time)\n    I.tiltX:SetSource(Number(0), time)\n'
+             '    I.tiltY:SetSource(Number(0), time)\n    I.roll:SetSource(Number(0), time)') if plugin == "Bullur" else \
+            '    I.FocusCenter:SetSource(Point(0.5, 0.5), time)'
+    ui_lua = f"""
+-- Controls that only matter for some settings hide themselves: (control, source, test, value)
+VISIBILITY = {{
+{chr(10).join(vis_rows)}
+}}
+
+local function vis_targets(name)
+    if I[name] then return {{ I[name] }} end
+    local t = {{}}
+    for _, k in ipairs({{ "_r", "_g", "_b" }}) do if I[name .. k] then t[#t + 1] = I[name .. k] end end
+    return t
+end
+
+function UpdateVisibility(time, inp, param)
+    local cache = {{}}
+    local function value(name)
+        if cache[name] == nil then
+            local src, v = I[name], nil
+            if src ~= nil and src == inp and param ~= nil then
+                v = param.Value
+            elseif src ~= nil then
+                local p = src:GetSource(time)
+                v = p and p.Value
+            end
+            cache[name] = v == nil and false or v
+        end
+        return cache[name]
+    end
+    for _, r in ipairs(VISIBILITY) do
+        local v, show = value(r[2]), true
+        if r[3] == "text" then
+            show = type(v) == "string" and v ~= ""
+        elseif type(v) == "number" then
+            local n = math.floor(v + 0.5)
+            if r[3] == "eq" then show = n == r[4]
+            elseif r[3] == "ne" then show = n ~= r[4]
+            elseif r[3] == "gt" then show = v > r[4]
+            else
+                local hit = false
+                for _, x in ipairs(r[4]) do if n == x then hit = true end end
+                show = (r[3] == "in") == hit
+            end
+        end
+        for _, t in ipairs(vis_targets(r[1])) do t:SetAttrs({{ IC_Visible = show, PC_Visible = show }}) end
+    end
+end
+
+local function rnd(a, b) return a + (b - a) * math.random() end
+local function irnd(a, b) return math.random(a, b) end
+local function pick(t) return t[math.random(#t)] end
+local function chance(p) return math.random() < p end
+
+-- A random look that still makes sense: every value stays inside its slider.
+function SurpriseMe(time)
+    pcall(function() math.randomseed(os.time() + math.floor((os.clock() * 1000003) % 100000)) end)
+    local v = {{
+{surprise}
+    }}
+    for k, x in pairs(v) do
+        local t = I[k]
+        if t then
+            if type(x) == "table" then t:SetSource(Point(x[1], x[2]), time) else t:SetSource(Number(x), time) end
+        end
+    end
+end
+
+function ResetPlacement(time)
+{reset}
+end
+"""
 
     params = params_decl(ui)
     kernel = kernel_source(plugin, dctl, ui, spec)
@@ -427,18 +549,33 @@ KernelSource = [==[
 {lua_presets(plugin, ui, presets)}
 
 I = {{}}
-{motion.LUA if plugin == "Bullur" else ""}
+{motion.LUA if plugin == "Bullur" else ""}{ui_lua}
 function Create()
 {nl.join(create)}
 
     InImage = self:AddInput("Input", "Input", {{ LINKID_DataType = "Image", LINK_Main = 1 }})
     InEnv = self:AddInput("{spec["env_label"]}", "{spec["env_label"]}", {{ LINKID_DataType = "Image", LINK_Main = 2, INP_Required = false }})
     OutImage = self:AddOutput("Output", "Output", {{ LINKID_DataType = "Image", LINK_Main = 1 }})
+
+    VIS_SOURCES = {{}}
+    for _, r in ipairs(VISIBILITY) do if I[r[2]] then VIS_SOURCES[I[r[2]]] = true end end
+end
+
+function OnAddToFlow()
+    UpdateVisibility(0)
+end
+
+-- Buttons, and controls that show or hide others.
+function NotifyChanged(inp, param, time)
+    if inp == nil then return end
+    if param ~= nil and inp == I.Load then LoadLook(time)
+    elseif param ~= nil and inp == I.Surprise then SurpriseMe(time)
+    elseif param ~= nil and inp == I.ResetPos then ResetPlacement(time) end
+    if (VIS_SOURCES and VIS_SOURCES[inp]) or inp == I.Load or inp == I.Surprise then UpdateVisibility(time, inp, param) end
 end
 
 -- "Load Look" copies the chosen preset into every control, as a keyframe if the control is animated.
-function NotifyChanged(inp, param, time)
-    if inp ~= I.Load or param == nil then return end
+function LoadLook(time)
     local choice = PRESETS[math.floor(I.Preset:GetSource(time).Value + 0.5) + 1]
     if not choice then return end
     for k, v in pairs(choice.values) do
@@ -551,7 +688,7 @@ if __name__ == "__main__":
     for plugin in SPECS:
         lua = build_fuse(plugin)
         path = out / f"{plugin}.fuse"
-        path.write_text(lua, encoding="ascii", newline="\n")
+        path.write_text(lua, encoding="utf-8", newline="\n")
         setting = tpl / f"{SPECS[plugin]['name']}.setting"
         setting.write_text(build_setting(plugin, lua), encoding="ascii", newline="\n")
         print(path.name, path.stat().st_size // 1024, "KB,", setting.name, setting.read_text().count("InstanceInput"), "controls")
