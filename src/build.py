@@ -2,6 +2,8 @@
 import re
 from pathlib import Path
 
+import dctl_expand
+
 ROOT = Path(__file__).resolve().parent.parent
 SHAPES = dict(lens=0, split=1, cyl=2, cone=3, kaleido=4, strips=5, wedge=6, prism=7, ball=8, pane=9,
               diamond=10, rod=11, cube=12, tube=13)
@@ -11,7 +13,8 @@ BASE = dict(shape=0, size=0.8, thick=0.12, curve=0.12, facets=6, core=0.3, hole=
             ior=1.5, disp=0.3, fstop=8.0, focus=0.0, frost=0.0, boost=0.3,
             pattern=0, patAmt=0.3, patNum=12.0, light=0.0,
             mat=0, blades=0, squeeze=1.0, smudge=0.0, film=0.0, filmNm=420.0, ghost=0.0,
-            patMove=0.0, shutter=0.5, mist=0.0, mistR=0.35)
+            patMove=0.0, shutter=0.5, mist=0.0, mistR=0.35,
+            count=1, layout=0, spacing=1.1, arrAngle=0.0, arrRoll=0.0, scatter=0.0, arrDepth=0.0)
 
 PRESETS = {
     "Bullur 00 Glass": {},
@@ -34,10 +37,14 @@ PRESETS = {
     "Bullur 17 Hammered Glass": dict(shape="pane", size=2.2, curve=0.02, core=0.95, mat=1, pattern=5, patAmt=0.5, patNum=18.0, fstop=8.0, disp=0.3),
     "Bullur 18 Fresnel Lens": dict(shape="lens", size=1.1, curve=0.1, pattern=6, patAmt=0.45, patNum=14.0, fstop=8.0, disp=0.6, boost=0.8),
     "Bullur 19 Iridescent": dict(shape="kaleido", size=1.2, curve=0.45, facets=7, core=0.35, film=0.9, filmNm=520.0, fstop=8.0, disp=0.5, boost=0.6, light=1.0),
+    "Bullur 21 Prism Row": dict(shape="prism", size=0.35, count=4, spacing=1.0, arrRoll=12.0, tiltY=24.0, mat=2, fstop=8.0, disp=0.5, boost=0.8, ghost=1.0),
+    "Bullur 22 Crystal Ring": dict(shape="ball", size=0.18, count=6, layout=1, spacing=1.25, fstop=11.0, mat=1, disp=0.3, light=1.5, boost=0.6),
+    "Bullur 23 Floating Shards": dict(shape="wedge", size=0.5, curve=0.7, thick=0.08, count=6, layout=2, scatter=0.8, spacing=1.0, fstop=11.0, mat=2, disp=0.5, ghost=1.5, boost=0.8, light=0.3),
+    "Bullur 24 Double Diopter": dict(shape="lens", size=0.6, curve=0.35, count=2, spacing=0.95, fstop=4.0, disp=0.25),
     "Bullur 20 Dream Mist": dict(shape="cone", size=1.5, curve=0.3, hole=0.35, fstop=4.0, disp=0.6, boost=1.0, frost=0.25, mist=0.6, mistR=0.45),
 }
 
-INT_KEYS = {"shape", "facets", "pattern", "mat", "blades"}
+INT_KEYS = {"shape", "facets", "pattern", "mat", "blades", "count", "layout"}
 
 
 def render(name):
@@ -58,5 +65,5 @@ if __name__ == "__main__":
     out = ROOT / "Bullur"
     out.mkdir(exist_ok=True)
     for name in PRESETS:
-        (out / f"{name}.dctl").write_text(render(name), encoding="ascii", newline="\n")
+        (out / f"{name}.dctl").write_text(dctl_expand.expand(render(name)), encoding="ascii", newline="\n")
     print(len(PRESETS), "files ->", out.name)

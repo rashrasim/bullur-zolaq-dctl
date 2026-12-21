@@ -13,6 +13,14 @@ DEFINE_UI_PARAMS(ui_facets, Facet Count, DCTLUI_SLIDER_INT, 6, 2, 8, 1)
 DEFINE_UI_PARAMS(ui_core, Facet Core, DCTLUI_SLIDER_FLOAT, 0.3, 0.0, 0.9, 0.01)
 DEFINE_UI_PARAMS(ui_hole, Center Hole, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 0.95, 0.01)
 
+DEFINE_UI_PARAMS(ui_count, Glass Count, DCTLUI_SLIDER_INT, 1, 1, 6, 1)
+DEFINE_UI_PARAMS(ui_layout, Array Layout, DCTLUI_COMBO_BOX, 0, { AR_LINE, AR_RING, AR_SCATTER }, { Line, Ring, Scatter })
+DEFINE_UI_PARAMS(ui_spacing, Array Spacing, DCTLUI_SLIDER_FLOAT, 1.1, 0.2, 4.0, 0.01)
+DEFINE_UI_PARAMS(ui_arrAngle, Array Angle, DCTLUI_SLIDER_FLOAT, 0.0, -180.0, 180.0, 0.5)
+DEFINE_UI_PARAMS(ui_arrRoll, Roll Step, DCTLUI_SLIDER_FLOAT, 0.0, -180.0, 180.0, 0.5)
+DEFINE_UI_PARAMS(ui_scatter, Array Randomness, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_arrDepth, Array Depth, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+
 DEFINE_UI_PARAMS(ui_posX, Position X, DCTLUI_SLIDER_FLOAT, -0.75, -2.5, 2.5, 0.005)
 DEFINE_UI_PARAMS(ui_posY, Position Y, DCTLUI_SLIDER_FLOAT, 0.0, -2.5, 2.5, 0.005)
 DEFINE_UI_PARAMS(ui_dist, Glass Distance, DCTLUI_SLIDER_FLOAT, 1.2, 0.5, 6.0, 0.01)
@@ -68,8 +76,6 @@ DEFINE_UI_PARAMS(ui_mix, Mix, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
 DEFINE_UI_PARAMS(ui_view, View, DCTLUI_COMBO_BOX, 0, { VW_RESULT, VW_GUIDE, VW_MASK }, { Result, Placement Guide, Glass Mask })
 
 #ifndef G_HOST_DEFINED
-#define G_TEXPARAMS __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB
-#define G_TEXARGS p_TexR, p_TexG, p_TexB
 #define G_PIX(x, y, h) make_float3(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y))
 #define G_ENVPIX(x, y, h) G_PIX(x, y, h)
 #define G_HAS_ENV 0
@@ -88,6 +94,10 @@ DEFINE_UI_PARAMS(ui_view, View, DCTLUI_COMBO_BOX, 0, { VW_RESULT, VW_GUIDE, VW_M
 #define G_MAXQ    20
 #define G_BOUNCES 10
 #define G_FAR     1.0e20f
+#define G_MAXC    6
+#ifndef G_ADAPTIVE
+#define G_ADAPTIVE 1
+#endif
 
 // ---------------------------------------------------------------- vectors ---
 __DEVICE__ float3 g_add(float3 a, float3 b) { return make_float3(a.x + b.x, a.y + b.y, a.z + b.z); }
@@ -441,6 +451,25 @@ __DEVICE__ GHit g_enter(GPTR const GSolid* s, float3 o, float3 d)
     return h;
 }
 
+// The copies of the glass: where each one is and how it is turned.
+typedef struct { int n; float3 pos[G_MAXC]; GBasis bas[G_MAXC]; } GArr;
+
+// Nearest way in over all copies; the ray comes back in that copy's own frame.
+__DEVICE__ GHit g_enterAny(GPTR const GSolid* s, GPTR const GArr* a, float size, float3 wo, float3 wd,
+                           GPTR int* copy, GPTR float3* lo, GPTR float3* ld)
+{
+    GHit best;
+    best.t = G_FAR; best.id = -1;
+    for (int c = 0; c < a->n; c++)
+    {
+        const float3 o = g_scl(g_toLocal(a->bas[c], g_sub(wo, a->pos[c])), 1.0f / size);
+        const float3 d = g_toLocal(a->bas[c], wd);
+        const GHit h = g_enter(s, o, d);
+        if (h.id >= 0 && h.t < best.t) { best = h; *copy = c; *lo = o; *ld = d; }
+    }
+    return best;
+}
+
 // Everything the tracer needs that comes from the user interface.
 typedef struct
 {
@@ -463,7 +492,7 @@ __DEVICE__ float g_fold(float x, float n, int mode)   // x in pixel edges 0..n
 }
 
 // u, v: picture plane, v in [-1, 1] over the frame height. Returns linear light.
-__DEVICE__ float3 g_picture(GEnv e, G_TEXPARAMS, float u, float v, float j1, float j2, int behind)
+__DEVICE__ float3 g_picture(GEnv e, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, float u, float v, float j1, float j2, int behind)
 {
     float hh = 0.5f * (float)e.H, hw = 0.5f * (float)e.W;
     float asp = hw / hh;
@@ -505,7 +534,7 @@ __DEVICE__ float3 g_picture(GEnv e, G_TEXPARAMS, float u, float v, float j1, flo
 }
 
 // What a ray sees after it leaves the glass (world space).
-__DEVICE__ float3 g_world(GEnv e, G_TEXPARAMS, float3 p, float3 d, float j1, float j2)
+__DEVICE__ float3 g_world(GEnv e, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, float3 p, float3 d, float j1, float j2)
 {
     float gain = 1.0f;
     float3 c = make_float3(0.0f, 0.0f, 0.0f);
@@ -521,7 +550,7 @@ __DEVICE__ float3 g_world(GEnv e, G_TEXPARAMS, float3 p, float3 d, float j1, flo
     {
         float t = (G_SCENE - p.z) / _fmaxf(dz, 0.08f);
         float u = (p.x + d.x * t) / (G_SCENE * G_TAN), v = (p.y + d.y * t) / (G_SCENE * G_TAN);
-        c = g_mad(c, g_picture(e, G_TEXARGS, u, v, j1, j2, d.z < 0.0f ? 1 : 0), gain);
+        c = g_mad(c, g_picture(e, p_TexR, p_TexG, p_TexB, u, v, j1, j2, d.z < 0.0f ? 1 : 0), gain);
     }
     return c;
 }
@@ -654,8 +683,8 @@ __DEVICE__ float3 g_reflectance(GEnv e, float F, float cosi)
 
 // Follows one wavelength through the glass. o, d are local; first hit is known.
 // A second pass follows the light reflected at the first exit (internal ghost).
-__DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, G_TEXPARAMS,
-                          float3 o, float3 d, GHit h, float ior, float r1, float r2, float j1, float j2)
+__DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, GPTR const GArr* a, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB,
+                          float3 o, float3 d, GHit h, int copy, float ior, float r1, float r2, float j1, float j2)
 {
     float3 sum = make_float3(0.0f, 0.0f, 0.0f);
     float3 thru = make_float3(1.0f, 1.0f, 1.0f);
@@ -664,20 +693,27 @@ __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, G_TEXPARAMS,
     int ghost = 0;                              // 1: a ghost ray is stored below
     float3 go = o, gd = d, gt = thru;
     float gp = 0.0f;
+    int gc = copy;
 
     for (int pass = 0; pass < 2; pass++)
     {
         if (pass == 1)
         {
             if (!ghost) break;
-            o = go; d = gd; thru = gt; path = gp; inside = 1;
+            o = go; d = gd; thru = gt; path = gp; inside = 1; copy = gc;
         }
         for (int b = pass; b < G_BOUNCES; b++)
         {
             if (b > 0)
             {
                 if (inside) h = g_exit(s, o, d);
-                else h = g_enter(s, o, d);
+                else if (a->n == 1) h = g_enter(s, o, d);
+                else
+                {   // out in the air: the next glass may be any of the copies
+                    const float3 wo = g_mad(a->pos[copy], g_toWorld(a->bas[copy], o), e.size);
+                    const float3 wd = g_toWorld(a->bas[copy], d);
+                    h = g_enterAny(s, a, e.size, wo, wd, &copy, &o, &d);
+                }
                 if (h.id < 0) break;
             }
             o = g_mad(o, d, h.t);
@@ -698,11 +734,11 @@ __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, G_TEXPARAMS,
             {
                 float3 R = g_reflectance(e, F, inside ? _sqrtf(_fmaxf(1.0f - ior * ior * (1.0f - cosi * cosi), 0.0f)) : cosi);
                 if (b == 0 && (e.refl > 0.0f || e.light > 0.0f))
-                    sum = g_mul(g_world(e, G_TEXARGS, g_mad(e.pos, g_toWorld(e.basis, o), e.size), g_toWorld(e.basis, rd), j1, j2), R);
+                    sum = g_mul(g_world(e, p_TexR, p_TexG, p_TexB, g_mad(a->pos[copy], g_toWorld(a->bas[copy], o), e.size), g_toWorld(a->bas[copy], rd), j1, j2), R);
                 if (inside && pass == 0 && !ghost && e.ghost > 0.0f)
                 {
                     ghost = 1;
-                    go = o; gd = rd; gp = path;
+                    go = o; gd = rd; gp = path; gc = copy;
                     gt = g_scl(g_mul(thru, R), e.ghost);
                 }
                 d = g_refract(d, n, cosi, n1 / n2);
@@ -711,13 +747,24 @@ __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, G_TEXPARAMS,
             }
         }
 
-        float3 c = g_world(e, G_TEXARGS, g_mad(e.pos, g_toWorld(e.basis, o), e.size), g_toWorld(e.basis, d), j1, j2);
+        float3 c = g_world(e, p_TexR, p_TexG, p_TexB, g_mad(a->pos[copy], g_toWorld(a->bas[copy], o), e.size), g_toWorld(a->bas[copy], d), j1, j2);
         float peak = _fmaxf(c.x, _fmaxf(c.y, c.z));
         c = g_scl(g_mul(c, thru), 1.0f + 4.0f * e.boost * g_smooth(e.thresh, e.thresh + 0.5f, peak));
         c = g_mul(c, make_float3(_expf(e.tintLog.x * path), _expf(e.tintLog.y * path), _expf(e.tintLog.z * path)));
         sum = g_add(sum, c);
     }
     return sum;
+}
+
+// Van der Corput: i with its bits mirrored, as a fraction in [0, 1).
+__DEVICE__ float g_vdc(unsigned int b)
+{
+    b = (b << 16u) | (b >> 16u);
+    b = ((b & 0x55555555u) << 1u) | ((b & 0xAAAAAAAAu) >> 1u);
+    b = ((b & 0x33333333u) << 2u) | ((b & 0xCCCCCCCCu) >> 2u);
+    b = ((b & 0x0F0F0F0Fu) << 4u) | ((b & 0xF0F0F0F0u) >> 4u);
+    b = ((b & 0x00FF00FFu) << 8u) | ((b & 0xFF00FF00u) >> 8u);
+    return (float)(b >> 8) * (1.0f / 16777216.0f);
 }
 
 // Smooth pseudo-random drift in [-1, 1].
@@ -745,8 +792,55 @@ __DEVICE__ GPose g_pose(GPose p, int mode, float am, float tm)
     return p;
 }
 
+// Places the copies around the posed glass. One copy is exactly the posed glass.
+__DEVICE__ void g_layout(GPTR GArr* a, GPose q, int n, int mode, float spacing, float angle, float rollStep,
+                         float scatter, float depth, float size, float dist)
+{
+    const float3 centre = make_float3(q.px * G_TAN * dist, q.py * G_TAN * dist, dist);
+    a->n = n;
+    if (n <= 1)
+    {
+        a->n = 1;
+        a->pos[0] = centre;
+        a->bas[0] = g_basis(q.tx, q.ty, q.ro);
+        return;
+    }
+    const float an = angle * G_PI / 180.0f;
+    for (int j = 0; j < n; j++)
+    {
+        const float k = (float)j - 0.5f * (float)(n - 1);
+        float ox = 0.0f, oy = 0.0f, oz = k * depth * 0.5f * dist, roll = q.ro, tx = q.tx, ty = q.ty;
+        if (mode == AR_RING)
+        {
+            const float ph = an + 2.0f * G_PI * (float)j / (float)n;
+            const float r = spacing * size * (float)n / G_PI;           // neighbours about 2 x spacing x size apart
+            ox = r * _cosf(ph); oy = r * _sinf(ph);
+            roll += (float)j * (rollStep + 360.0f / (float)n);           // each copy faces the centre the same way
+        }
+        else
+        {
+            const float step = 2.0f * spacing * size;
+            ox = k * step * _cosf(an); oy = k * step * _sinf(an);
+            roll += k * rollStep;
+        }
+        const float sc = mode == AR_SCATTER ? _fmaxf(scatter, 0.35f) : scatter;
+        if (sc > 0.0f)
+        {
+            const float r1 = g_rand(j, 7, 3, 1) - 0.5f, r2 = g_rand(j, 7, 3, 2) - 0.5f, r3 = g_rand(j, 7, 3, 3) - 0.5f;
+            const float r4 = g_rand(j, 7, 3, 4) - 0.5f, r5 = g_rand(j, 7, 3, 5) - 0.5f, r6 = g_rand(j, 7, 3, 6) - 0.5f;
+            const float spread = mode == AR_SCATTER ? 3.0f : 1.0f;
+            ox += r1 * 2.0f * sc * size * spread;
+            oy += r2 * 2.0f * sc * size * spread;
+            oz += r3 * 0.6f * sc * dist;
+            tx += r4 * 70.0f * sc; ty += r5 * 70.0f * sc; roll += r6 * 360.0f * sc;
+        }
+        a->pos[j] = make_float3(centre.x + ox, centre.y + oy, _fmaxf(centre.z + oz, 0.3f));
+        a->bas[j] = g_basis(tx, ty, roll);
+    }
+}
+
 // ------------------------------------------------------------------- main ---
-__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS)
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
 {
     const float3 src = G_PIX(p_X, p_Y, p_Height);
 
@@ -773,6 +867,8 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPA
     e.size = ui_size * G_TAN;
     e.pos = make_float3(pose.px * G_TAN * ui_dist, pose.py * G_TAN * ui_dist, ui_dist);
     e.basis = g_basis(pose.tx, pose.ty, pose.ro);
+    GArr arr;
+    g_layout(&arr, pose, ui_count, ui_layout, ui_spacing, ui_arrAngle, ui_arrRoll, ui_scatter, ui_arrDepth, e.size, ui_dist);
 
     const GSolid solid = g_build(ui_shape, ui_thick, ui_curve, ui_facets, ui_core, ui_hole);
 
@@ -784,10 +880,14 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPA
     {
         if (i != 0 && open <= 0.0f) continue;
         const GPose q = g_pose(rest, ui_anim, ui_animAmt, tm + 0.5f * (float)i * open);
-        const float3 c = make_float3(q.px * G_TAN * ui_dist, q.py * G_TAN * ui_dist, ui_dist);
-        const float along = g_dot(c, cdir);
+        GArr at;
+        g_layout(&at, q, ui_count, ui_layout, ui_spacing, ui_arrAngle, ui_arrRoll, ui_scatter, ui_arrDepth, e.size, ui_dist);
         const float rr = reach + (open > 0.0f ? 0.1f * open * ui_animAmt * ui_dist : 0.0f);
-        if (g_dot(c, c) - along * along <= rr * rr) miss = 0;
+        for (int c = 0; c < at.n; c++)
+        {
+            const float along = g_dot(at.pos[c], cdir);
+            if (g_dot(at.pos[c], at.pos[c]) - along * along <= rr * rr) miss = 0;
+        }
     }
     if (miss && ((ui_focus <= 0.0f && ui_mist <= 0.0f) || ui_view != VW_RESULT))
     {
@@ -822,6 +922,12 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPA
     e.tintLog = make_float3(_logf(_clampf(ui_tint.r, 0.002f, 1.0f)), _logf(_clampf(ui_tint.g, 0.002f, 1.0f)), _logf(_clampf(ui_tint.b, 0.002f, 1.0f)));
 
     const int N = ui_quality == QL_DRAFT ? 6 : (ui_quality == QL_STANDARD ? 16 : (ui_quality == QL_HIGH ? 48 : 128));
+    // High and Final stop early where the estimate has settled; the lens points then
+    // follow a sequence whose every prefix covers the whole aperture.
+    const int adaptive = G_ADAPTIVE && ui_quality >= QL_HIGH;
+    const float tol = ui_quality == QL_HIGH ? 0.012f : 0.005f;
+    float ys = 0.0f, yss = 0.0f;
+    int used = 0;
     const int frame = TIMELINE_FRAME_INDEX;
     const float s1 = g_rand(p_X, p_Y, frame, 1), s2 = g_rand(p_X, p_Y, frame, 2), s3 = g_rand(p_X, p_Y, frame, 3);
     const float s4 = g_rand(p_X, p_Y, frame, 4), s5 = g_rand(p_X, p_Y, frame, 5);
@@ -836,14 +942,19 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPA
     for (int i = 0; i < M; i++)
     {
         const float fi = (float)i;
+        const float3 acc0 = acc, wgt0 = wgt;
+        used = i + 1;
+        for (int once = 0; once < 1; once++)    // "continue" below ends this sample only
+        {
         if (open > 0.0f)
         {
             const GPose q = g_pose(rest, ui_anim, ui_animAmt, tm + open * (g_frac(s2 + fi * 0.6180340f) - 0.5f));
             e.basis = g_basis(q.tx, q.ty, q.ro);
             e.pos = make_float3(q.px * G_TAN * ui_dist, q.py * G_TAN * ui_dist, ui_dist);
+            g_layout(&arr, q, ui_count, ui_layout, ui_spacing, ui_arrAngle, ui_arrRoll, ui_scatter, ui_arrDepth, e.size, ui_dist);
         }
         const float th = 2.39996323f * fi + 2.0f * G_PI * s2;
-        float rr = lens * _sqrtf((fi + s1) / (float)N);
+        float rr = lens * _sqrtf(adaptive ? g_frac(g_vdc((unsigned int)i) + s1 / (float)N) : (fi + s1) / (float)N);
         if (ui_blades >= 3)                     // polygonal iris of the same inner reach
         {
             const float seg = 2.0f * G_PI / (float)ui_blades;
@@ -854,16 +965,17 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPA
         const float qx = (g_frac(s4 + fi * 0.7548777f) - 0.5f) / hh * G_TAN * focusZ;
         const float qy = (g_frac(s5 + fi * 0.5698403f) - 0.5f) / hh * G_TAN * focusZ;
         const float3 dir = g_norm(g_sub(make_float3(aim.x + qx, aim.y + qy, aim.z), org));
-        const float3 lo = g_scl(g_toLocal(e.basis, g_sub(org, e.pos)), 1.0f / e.size);
-        const float3 ld = g_toLocal(e.basis, dir);
+        float3 lo = g_scl(g_toLocal(e.basis, g_sub(org, e.pos)), 1.0f / e.size);
+        float3 ld = g_toLocal(e.basis, dir);
         const float j1 = g_frac(s3 + fi * 0.8191725f), j2 = g_frac(s1 + fi * 0.6710436f);
-        const GHit first = g_enter(&solid, lo, ld);
+        int copy = 0;
+        const GHit first = arr.n == 1 ? g_enter(&solid, lo, ld) : g_enterAny(&solid, &arr, e.size, org, dir, &copy, &lo, &ld);
 
         if (first.id < 0)
         {
             const float3 d0 = g_norm(g_sub(aim, org));   // no sub-pixel jitter: the clean picture stays sharp
             const float t = G_SCENE / d0.z;
-            const float3 c = g_picture(e, G_TEXARGS, (org.x + d0.x * t) / (G_SCENE * G_TAN), (org.y + d0.y * t) / (G_SCENE * G_TAN), j1, j2, 0);
+            const float3 c = g_picture(e, p_TexR, p_TexG, p_TexB, (org.x + d0.x * t) / (G_SCENE * G_TAN), (org.y + d0.y * t) / (G_SCENE * G_TAN), j1, j2, 0);
             acc = g_add(acc, c);
             wgt = g_add(wgt, make_float3(1.0f, 1.0f, 1.0f));
             continue;
@@ -882,12 +994,25 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPA
                 w = make_float3(_fmaxf(0.0f, 1.0f - 2.0f * lam), 1.0f - _fabs(2.0f * lam - 1.0f), _fmaxf(0.0f, 2.0f * lam - 1.0f));
                 w = g_mul(w, make_float3(4.0f / 3.0f, 2.0f / 3.0f, 4.0f / 3.0f));      // unit mean per channel
             }
-            acc = g_add(acc, g_mul(w, g_trace(e, &solid, G_TEXARGS, lo, ld, first, ior, r1, r2, j1, j2)));
+            acc = g_add(acc, g_mul(w, g_trace(e, &solid, &arr, p_TexR, p_TexG, p_TexB, lo, ld, first, copy, ior, r1, r2, j1, j2)));
             wgt = g_add(wgt, w);
+        }
+        }
+        if (adaptive)
+        {
+            const float3 da = g_sub(acc, acc0), dw = g_sub(wgt, wgt0);
+            const float y = (0.2126f * da.x + 0.7152f * da.y + 0.0722f * da.z) / _fmaxf(0.2126f * dw.x + 0.7152f * dw.y + 0.0722f * dw.z, 1.0e-6f);
+            ys += y; yss += y * y;
+            if (used >= 16 && (used & 7) == 0)
+            {
+                const float m = ys / (float)used;
+                const float var = _fmaxf(yss / (float)used - m * m, 0.0f);
+                if (_sqrtf(var / (float)used) <= tol * (_fabs(m) + 0.05f)) break;
+            }
         }
     }
 
-    cover /= (float)N;
+    cover /= (float)_fmaxf((float)used, 1.0f);
     e.basis = basis0;
     e.pos = pos0;
     if (ui_view == VW_MASK) return make_float3(cover, cover, cover);

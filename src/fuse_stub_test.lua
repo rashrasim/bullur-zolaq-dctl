@@ -135,6 +135,27 @@ S.InEnv.img = mkimg(1280, 720)
 S.Process(req)
 check(RESIZED ~= nil and RESIZED.RSZ_Width == 1920, "environment input not fitted to the frame")
 check(NODE.set.useEnv == 1, "environment input not switched on")
+-- motion file: the kernel must get the rest pose plus the file's motion at this time
+if S.I.MotionFile and MOTION_EXPECT then
+    S.InEnv.img = nil
+    for _, case in ipairs(MOTION_EXPECT) do
+        S.I.MotionFile.v = nil
+        S.I.MotionAmount.v, S.I.MotionOffset.v, S.I.MotionLoop.v, S.I.MotionKind.v = case.amount, case.offset, 1, case.kind
+        req.Time = case.frame
+        S.Process(req)
+        local rest = { tiltX = NODE.set.ui_tiltX, tiltY = NODE.set.ui_tiltY, roll = NODE.set.ui_roll, posX = NODE.set.ui_posX, posY = NODE.set.ui_posY }
+        S.I.MotionFile.v = case.path
+        S.Process(req)
+        local got = { NODE.set.ui_tiltX - rest.tiltX, NODE.set.ui_tiltY - rest.tiltY, NODE.set.ui_roll - rest.roll,
+                      NODE.set.ui_posX - rest.posX, NODE.set.ui_posY - rest.posY }
+        local want = { case.rx, case.ry, case.rz, 2 * case.x, 2 * case.y }
+        for j = 1, 5 do
+            check(math.abs(got[j] - want[j]) < 1e-3 * math.max(1, math.abs(want[j])),
+                  string.format("motion %s frame %d value %d: got %.5f want %.5f", case.name, case.frame, j, got[j], want[j]))
+        end
+    end
+    print(string.format("motion cases %d", #MOTION_EXPECT))
+end
 req.IsQuick = function() return true end
 S.Process(req)
 check(NODE.set.ui_quality == 1, "Auto quality should be Standard in quick mode")

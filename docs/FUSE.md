@@ -8,7 +8,7 @@ BÜLLUR və ZOLAQ Fusion **Fuse** kimi də gəlir. Optik kod DCTL versiyası il�
 | Panel | Uzun slider siyahısı | Tablar, açılıb-yığılan bölmələr |
 | Şüşəni / fokusu yerləşdirmək | Rəqəmlə | Viewer-də siçanla sürükləyərək |
 | Presetlər | Hər biri ayrıca fayl | Açılan siyahı və **Load Look** düyməsi |
-| Animasiya | Hazır animasiya rejimləri | Hazır rejimlər və istənilən parametrə keyframe |
+| Animasiya | Hazır animasiya rejimləri | Hazır rejimlər, istənilən parametrə keyframe, hərəkət faylı (CSV) |
 | İkinci giriş | Yoxdur | BÜLLUR: ətraf mühit klipi. ZOLAQ: dərinlik xəritəsi |
 | Keyfiyyət | Əl ilə | **Auto**: viewer-də Standard, renderdə Final |
 
@@ -19,6 +19,8 @@ BÜLLUR və ZOLAQ Fusion **Fuse** kimi də gəlir. Optik kod DCTL versiyası il�
 
 Viewer-də vidjetləri görmək üçün aləti seçin. Edit səhifəsində isə viewer-in aşağı sol küncündəki menyudan **Fusion Overlay** seçin.
 
+Fuse-lar `AppData\Roaming\Blackmagic Design\DaVinci Resolve\Support\Fusion` qovluğuna quraşdırılır. Resolve onları yalnız yenidən açılanda görür.
+
 ## BÜLLUR: viewer-də idarə
 
 - **Xaç (Glass Center):** şüşəni sürükləyin.
@@ -26,7 +28,20 @@ Viewer-də vidjetləri görmək üçün aləti seçin. Edit səhifəsində isə 
 - **Fırlanma xətti (Roll):** şüşəni öz oxu ətrafında fırladın.
 - **Environment girişi:** ikinci klipi Fusion səhifəsində yaşıl girişə qoşun və ya Edit səhifəsində kompozisiyaya əlavə edin. Şüşə kadrdan kənara və ya kameranın arxasına baxanda bu klipi görür, səthdəki əkslər də ondan gəlir. **Light** tabında "Use Environment Input" ilə söndürmək olar.
 
-Tablar: **Glass** (forma, yerləşdirmə), **Optics** (material, kamera lensi, səth, örtük, parıltı), **Light** (əkslər, kadrdan kənar, mist), **Motion**, **Output**.
+Tablar: **Glass** (forma, yerləşdirmə, massiv), **Optics** (material, kamera lensi, səth, örtük, parıltı), **Light** (əkslər, kadrdan kənar, mist), **Motion**, **Output**.
+
+## BÜLLUR: hərəkət faylı
+
+**Motion** tabındakı **Motion File** bölməsi şüşəni əl ilə tutulmuş kimi hərəkət etdirir. Hərəkəti bir CSV faylından götürür.
+
+- **Fayl formatı:** hər sətirdə `zaman, rx, ry, rz` (istəyə görə `, x, y` da). Vergül, nöqtəli vergül, tab və ya boşluqla ayrıla bilər. Başlıq sətirləri özü keçilir.
+- **Zaman sütunu:** saniyə, millisaniyə və ya nanosaniyə ola bilər, ölçü vahidi addım ölçüsündən avtomatik tanınır.
+- **File Holds → Angles in degrees:** rx, ry, rz dərəcə ilə bucaqlardır: əyilmə, dönmə və fırlanma.
+- **File Holds → Gyroscope rate in rad/s:** telefonun giroskop jurnalı. Sürət bucağa çevrilir, yavaş sürüşmə çıxarılır, yalnız titrəmə qalır.
+- **x, y:** kadr hündürlüyünün payı ilə yerdəyişmə.
+- **Motion Amount, Start Offset, Loop Motion:** gücü, başlanğıc anı və təkrarlanmanı idarə edir.
+
+`motion/` qovluğunda iki orijinal nümunə var: `handheld_walk.csv` (gəzinti zamanı əldə tutulmuş şüşə, bucaqlar) və `gyro_example.csv` (giroskop formatı).
 
 ## ZOLAQ: viewer-də idarə
 
@@ -53,3 +68,5 @@ Ekran ölçüləri presetlərdə 16:9 kadra görə hesablanıb. Başqa nisbətd�
 ## Sürət
 
 Fuse DCTL ilə eyni GPU kodunu işlədir, ona görə sürət də təxminən eynidir. Fusion səhifəsində işləyərkən **Quality → Auto** saxlayın.
+
+High və Final keyfiyyətdə BÜLLUR hər piksel üçün nəticə sabitləşəndə nümunə götürməni dayandırır. Bu, renderi 1.2–1.9 dəfə sürətləndirir. Fərq iki adi render arasındakı təsadüfi fərqdən kiçikdir.

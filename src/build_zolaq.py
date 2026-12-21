@@ -2,6 +2,8 @@
 import re
 from pathlib import Path
 
+import dctl_expand
+
 ROOT = Path(__file__).resolve().parent.parent
 
 BASE = dict(squeeze=2.0, group=0, focusM=3.0,
@@ -85,5 +87,5 @@ if __name__ == "__main__":
     out = ROOT / "Zolaq"
     out.mkdir(exist_ok=True)
     for name in PRESETS:
-        (out / f"{name}.dctl").write_text(render(name), encoding="ascii", newline="\n")
+        (out / f"{name}.dctl").write_text(dctl_expand.expand(render(name)), encoding="ascii", newline="\n")
     print(len(PRESETS), "files ->", out.name)

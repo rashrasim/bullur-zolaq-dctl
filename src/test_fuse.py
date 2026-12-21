@@ -14,6 +14,7 @@ import build
 import build_fuse as BF
 import build_zolaq
 import harness as H
+import motion
 
 ROOT = BF.ROOT
 FUSCRIPT = r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fuscript.exe"
@@ -62,7 +63,18 @@ def run_lua(plugin):
     stub = (Path(__file__).parent / "fuse_stub_test.lua").as_posix()
     # one top-level script: fuscript gives every dofile'd file a sandbox of its own
     body = Path(stub).read_text(encoding="ascii")
-    driver.write_text(f'FUSE_PATH = [[{fuse.as_posix()}]]\nEXPECTED_PATH = [[{exp.as_posix()}]]\n' + body, encoding="ascii")
+    cases = []
+    if plugin == "Bullur":
+        folder = motion.make_samples()
+        for fname, kind in (("handheld_walk.csv", 0), ("gyro_example.csv", 1)):
+            m = motion.load(folder / fname, kind)
+            for frame, amount, offset in ((0, 1.0, 0.0), (7, 1.5, 0.25), (130, 0.7, 2.0), (2900, 1.0, 0.0)):
+                v = motion.at(m, frame / 24.0 + offset, amount)
+                cases.append(f'{{ name = "{fname}", path = [[{(folder / fname).as_posix()}]], kind = {kind}, frame = {frame}, '
+                             f'amount = {amount}, offset = {offset}, rx = {v["rx"]!r}, ry = {v["ry"]!r}, rz = {v["rz"]!r}, '
+                             f'x = {v["x"]!r}, y = {v["y"]!r} }}')
+    expect = "MOTION_EXPECT = {\n" + ",\n".join(cases) + "\n}\n" if cases else ""
+    driver.write_text(f'FUSE_PATH = [[{fuse.as_posix()}]]\nEXPECTED_PATH = [[{exp.as_posix()}]]\n' + expect + body, encoding="ascii")
     r = subprocess.run([FUSCRIPT, "-l", "lua", str(driver)], capture_output=True, text=True, timeout=60)
     out = [l for l in (r.stdout + r.stderr).splitlines() if l.strip() and "Copyright" not in l and "Interpreter" not in l]
     for l in out:

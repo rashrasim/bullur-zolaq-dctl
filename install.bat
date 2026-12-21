@@ -4,7 +4,8 @@ rem and Edit page effect templates.
 rem Optional argument: a test folder; LUT and Fusion folders are made inside it.
 setlocal
 set "LUT=%ProgramData%\Blackmagic Design\DaVinci Resolve\Support\LUT"
-set "FU=%ProgramData%\Blackmagic Design\DaVinci Resolve\Support\Fusion"
+rem Resolve reads Fuses and templates from the user's own Fusion folder (UserData).
+set "FU=%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion"
 if not "%~1"=="" (
   set "LUT=%~1\LUT"
   set "FU=%~1\Fusion"

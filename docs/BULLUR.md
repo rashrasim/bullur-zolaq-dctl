@@ -37,6 +37,10 @@ LUT menyusundan deyil, məhz **DCTL effekti** kimi əlavə edin. Əks halda slid
 | 18 Fresnel Lens | Konsentrik halqalar |
 | 19 Iridescent | İnterferensiya örtüklü çoxüzlü şüşə |
 | 20 Dream Mist | Yumşaq halqa və mist parıltısı |
+| 21 Prism Row | Dörd prizma yan-yana |
+| 22 Crystal Ring | Altı kristal kürə halqa şəklində |
+| 23 Floating Shards | Havada səpələnmiş şüşə parçaları |
+| 24 Double Diopter | İki diopter yan-yana |
 
 Hər presetdə bütün parametrlər açıqdır və dəyişdirilə bilər.
 
@@ -47,6 +51,9 @@ Hər presetdə bütün parametrlər açıqdır və dəyişdirilə bilər.
 | Glass Shape, Size, Thickness, Curvature | Şüşənin forması. Mənfi Curvature lens formalarını çökük edir |
 | Facet Count, Facet Core, Center Hole | Üzlərin sayı, mərkəzi düz sahə, ortadakı deşik |
 | Position, Glass Distance, Tilt, Roll | Şüşənin 3D mövqeyi |
+| Glass Count, Array Layout | 1-dən 6-ya qədər şüşə: xətt, halqa və ya dağınıq düzülüş |
+| Array Spacing, Array Angle, Roll Step | Nüsxələr arası məsafə, xəttin istiqaməti, hər nüsxənin əlavə fırlanması |
+| Array Depth, Array Randomness | Nüsxələri dərinlik üzrə düzür, mövqe və bucağa təsadüfi fərq verir |
 | Glass Material | Real materiallar: BK7, SF11, kvars, akril, su, sapfir, almaz. Custom IOR seçilməyibsə, Strength IOR işləmir |
 | Strength IOR | Sınma gücü (adi şüşə 1.5, almaz 2.4) |
 | Chromatic Aberration | Rənglərin ayrılması. Real materialda 0.1 fiziki miqdardır, artığı bədii gücləndirmədir |

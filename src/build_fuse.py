@@ -8,6 +8,7 @@ from pathlib import Path
 
 import build
 import build_zolaq
+import motion
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "2.0"
@@ -58,7 +59,8 @@ SPECS = {
         kernel="BullurKernel", params="BullurParams",
         pages=[
             ("Glass", [("Shape", ["shape", "Size", "thick", "curve", "facets", "core", "hole"]),
-                       ("Placement", ["Center", "dist", "tiltX", "tiltY", "roll"])]),
+                       ("Placement", ["Center", "dist", "tiltX", "tiltY", "roll"]),
+                       ("Array", ["count", "layout", "spacing", "arrAngle", "arrRoll", "arrDepth", "scatter"])]),
             ("Optics", [("Material", ["mat", "ior", "disp"]),
                         ("Camera Lens", ["fstop", "blades", "squeeze", "focus"]),
                         ("Surface", ["frost", "smudge", "pattern", "patAmt", "patNum", "patMove"]),
@@ -67,7 +69,8 @@ SPECS = {
             ("Light", [("Reflections", ["refl", "light", "lightH", "lightV", "lightS", "lightC"]),
                        ("Beyond Frame", ["edge", "edgeSoft", "UseEnv"]),
                        ("Mist Filter", ["mist", "mistR"])]),
-            ("Motion", [("Animation", ["anim", "animAmt", "animSpd", "animOfs", "shutter"])]),
+            ("Motion", [("Animation", ["anim", "animAmt", "animSpd", "animOfs", "shutter"]),
+                        ("Motion File", ["MotionFile", "MotionKind", "MotionAmount", "MotionOffset", "MotionLoop"])]),
             ("Output", [("Output", ["space", "quality", "mix", "view"])]),
         ],
         env_label="Environment",
@@ -254,16 +257,43 @@ def lua_special(plugin, name, base, sv):
         { CCS_AddString = "Depth Input Brightness", },
         { CCS_AddString = "Alpha of Main Input", },
     })"""
+    if name == "MotionFile":
+        return """    I.MotionFile = self:AddInput("Motion File", "MotionFile", {
+        LINKID_DataType = "Text", INPID_InputControl = "FileControl", FC_IsSaver = false,
+        FCS_FilterString = "Motion data (*.csv;*.txt)|*.csv;*.txt|All Files (*.*)|*.*||",
+    })"""
+    if name == "MotionKind":
+        return """    I.MotionKind = self:AddInput("File Holds", "MotionKind", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        { CCS_AddString = "Angles in degrees", },
+        { CCS_AddString = "Gyroscope rate in rad/s", },
+    })"""
+    if name == "MotionAmount":
+        return """    I.MotionAmount = self:AddInput("Motion Amount", "MotionAmount", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 3.0, INP_MinAllowed = 0.0, INP_MaxAllowed = 20.0,
+    })"""
+    if name == "MotionOffset":
+        return """    I.MotionOffset = self:AddInput("Start Offset (s)", "MotionOffset", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
+        INP_Default = 0.0, INP_MinScale = -30.0, INP_MaxScale = 30.0,
+    })"""
+    if name == "MotionLoop":
+        return """    I.MotionLoop = self:AddInput("Loop Motion", "MotionLoop", {
+        LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1,
+    })"""
     raise KeyError(name)
 
 
-SPECIAL = {"Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom"}
+SPECIAL = {"Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom",
+           "MotionFile", "MotionKind", "MotionAmount", "MotionOffset", "MotionLoop"}
 REPLACED = {"Bullur": {"posX", "posY", "size"}, "Zolaq": {"fx", "fy", "fs"}}
 
 
 def lua_process_lines(plugin, ui):
     """Lua that fills the parameter block p from the controls."""
-    L = []
+    L = ["    local mo = MotionAt(req)"] if plugin == "Bullur" else []
+    motion_add = {"tiltX": " + mo.rx", "tiltY": " + mo.ry", "roll": " + mo.rz"} if plugin == "Bullur" else {}
     replaced = REPLACED[plugin]
     for c in ui:
         v = c["var"][3:]
@@ -279,11 +309,11 @@ def lua_process_lines(plugin, ui):
         elif is_int(c):
             L.append(f"    p.{c['var']} = math.floor(I.{v}:GetValue(req).Value + 0.5)")
         else:
-            L.append(f"    p.{c['var']} = I.{v}:GetValue(req).Value")
+            L.append(f"    p.{c['var']} = I.{v}:GetValue(req).Value{motion_add.get(v, '')}")
     if plugin == "Bullur":
         L += ["    local center = I.Center:GetValue(req)",
-              "    p.ui_posX = (center.X - 0.5) * 2.0 * aspect",
-              "    p.ui_posY = (center.Y - 0.5) * 2.0",
+              "    p.ui_posX = (center.X - 0.5) * 2.0 * aspect + 2.0 * mo.x",
+              "    p.ui_posY = (center.Y - 0.5) * 2.0 + 2.0 * mo.y",
               "    p.ui_size = I.Size:GetValue(req).Value * I.dist:GetValue(req).Value * aspect"]
     else:
         L += ["    local fc = I.FocusCenter:GetValue(req)",
@@ -397,7 +427,7 @@ KernelSource = [==[
 {lua_presets(plugin, ui, presets)}
 
 I = {{}}
-
+{motion.LUA if plugin == "Bullur" else ""}
 function Create()
 {nl.join(create)}
 

@@ -35,7 +35,7 @@ def main(part="all"):
     if part == "regress":
         regress(texts, img, W, HH, Path(sys.argv[2]))
     names = list(texts)
-    for i, half in enumerate((names[:11], names[11:]), 1):
+    for i, half in enumerate((names[k:k + 11] for k in range(0, len(names), 11)), 1):
         if run(f"presets{i}"):
             presets({n: texts[n] for n in half}, img, W, HH, out, i)
     if run("timing"):
