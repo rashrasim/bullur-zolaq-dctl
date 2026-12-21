@@ -8,15 +8,20 @@ HELP = {
         "Load": "Seçilmiş görünüşü bütün parametrlərə yükləyir.",
         "Surprise": "Hər basışda təsadüfi, amma gözəl bir şüşə qurur.",
         "ResetPos": "Şüşəni kadrın mərkəzinə qaytarır, əyilmə və fırlanmanı sıfırlayır.",
+        "mode": "Lens Filter: şüşə lensin düz qarşısındadır, kadrı dartır, təkrarlayır və yumşaldır. Glass Object: şüşə səhnədə obyekt kimi görünür.",
+        "fshape": "Filtrin forması: yivli şüşə, zolaqlar, pətək, üzlər, halqalar, damlalar və s.",
+        "fstr": "Filtrin sındırma gücü: 0 effekt yoxdur, 1 normal, 3 çox güclü.",
+        "fcount": "Naxışın sıxlığı: kadrda neçə yiv, zolaq və ya üz olsun.",
+        "fvar": "Üzlərə və səthə təsadüfi fərq verir, şüşə əl işi kimi görünür.",
         "shape": "Şüşənin forması: diopter, prizma, kristal, kub və s.",
         "Size": "Şüşənin ekrandakı ölçüsü. Viewer-də kvadratı çəkərək də dəyişin.",
         "thick": "Şüşənin qalınlığı. Qalın şüşə şəkli daha çox sındırır.",
         "curve": "Səthin əyriliyi. Mənfi dəyər lensi çökük edir.",
         "facets": "Üzlərin sayı (kaleydoskop, xətti üzlər, kristal çubuq).",
         "core": "Ortadakı düz sahənin ölçüsü.",
-        "hole": "Ortada deşik: içindən baxanda şəkil dəyişmir.",
-        "Center": "Şüşənin yeri. Viewer-də xaçı sürükləyin.",
-        "dist": "Şüşənin kameradan məsafəsi. Yaxın şüşə daha bulanıq görünür.",
+        "hole": "Ortada təmiz sahə: içindən baxanda şəkil dəyişmir.",
+        "Center": "Şüşənin və ya filtr naxışının mərkəzi. Viewer-də xaçı sürükləyin.",
+        "dist": "Şüşənin lensdən məsafəsi. Filtr lensə nə qədər yaxındırsa, kənarları o qədər yumşaq qarışır.",
         "tiltX": "Şüşəni üfüqi ox ətrafında əyir.",
         "tiltY": "Şüşəni şaquli ox ətrafında əyir.",
         "roll": "Şüşəni öz oxu ətrafında fırladır. Viewer-dəki xətti də çevirə bilərsiniz.",
@@ -39,7 +44,7 @@ HELP = {
         "pattern": "Səth naxışı: yiv, dalğa, yağış damlası, çat, döymə, Fresnel halqaları.",
         "patAmt": "Naxışın gücü.",
         "patNum": "Naxışın sıxlığı.",
-        "patMove": "Naxış hərəkət edir: axan yağış, dalğalanan su.",
+        "patMove": "Naxış hərəkət edir: axan damlalar, yayılan halqalar, axan şüşə.",
         "film": "Sabun köpüyü kimi rəngli örtük.",
         "filmNm": "Örtüyün qalınlığı rəngi dəyişir.",
         "ghost": "Şüşənin içində əks olunan ikinci, solğun görüntü.",
@@ -125,49 +130,55 @@ HELP = {
 
 # Short choices become a row of buttons instead of a drop-down: var -> button labels.
 MULTI = {
-    "Bullur": {"layout": ["Line", "Ring", "Scatter"], "edge": ["Mirror", "Repeat", "Stretch", "Black"],
+    "Bullur": {"mode": ["Lens Filter", "Glass Object"], "layout": ["Line", "Ring", "Scatter"], "edge": ["Mirror", "Repeat", "Stretch", "Black"],
                "view": ["Result", "Guide", "Mask"], "quality": ["Draft", "Std", "High", "Final", "Auto"]},
     "Zolaq": {"group": ["Front", "Rear"], "coat": ["Blue", "Amber", "Source", "Custom"],
               "mode": ["Whole", "Oval", "Depth"], "view": ["Result", "Focus", "Flare", "Grid"],
               "quality": ["Draft", "Std", "High", "Final", "Auto"]},
 }
 
-# (control, source, test, value): show the control only while the test holds.
-_SHAPE_FIXED = [7, 8, 10, 11, 12, 13]          # prism, ball, diamond, rod, cube, tube keep their own proportions
+# (control, Lua rule): show the control only while the rule holds.
+# In a rule n"x" is control x rounded to a whole number, x"x" its value, t"x" its text.
+_OBJ, _FIL = 'n"mode" == 1', 'n"mode" == 0'
+_FIXED = "{7, 8, 10, 11, 12, 13}"               # prism, ball, diamond, rod, cube, tube keep their own proportions
 VISIBILITY = {
     "Bullur": [
-        ("thick", "shape", "notin", _SHAPE_FIXED),
-        ("curve", "shape", "notin", _SHAPE_FIXED),
-        ("facets", "shape", "in", [4, 5, 11]),
-        ("core", "shape", "in", [4, 9, 10, 13]),
-        ("hole", "shape", "notin", [7, 8, 9, 11, 12, 13]),
-        ("ior", "mat", "eq", 0),
-        ("layout", "count", "gt", 1), ("spacing", "count", "gt", 1), ("arrAngle", "count", "gt", 1),
-        ("arrRoll", "count", "gt", 1), ("arrDepth", "count", "gt", 1), ("scatter", "count", "gt", 1),
-        ("patAmt", "pattern", "gt", 0), ("patNum", "pattern", "gt", 0), ("patMove", "pattern", "gt", 0),
-        ("filmNm", "film", "gt", 0),
-        ("lightH", "light", "gt", 0), ("lightV", "light", "gt", 0), ("lightS", "light", "gt", 0), ("lightC", "light", "gt", 0),
-        ("edgeSoft", "edge", "ne", 3),
-        ("mistR", "mist", "gt", 0),
-        ("animAmt", "anim", "gt", 0), ("animSpd", "anim", "gt", 0), ("animOfs", "anim", "gt", 0), ("shutter", "anim", "gt", 0),
-        ("MotionKind", "MotionFile", "text", None), ("MotionAmount", "MotionFile", "text", None),
-        ("MotionOffset", "MotionFile", "text", None), ("MotionLoop", "MotionFile", "text", None),
+        ("shape", _OBJ), ("Size", _OBJ), ("count", _OBJ), ("smudge", _OBJ), ("pattern", _OBJ), ("film", _OBJ),
+        ("fshape", _FIL), ("fstr", _FIL), ("fvar", _FIL),
+        ("fcount", _FIL + ' and not isin(n"fshape", {6, 7, 10, 11, 12, 15})'),
+        ("thick", _OBJ + ' and not isin(n"shape", ' + _FIXED + ')'),
+        ("curve", _OBJ + ' and not isin(n"shape", ' + _FIXED + ')'),
+        ("facets", _OBJ + ' and isin(n"shape", {4, 5, 11})'),
+        ("core", _OBJ + ' and isin(n"shape", {4, 9, 10, 13})'),
+        ("hole", '(' + _OBJ + ' and not isin(n"shape", {7, 8, 9, 11, 12, 13})) or (' + _FIL + ' and not isin(n"fshape", {10, 11, 12}))'),
+        *[(k, _OBJ + ' and x"count" > 1') for k in ("layout", "spacing", "arrAngle", "arrRoll", "arrDepth", "scatter")],
+        ("ior", 'n"mat" == 0'),
+        ("patAmt", _OBJ + ' and n"pattern" > 0'), ("patNum", _OBJ + ' and n"pattern" > 0'),
+        ("patMove", '(' + _OBJ + ' and n"pattern" > 0) or (' + _FIL + ' and isin(n"fshape", {8, 13, 14}))'),
+        ("filmNm", _OBJ + ' and x"film" > 0'),
+        *[(k, 'x"light" > 0') for k in ("lightH", "lightV", "lightS", "lightC")],
+        ("edgeSoft", 'n"edge" ~= 3'),
+        ("mistR", 'x"mist" > 0'),
+        *[(k, 'n"anim" > 0') for k in ("animAmt", "animSpd", "animOfs", "shutter")],
+        *[(k, 't"MotionFile" ~= ""') for k in ("MotionKind", "MotionAmount", "MotionOffset", "MotionLoop")],
     ],
     "Zolaq": [
-        ("FocusCenter", "mode", "eq", 1), ("FocusSize", "mode", "eq", 1), ("ff", "mode", "eq", 1),
-        ("DepthFrom", "mode", "eq", 2), ("dFocus", "mode", "eq", 2), ("dRange", "mode", "eq", 2), ("dInv", "mode", "eq", 2),
-        ("coatC", "coat", "eq", 3),
-        ("sLen", "streak", "gt", 0), ("sThick", "streak", "gt", 0), ("coat", "streak", "gt", 0),
+        *[(k, 'n"mode" == 1') for k in ("FocusCenter", "FocusSize", "ff")],
+        *[(k, 'n"mode" == 2') for k in ("DepthFrom", "dFocus", "dRange", "dInv")],
+        ("coatC", 'n"coat" == 3'),
+        *[(k, 'x"streak" > 0') for k in ("sLen", "sThick", "coat")],
     ],
 }
 
 # Surprise Me: Lua expressions; rnd(a, b), irnd(a, b), pick{...}, chance(p) are defined in the Fuse.
 SURPRISE = {
     "Bullur": {
+        "mode": "chance(0.7) and 0 or 1", "fshape": "irnd(0, 15)", "fstr": "rnd(0.5, 1.3)", "fcount": "rnd(3, 14)",
+        "fvar": "chance(0.4) and rnd(0.1, 0.6) or 0", "patMove": "chance(0.3) and rnd(0.05, 0.3) or 0",
         "shape": "irnd(0, 13)", "mat": "pick{0, 1, 1, 2, 3, 4, 6, 7}", "ior": "rnd(1.35, 1.9)",
         "curve": "rnd(0.15, 0.8) * pick{1, 1, 1, -1}", "thick": "rnd(0.04, 0.3)", "facets": "irnd(3, 8)",
         "core": "rnd(0.15, 0.7)", "hole": "chance(0.25) and rnd(0.1, 0.4) or 0",
-        "Size": "rnd(0.15, 0.5)", "dist": "rnd(0.8, 2.0)", "tiltX": "rnd(-25, 25)", "tiltY": "rnd(-25, 25)", "roll": "rnd(-180, 180)",
+        "Size": "rnd(0.15, 0.5)", "dist": "rnd(1.2, 4.0)", "tiltX": "rnd(-25, 25)", "tiltY": "rnd(-25, 25)", "roll": "rnd(-180, 180)",
         "Center": "{ rnd(0.32, 0.68), rnd(0.32, 0.68) }",
         "count": "chance(0.35) and irnd(2, 6) or 1", "layout": "irnd(0, 2)", "spacing": "rnd(0.8, 1.6)",
         "arrAngle": "rnd(-90, 90)", "arrRoll": "rnd(-30, 30)", "arrDepth": "rnd(-0.3, 0.3)", "scatter": "rnd(0, 0.6)",
@@ -198,7 +209,7 @@ HEADER = {
 # One line under each page title.
 INTRO = {
     "Bullur": {
-        "Glass": "Formanı seçin. Viewer-də xaçla sürükləyin, kvadratla böyüdün, xətlə fırladın.",
+        "Glass": "Lens Filter: lensin qarşısında şüşə. Glass Object: səhnədə şüşə. Viewer-də xaçla sürükləyin, xətlə fırladın.",
         "Optics": "Material, kamera lensi və səth: şüşənin xarakteri burada qurulur.",
         "Light": "Əkslər, virtual işıq və kadrdan kənar nə görünəcəyi.",
         "Motion": "Hazır hərəkət, keyframe və ya telefonun giroskop faylı.",

@@ -14,9 +14,32 @@ BASE = dict(shape=0, size=0.8, thick=0.12, curve=0.12, facets=6, core=0.3, hole=
             pattern=0, patAmt=0.3, patNum=12.0, light=0.0,
             mat=0, blades=0, squeeze=1.0, smudge=0.0, film=0.0, filmNm=420.0, ghost=0.0,
             patMove=0.0, shutter=0.5, mist=0.0, mistR=0.35,
-            count=1, layout=0, spacing=1.1, arrAngle=0.0, arrRoll=0.0, scatter=0.0, arrDepth=0.0)
+            count=1, layout=0, spacing=1.1, arrAngle=0.0, arrRoll=0.0, scatter=0.0, arrDepth=0.0,
+            mode=1, fshape=0, fstr=1.0, fcount=8.0, fvar=0.0)
+
+# Lens filter looks: thin glass held just in front of the lens (Glass Distance x 0.25).
+FILTER = dict(mode=0, dist=3.2, fstop=5.6, disp=0.3, boost=0.3)
+FILTERS = {
+    "Bullur F01 Fluted Glass": dict(fshape=0, fcount=7.0, fstr=0.8),
+    "Bullur F02 Multi Image": dict(fshape=1, fcount=4.5, fstr=0.9),
+    "Bullur F03 Honeycomb": dict(fshape=2, fcount=5.0, fstr=0.9),
+    "Bullur F04 Faceted Dome": dict(fshape=3, fcount=6.0, fstr=0.9, fvar=0.3),
+    "Bullur F05 Gem Facets": dict(fshape=4, fcount=8.0, fstr=0.8, disp=0.6, boost=0.8),
+    "Bullur F06 Radial Facets": dict(fshape=5, fcount=7.0, fstr=0.8),
+    "Bullur F07 Cone Halo": dict(fshape=6, hole=0.55, fstr=1.0, fstop=2.8, disp=0.5, boost=0.6),
+    "Bullur F08 Spherical Ring": dict(fshape=7, hole=0.5, fstr=0.9, fstop=2.8),
+    "Bullur F09 Ripple Rings": dict(fshape=8, hole=0.35, fcount=6.0, fstr=0.7, patMove=0.2),
+    "Bullur F10 Ghost Ring": dict(fshape=9, hole=0.6, fcount=6.0, fstr=1.0, ghost=2.0),
+    "Bullur F11 Stretch Bar": dict(fshape=10, fstr=1.0, fstop=4.0),
+    "Bullur F12 Half Ghost": dict(fshape=11, fstr=1.0, fstop=2.8, posX=0.2),
+    "Bullur F13 Split Diopter": dict(fshape=12, fstr=0.6, fstop=2.8),
+    "Bullur F14 Water Beads": dict(fshape=13, fcount=5.0, fstr=1.5, mat=5, dist=6.0),
+    "Bullur F15 Melted Glass": dict(fshape=14, fcount=2.5, fstr=0.5, patMove=0.1, disp=0.4),
+    "Bullur F16 Vaseline Edges": dict(fshape=15, hole=0.5, fstr=0.8, fstop=4.0),
+}
 
 PRESETS = {
+    **{n: {**FILTER, **v} for n, v in FILTERS.items()},
     "Bullur 00 Glass": {},
     "Bullur 01 Split Diopter": dict(shape="split", size=1.8, curve=0.5, posX=0.1, fstop=2.8, disp=0.2, boost=0.0),
     "Bullur 02 Halo Cone": dict(shape="cone", size=0.95, curve=0.7, hole=0.25, fstop=8.0, disp=0.5, boost=0.8),
@@ -44,7 +67,7 @@ PRESETS = {
     "Bullur 20 Dream Mist": dict(shape="cone", size=1.5, curve=0.3, hole=0.35, fstop=4.0, disp=0.6, boost=1.0, frost=0.25, mist=0.6, mistR=0.45),
 }
 
-INT_KEYS = {"shape", "facets", "pattern", "mat", "blades", "count", "layout"}
+INT_KEYS = {"shape", "facets", "pattern", "mat", "blades", "count", "layout", "mode", "fshape"}
 
 
 def render(name):

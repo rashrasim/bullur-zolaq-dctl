@@ -591,20 +591,23 @@ PRESETS = {
 
 I = {}
 
--- Controls that only matter for some settings hide themselves: (control, source, test, value)
+-- Controls that only matter for some settings hide themselves: (control, rule).
+-- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.
+local function isin(v, list) for _, k in ipairs(list) do if v == k then return true end end return false end
 VISIBILITY = {
-    { "FocusCenter", "mode", "eq", 1 },
-    { "FocusSize", "mode", "eq", 1 },
-    { "ff", "mode", "eq", 1 },
-    { "DepthFrom", "mode", "eq", 2 },
-    { "dFocus", "mode", "eq", 2 },
-    { "dRange", "mode", "eq", 2 },
-    { "dInv", "mode", "eq", 2 },
-    { "coatC", "coat", "eq", 3 },
-    { "sLen", "streak", "gt", 0 },
-    { "sThick", "streak", "gt", 0 },
-    { "coat", "streak", "gt", 0 },
+    { "FocusCenter", function(n, x, t) return n"mode" == 1 end },
+    { "FocusSize", function(n, x, t) return n"mode" == 1 end },
+    { "ff", function(n, x, t) return n"mode" == 1 end },
+    { "DepthFrom", function(n, x, t) return n"mode" == 2 end },
+    { "dFocus", function(n, x, t) return n"mode" == 2 end },
+    { "dRange", function(n, x, t) return n"mode" == 2 end },
+    { "dInv", function(n, x, t) return n"mode" == 2 end },
+    { "coatC", function(n, x, t) return n"coat" == 3 end },
+    { "sLen", function(n, x, t) return x"streak" > 0 end },
+    { "sThick", function(n, x, t) return x"streak" > 0 end },
+    { "coat", function(n, x, t) return x"streak" > 0 end },
 }
+VIS_SOURCE_NAMES = { "coat", "mode", "streak" }
 
 local function vis_targets(name)
     if I[name] then return { I[name] } end
@@ -628,22 +631,13 @@ function UpdateVisibility(time, inp, param)
         end
         return cache[name]
     end
+    local function n(name) local v = value(name); if type(v) == "number" then return math.floor(v + 0.5) end return -1 end
+    local function x(name) local v = value(name); if type(v) == "number" then return v end return 0 end
+    local function t(name) local v = value(name); if type(v) == "string" then return v end return "" end
     for _, r in ipairs(VISIBILITY) do
-        local v, show = value(r[2]), true
-        if r[3] == "text" then
-            show = type(v) == "string" and v ~= ""
-        elseif type(v) == "number" then
-            local n = math.floor(v + 0.5)
-            if r[3] == "eq" then show = n == r[4]
-            elseif r[3] == "ne" then show = n ~= r[4]
-            elseif r[3] == "gt" then show = v > r[4]
-            else
-                local hit = false
-                for _, x in ipairs(r[4]) do if n == x then hit = true end end
-                show = (r[3] == "in") == hit
-            end
-        end
-        for _, t in ipairs(vis_targets(r[1])) do t:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
+        local ok, res = pcall(r[2], n, x, t)
+        local show = (not ok) or (res and true or false)
+        for _, c in ipairs(vis_targets(r[1])) do c:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
     end
 end
 
@@ -1006,7 +1000,7 @@ function Create()
     OutImage = self:AddOutput("Output", "Output", { LINKID_DataType = "Image", LINK_Main = 1 })
 
     VIS_SOURCES = {}
-    for _, r in ipairs(VISIBILITY) do if I[r[2]] then VIS_SOURCES[I[r[2]]] = true end end
+    for _, name in ipairs(VIS_SOURCE_NAMES) do if I[name] then VIS_SOURCES[I[name]] = true end end
 end
 
 function OnAddToFlow()

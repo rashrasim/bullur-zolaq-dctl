@@ -59,7 +59,8 @@ SPECS = {
         desc="Ray traced optical glass in front of the lens",
         kernel="BullurKernel", params="BullurParams",
         pages=[
-            ("Glass", [("Shape", ["shape", "Size", "thick", "curve", "facets", "core", "hole"]),
+            ("Glass", [("Type", ["mode", "fshape", "shape"]),
+                       ("Form", ["fstr", "fcount", "fvar", "Size", "thick", "curve", "facets", "core", "hole"]),
                        ("Placement", ["Center", "dist", "tiltX", "tiltY", "roll"]),
                        ("Array", ["count", "layout", "spacing", "arrAngle", "arrRoll", "arrDepth", "scatter"])]),
             ("Optics", [("Material", ["mat", "ior", "disp"]),
@@ -417,7 +418,7 @@ def build_fuse(plugin):
         create.append("""    I.FocusSize:SetAttrs({ INPID_PreviewControl = "RectangleControl", RCP_Center = I.FocusCenter, RCD_LockAspect = 1.0 })""")
 
     help_ = UX.HELP[plugin]
-    sources = {r[1] for r in UX.VISIBILITY[plugin]}
+    sources = {s for _, ex in UX.VISIBILITY[plugin] for s in re.findall(r'[nxt]"(\w+)"', ex)}
 
     def decorate(m):
         cid = m.group(2)
@@ -435,19 +436,20 @@ def build_fuse(plugin):
     assert not missing_help, f"{plugin}: controls without help: {missing_help}"
     create = [text]
 
-    vis_rows = []
-    for target, src, test, val in UX.VISIBILITY[plugin]:
-        lv = "nil" if val is None else ("{" + ", ".join(map(str, val)) + "}" if isinstance(val, list) else repr(val))
-        vis_rows.append(f'    {{ "{target}", "{src}", "{test}", {lv} }},')
+    vis_rows = [f'    {{ "{target}", function(n, x, t) return {ex} end }},' for target, ex in UX.VISIBILITY[plugin]]
+    vis_src = ", ".join(f'"{s}"' for s in sorted(sources))
     surprise = "\n".join(f"        {k} = {e}," for k, e in UX.SURPRISE[plugin].items())
     reset = ('    I.Center:SetSource(Point(0.5, 0.5), time)\n    I.tiltX:SetSource(Number(0), time)\n'
              '    I.tiltY:SetSource(Number(0), time)\n    I.roll:SetSource(Number(0), time)') if plugin == "Bullur" else \
             '    I.FocusCenter:SetSource(Point(0.5, 0.5), time)'
     ui_lua = f"""
--- Controls that only matter for some settings hide themselves: (control, source, test, value)
+-- Controls that only matter for some settings hide themselves: (control, rule).
+-- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.
+local function isin(v, list) for _, k in ipairs(list) do if v == k then return true end end return false end
 VISIBILITY = {{
 {chr(10).join(vis_rows)}
 }}
+VIS_SOURCE_NAMES = {{ {vis_src} }}
 
 local function vis_targets(name)
     if I[name] then return {{ I[name] }} end
@@ -471,22 +473,13 @@ function UpdateVisibility(time, inp, param)
         end
         return cache[name]
     end
+    local function n(name) local v = value(name); if type(v) == "number" then return math.floor(v + 0.5) end return -1 end
+    local function x(name) local v = value(name); if type(v) == "number" then return v end return 0 end
+    local function t(name) local v = value(name); if type(v) == "string" then return v end return "" end
     for _, r in ipairs(VISIBILITY) do
-        local v, show = value(r[2]), true
-        if r[3] == "text" then
-            show = type(v) == "string" and v ~= ""
-        elseif type(v) == "number" then
-            local n = math.floor(v + 0.5)
-            if r[3] == "eq" then show = n == r[4]
-            elseif r[3] == "ne" then show = n ~= r[4]
-            elseif r[3] == "gt" then show = v > r[4]
-            else
-                local hit = false
-                for _, x in ipairs(r[4]) do if n == x then hit = true end end
-                show = (r[3] == "in") == hit
-            end
-        end
-        for _, t in ipairs(vis_targets(r[1])) do t:SetAttrs({{ IC_Visible = show, PC_Visible = show }}) end
+        local ok, res = pcall(r[2], n, x, t)
+        local show = (not ok) or (res and true or false)
+        for _, c in ipairs(vis_targets(r[1])) do c:SetAttrs({{ IC_Visible = show, PC_Visible = show }}) end
     end
 end
 
@@ -558,7 +551,7 @@ function Create()
     OutImage = self:AddOutput("Output", "Output", {{ LINKID_DataType = "Image", LINK_Main = 1 }})
 
     VIS_SOURCES = {{}}
-    for _, r in ipairs(VISIBILITY) do if I[r[2]] then VIS_SOURCES[I[r[2]]] = true end end
+    for _, name in ipairs(VIS_SOURCE_NAMES) do if I[name] then VIS_SOURCES[I[name]] = true end end
 end
 
 function OnAddToFlow()

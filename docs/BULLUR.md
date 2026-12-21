@@ -96,3 +96,26 @@ Resolve-dan kənarda, eyni GPU-da ölçülüb. 4K təxminən 4 dəfə yavaşdır
 ## Dəyişiklik etmək
 
 Kod `src/bullur.template.dctl`, preset dəyərləri `src/build.py` içindədir. `python src/build.py` faylları yenidən yaradır, `python src/test_bullur.py` yoxlayır.
+
+## Lens Filter rejimi (v3)
+
+**Glass Type** iki rejimdən ibarətdir:
+- **Lens Filter:** nazik şüşə lensin düz qarşısında tutulur. Diafraqmanın hər nöqtəsi filtrin başqa yerindən baxır, ona görə şüşənin kənarları kadrda görünmür. Şəkil dartılır, təkrarlanır və yumşaq qarışır.
+- **Glass Object:** şüşə səhnədə 3D obyekt kimi durur. Köhnə 25 preset bu rejimdədir və dəyişməyib.
+
+Filtr formaları (Filter Shape): Fluted Glass, Multi Image Strips, Honeycomb, Faceted Dome, Gem Facets, Radial Facets, Cone Halo, Spherical Ring, Ripple Rings, Ghost Ring, Stretch Bar, Half Ghost, Split Diopter, Water Beads, Melted Glass, Vaseline Edges.
+
+| Parametr | Lens Filter rejimində |
+|---|---|
+| Filter Strength | sındırma gücü |
+| Pattern Density | yiv, zolaq, üz və ya damla sayı |
+| Irregularity | əl işi şüşə kimi təsadüfi fərq |
+| Center Hole | ortada təmiz sahə |
+| Glass Distance | filtrin lensdən məsafəsi: yaxın olduqca kənarlar daha yumşaq |
+| F Stop, Focus Shift | açıq diafraqma daha yumşaq; Focus Shift 1 fokusu filtrin üzərinə gətirir |
+| Center, Tilt, Roll | naxışın mərkəzi, filtrin əyilməsi, fırlanması |
+| Pattern Motion | halqalar yayılır, damlalar axır, şüşə axır |
+
+Material, Chromatic Aberration, Internal Ghosts, Highlight Boost, Frost, Reflections, Beyond Frame, Animation və Motion File hər iki rejimdə işləyir.
+
+Presetlər: `Bullur F01` ... `Bullur F16`. Fuse-un Look siyahısında ilk onlar gəlir, yeni node Fluted Glass ilə açılır.

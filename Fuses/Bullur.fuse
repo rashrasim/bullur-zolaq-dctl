@@ -25,6 +25,11 @@ int imgH;
 int frame;
 int useEnv;
 int depthChan;
+int ui_mode;
+int ui_fshape;
+float ui_fstr;
+float ui_fcount;
+float ui_fvar;
 int ui_shape;
 float ui_size;
 float ui_thick;
@@ -109,6 +114,29 @@ __DEVICE__ float g_depthf(__TEXTURE2D__ t, int x, int y, int chan)
 }
 typedef struct { float r, g, b; } GUiColor;
 __DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }
+#define MD_FILTER 0
+#define MD_OBJECT 1
+#define ui_mode (params->ui_mode)
+#define FS_FLUTED 0
+#define FS_STRIPS 1
+#define FS_HONEY 2
+#define FS_DOME 3
+#define FS_GEM 4
+#define FS_RADIAL 5
+#define FS_CONE 6
+#define FS_SPHRING 7
+#define FS_RIPPLE 8
+#define FS_GHOSTRING 9
+#define FS_STRETCH 10
+#define FS_HALFGHOST 11
+#define FS_SPLIT 12
+#define FS_DROPS 13
+#define FS_MELT 14
+#define FS_VASELINE 15
+#define ui_fshape (params->ui_fshape)
+#define ui_fstr (params->ui_fstr)
+#define ui_fcount (params->ui_fcount)
+#define ui_fvar (params->ui_fvar)
 #define SH_LENS 0
 #define SH_SPLIT 1
 #define SH_CYL 2
@@ -227,7 +255,7 @@ __DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g 
 #define VW_MASK 2
 #define ui_view (params->ui_view)
 // ============================================================================
-//  BULLUR - Optical Glass for DaVinci Resolve Studio          [Bullur 00 Glass]
+//  BULLUR - Optical Glass for DaVinci Resolve Studio          [Bullur F01 Fluted Glass]
 //  Original GPU ray tracer: real glass volumes, Snell refraction, total
 //  internal reflection, spectral dispersion and a thin-lens virtual aperture.
 //  GENERATED FILE: edit src/bullur.template.dctl and run src/build.py
@@ -928,6 +956,137 @@ __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, GPTR const GArr* a, G_TE
     return sum;
 }
 
+// ------------------------------------------------------------ lens filter ---
+// atan2 from plain arithmetic (error below 2e-4 rad), the same on every GPU back end.
+__DEVICE__ float g_atan2(float y, float x)
+{
+    const float ax = _fabs(x), ay = _fabs(y);
+    const float a = _fminf(ax, ay) / _fmaxf(_fmaxf(ax, ay), 1.0e-20f);
+    const float s = a * a;
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a;
+    if (ay > ax) r = 1.57079637f - r;
+    if (x < 0.0f) r = 3.14159274f - r;
+    return y < 0.0f ? -r : r;
+}
+// Two octaves of smooth value noise; g_wobble returns its slope, about unit size.
+__DEVICE__ float g_wn(float x, float y, float f, float tm, int seed)
+{
+    return g_noise(x * f + 0.31f * tm, y * f, seed) + 0.5f * g_noise(2.0f * x * f, 2.0f * y * f - 0.23f * tm, seed + 1);
+}
+__DEVICE__ float2 g_wobble(float x, float y, float f, float tm, int seed)
+{
+    const float e = 0.03f;
+    const float gx = (g_wn(x + e, y, f, tm, seed) - g_wn(x - e, y, f, tm, seed)) / (2.0f * e);
+    const float gy = (g_wn(x, y + e, f, tm, seed) - g_wn(x, y - e, f, tm, seed)) / (2.0f * e);
+    return g_f2(gx / f, gy / f);
+}
+
+// Slope that a thin filter adds to a ray crossing it at s (frame half-heights on the
+// filter, centred and turned with it). At strength 1 on crown glass a slope of 1 moves
+// the picture by about 0.3 frame half-heights. *glass is 0 where the filter is clear.
+__DEVICE__ float2 g_filter(int shape, float sx, float sy, float count, float clear, float var, float tm, float rnd, GPTR float* glass)
+{
+    const float r = _sqrtf(sx * sx + sy * sy);
+    const float dx = r > 1.0e-6f ? sx / r : 0.0f, dy = r > 1.0e-6f ? sy / r : 0.0f;
+    const int half = shape == FS_STRETCH || shape == FS_HALFGHOST || shape == FS_SPLIT;
+    const float a = 2.0f / _fmaxf(count, 0.5f);           // cell size
+    float gx = 0.0f, gy = 0.0f;
+    *glass = 1.0f;
+    if (half ? sx > 0.0f : r < clear) { *glass = 0.0f; return g_f2(0.0f, 0.0f); }
+
+    if (shape == FS_FLUTED)                     // vertical ribs, each a small cylinder lens
+    {
+        const float k = _floorf(sx / a + 0.5f);
+        gx = -0.8f * (sx / a - k) + var * 2.0f * (g_rand((int)k, 3, 5, 1) - 0.5f);
+    }
+    else if (shape == FS_STRIPS)                // flat strips, each aimed back at the centre
+    {
+        const float k = _floorf(sx / a + 0.5f);
+        gx = -3.3f * k * a + var * 2.0f * (g_rand((int)k, 1, 5, 2) - 0.5f);
+        gy = var * (g_rand((int)k, 1, 5, 3) - 0.5f);
+    }
+    else if (shape == FS_HONEY)                 // hexagonal facets
+    {
+        const float px = sx / a + 0.5f, py = sy / a + 0.8660254f;
+        const float ax = px - _floorf(px) - 0.5f, ay = py - 1.7320508f * _floorf(py / 1.7320508f) - 0.8660254f;
+        const float qx = sx / a, qy = sy / a;
+        const float bx = qx - _floorf(qx) - 0.5f, by = qy - 1.7320508f * _floorf(qy / 1.7320508f) - 0.8660254f;
+        const int useA = ax * ax + ay * ay < bx * bx + by * by;
+        const float cx = useA ? px - ax - 0.5f : qx - bx, cy = useA ? py - ay - 0.8660254f : qy - by;
+        const int ix = (int)_floorf(2.0f * cx + 0.5f) + 500, iy = (int)_floorf(2.0f * cy + 0.5f) + 500;
+        gx = -3.3f * cx * a + var * 1.5f * (g_rand(ix, iy, 5, 4) - 0.5f);
+        gy = -3.3f * cy * a + var * 1.5f * (g_rand(ix, iy, 5, 5) - 0.5f);
+    }
+    else if (shape == FS_DOME)                  // irregular facets on a dome
+    {
+        const float3 c = g_cell(sx / a, sy / a, 9);
+        gx = -3.3f * (sx - c.x * a) + var * 1.5f * (c.z - 0.5f);
+        gy = -3.3f * (sy - c.y * a) + var * 1.5f * (g_frac(c.z * 7.31f) - 0.5f);
+    }
+    else if (shape == FS_GEM)                   // flat table and two rings of large facets
+    {
+        if (r >= 0.25f)
+        {
+            const float seg = 2.0f * G_PI / (float)max(3, (int)(count + 0.5f));
+            const int ring = r < 0.7f ? 0 : 1;
+            const float sh = ring ? 0.5f * seg : 0.0f;
+            const float pc = _floorf((g_atan2(sy, sx) + sh) / seg + 0.5f) * seg - sh;
+            const float rc = ring ? 0.95f : 0.47f;
+            const int id = (int)_floorf(pc * 10.0f + 100.0f) + 7 * ring;
+            gx = -2.6f * rc * _cosf(pc) + var * 1.5f * (g_rand(id, 2, 5, 6) - 0.5f);
+            gy = -2.6f * rc * _sinf(pc) + var * 1.5f * (g_rand(id, 2, 5, 7) - 0.5f);
+        }
+    }
+    else if (shape == FS_RADIAL)                // sectors and rings, turned alternately
+    {
+        const float seg = 2.0f * G_PI / (float)max(3, (int)(count + 0.5f));
+        const float m = _floorf(r / 0.4f);
+        const float k = _floorf(g_atan2(sy, sx) / seg);
+        const float pc = (k + 0.5f) * seg + ((((int)k + (int)m) & 1) ? 0.55f : -0.55f);
+        const float rc = (m + 0.5f) * 0.4f;
+        gx = -3.0f * rc * _cosf(pc) + var * 1.5f * (g_rand((int)k + 50, (int)m, 5, 8) - 0.5f);
+        gy = -3.0f * rc * _sinf(pc) + var * 1.5f * (g_rand((int)k + 50, (int)m, 5, 9) - 0.5f);
+    }
+    else if (shape == FS_CONE) { gx = -1.3f * dx; gy = -1.3f * dy; }
+    else if (shape == FS_SPHRING) { gx = -2.5f * (r - clear) * dx; gy = -2.5f * (r - clear) * dy; }
+    else if (shape == FS_RIPPLE)
+    {
+        const float w = 1.1f * _sinf(2.0f * G_PI * ((r - clear) * count * 0.5f - tm));
+        gx = w * dx; gy = w * dy;
+    }
+    else if (shape == FS_GHOSTRING)             // a narrow ring of slightly wedged glass
+    {
+        if (r > clear + 0.15f + 0.5f * a) { *glass = 0.0f; return g_f2(0.0f, 0.0f); }
+        gx = -1.0f * dx; gy = -1.0f * dy;
+    }
+    else if (shape == FS_STRETCH) gx = -2.8f * (sx + 0.5f);     // strong cylinder: one slice spread wide
+    else if (shape == FS_HALFGHOST) { gx = 1.2f; gy = 0.2f; }
+    else if (shape == FS_SPLIT) { gx = -1.6f * sx; gy = -1.6f * sy; }
+    else if (shape == FS_DROPS)
+    {
+        const float2 b = g_beads(sx / a, sy / a, tm, 17);
+        if (b.x == 0.0f && b.y == 0.0f) { *glass = 0.0f; return g_f2(0.0f, 0.0f); }
+        gx = -1.2f * b.x; gy = -1.2f * b.y;
+    }
+    else if (shape == FS_MELT)
+    {
+        const float2 w = g_wobble(sx, sy, 0.5f * count, tm, 23);
+        gx = 1.2f * w.x; gy = 1.2f * w.y;
+    }
+    else if (shape == FS_VASELINE)              // grease smeared outwards from a clean centre
+    {
+        const float am = _clampf((r - clear) / 0.7f, 0.0f, 1.0f);
+        const float s = am * (0.4f + 0.6f * g_noise(3.0f * dx + 10.0f, 3.0f * dy + 10.0f, 29)) * (2.0f * rnd - 1.0f) * 2.2f;
+        gx = s * dx; gy = s * dy;
+    }
+    if (var > 0.0f && shape >= FS_CONE && shape != FS_MELT)
+    {
+        const float2 w = g_wobble(sx, sy, 2.0f, tm, 41);
+        gx += var * w.x; gy += var * w.y;
+    }
+    return g_f2(gx, gy);
+}
+
 // Van der Corput: i with its bits mirrored, as a fraction in [0, 1).
 __DEVICE__ float g_vdc(unsigned int b)
 {
@@ -1061,7 +1220,7 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
             if (g_dot(at.pos[c], at.pos[c]) - along * along <= rr * rr) miss = 0;
         }
     }
-    if (miss && ((ui_focus <= 0.0f && ui_mist <= 0.0f) || ui_view != VW_RESULT))
+    if (ui_mode != MD_FILTER && miss && ((ui_focus <= 0.0f && ui_mist <= 0.0f) || ui_view != VW_RESULT))
     {
         if (ui_view == VW_MASK) return g_f3(0.0f, 0.0f, 0.0f);
         return src;
@@ -1108,9 +1267,121 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
     float3 acc = g_f3(0.0f, 0.0f, 0.0f), wgt = g_f3(0.0f, 0.0f, 0.0f);
     float cover = 0.0f;
 
+    if (ui_mode == MD_FILTER)
+    {
+        // A thin glass filter just in front of the lens. Each point of the aperture looks
+        // through its own patch of the filter, so the filter's edges melt into the picture.
+        const float D = 0.25f * ui_dist;
+        const float fz = 1.0f / _mix(1.0f / G_SCENE, 1.0f / D, ui_focus);
+        const float fs = 1.0f / (D * G_TAN);
+        const float ftm = sec * ui_patMove;
+        const float gk = 0.03f * ui_ghost;
+        const float3 tint = g_f3(ui_tint.r, ui_tint.g, ui_tint.b);
+        const float3 aim0 = g_f3(u * G_TAN * fz, v * G_TAN * fz, fz);
+        GBasis fb = g_basis(pose.tx, pose.ty, pose.ro);
+        float3 fp = g_f3(pose.px * G_TAN * D, pose.py * G_TAN * D, D);
+        for (int i = 0; i < N; i++)
+        {
+            const float fi = (float)i;
+            const float3 acc0 = acc, wgt0 = wgt;
+            used = i + 1;
+            if (open > 0.0f)
+            {
+                const GPose q = g_pose(rest, ui_anim, ui_animAmt, tm + open * (g_frac(s2 + fi * 0.6180340f) - 0.5f));
+                fb = g_basis(q.tx, q.ty, q.ro);
+                fp = g_f3(q.px * G_TAN * D, q.py * G_TAN * D, D);
+            }
+            const float th = 2.39996323f * fi + 2.0f * G_PI * s2;
+            float rr = lens * _sqrtf(adaptive ? g_frac(g_vdc((unsigned int)i) + s1 / (float)N) : (fi + s1) / (float)N);
+            if (ui_blades >= 3)
+            {
+                const float seg = 2.0f * G_PI / (float)ui_blades;
+                rr *= _cosf(0.5f * seg) / _cosf(g_frac(th / seg) * seg - 0.5f * seg);
+            }
+            const float3 org = g_f3(rr * _cosf(th) / ui_squeeze, rr * _sinf(th), 0.0f);
+            const float j1 = g_frac(s3 + fi * 0.8191725f), j2 = g_frac(s1 + fi * 0.6710436f);
+            const float r1 = g_frac(s4 + fi * 0.6180340f), r2 = g_frac(s5 + fi * 0.7320508f);
+            const float qx = (g_frac(s4 + fi * 0.7548777f) - 0.5f) / hh * G_TAN * fz;
+            const float qy = (g_frac(s5 + fi * 0.5698403f) - 0.5f) / hh * G_TAN * fz;
+            const float3 dir = g_norm(g_sub(g_f3(aim0.x + qx, aim0.y + qy, aim0.z), org));
+            const float dn = g_dot(dir, fb.z);
+            float glass = 0.0f;
+            float2 G = g_f2(0.0f, 0.0f);
+            float3 hit = org;
+            if (dn > 0.05f)
+            {
+                hit = g_mad(org, dir, g_dot(g_sub(fp, org), fb.z) / dn);
+                const float3 loc = g_toLocal(fb, g_sub(hit, fp));
+                G = g_filter(ui_fshape, loc.x * fs, loc.y * fs, ui_fcount, ui_hole, ui_fvar, ftm, r1, &glass);
+            }
+            if (glass <= 0.0f)
+            {
+                const float3 d0 = g_norm(g_sub(aim0, org));    // no sub-pixel jitter: the clear picture stays sharp
+                const float t = G_SCENE / d0.z;
+                acc = g_add(acc, g_picture(e, G_TEXARGS, (org.x + d0.x * t) / (G_SCENE * G_TAN), (org.y + d0.y * t) / (G_SCENE * G_TAN), j1, j2, 0));
+                wgt = g_add(wgt, g_f3(1.0f, 1.0f, 1.0f));
+            }
+            else
+            {
+                cover += 1.0f;
+                if (ui_view == VW_RESULT)
+                {
+                    const float3 ld = g_toLocal(fb, dir);
+                    const float lz = _fmaxf(ld.z, 0.05f);
+                    const float ex = 0.25f * ui_frost * (r1 - 0.5f), ey = 0.25f * ui_frost * (r2 - 0.5f);
+                    for (int k = 0; k < waves; k++)
+                    {
+                        float3 w = g_f3(1.0f, 1.0f, 1.0f);
+                        float ior = nd;
+                        if (waves == 3)
+                        {
+                            const float lam = ((float)k + g_frac(s3 + fi * 0.6180340f)) / 3.0f;
+                            ior = _fmaxf(1.0f, nd + spread * (lam - 0.5f));
+                            w = g_f3(_fmaxf(0.0f, 1.0f - 2.0f * lam), 1.0f - _fabs(2.0f * lam - 1.0f), _fmaxf(0.0f, 2.0f * lam - 1.0f));
+                            w = g_mul(w, g_f3(4.0f / 3.0f, 2.0f / 3.0f, 4.0f / 3.0f));
+                        }
+                        const float kk = 0.24f * ui_fstr * (ior - 1.0f);
+                        const float3 wd = g_toWorld(fb, g_norm(g_f3(ld.x / lz + kk * G.x + ex, ld.y / lz + kk * G.y + ey, 1.0f)));
+                        float3 c = g_world(e, G_TEXARGS, hit, wd, j1, j2);
+                        if (gk > 0.0f)                  // light that crossed the filter three times
+                        {
+                            const float3 gd = g_toWorld(fb, g_norm(g_f3(ld.x / lz + 3.0f * kk * G.x + ex, ld.y / lz + 3.0f * kk * G.y + ey, 1.0f)));
+                            c = g_scl(g_mad(c, g_world(e, G_TEXARGS, hit, gd, j1, j2), gk), 1.0f / (1.0f + gk));
+                        }
+                        const float peak = _fmaxf(c.x, _fmaxf(c.y, c.z));
+                        c = g_mul(g_scl(c, 1.0f + 4.0f * ui_boost * g_smooth(ui_thresh, ui_thresh + 0.5f, peak)), tint);
+                        acc = g_add(acc, g_mul(w, c));
+                        wgt = g_add(wgt, w);
+                    }
+                    if (ui_refl > 0.0f || ui_light > 0.0f)
+                    {   // both faces of the filter mirror what is behind the camera
+                        const float sl = 0.24f * ui_fstr;
+                        const float3 n = g_norm(g_f3(sl * G.x, sl * G.y, -1.0f));
+                        const float cosi = _fmaxf(-g_dot(ld, n), 0.0f);
+                        const float F = 2.0f * g_fresnel(cosi, 1.0f, nd);
+                        const float3 rd = g_toWorld(fb, g_mad(ld, n, 2.0f * cosi));
+                        acc = g_add(acc, g_mul(g_scl(g_world(e, G_TEXARGS, hit, rd, j1, j2), F), g_sub(wgt, wgt0)));
+                    }
+                }
+            }
+            if (adaptive)
+            {
+                const float3 da = g_sub(acc, acc0), dw = g_sub(wgt, wgt0);
+                const float y = (0.2126f * da.x + 0.7152f * da.y + 0.0722f * da.z) / _fmaxf(0.2126f * dw.x + 0.7152f * dw.y + 0.0722f * dw.z, 1.0e-6f);
+                ys += y; yss += y * y;
+                if (used >= 16 && (used & 7) == 0)
+                {
+                    const float m = ys / (float)used;
+                    const float var = _fmaxf(yss / (float)used - m * m, 0.0f);
+                    if (_sqrtf(var / (float)used) <= tol * (_fabs(m) + 0.05f)) break;
+                }
+            }
+        }
+    }
+
     const GBasis basis0 = e.basis;
     const float3 pos0 = e.pos;
-    const int M = (miss && ui_focus <= 0.0f) ? 0 : N;      // mist only: no rays needed
+    const int M = ui_mode == MD_FILTER ? 0 : ((miss && ui_focus <= 0.0f) ? 0 : N);   // mist only: no rays needed
     for (int i = 0; i < M; i++)
     {
         const float fi = (float)i;
@@ -1238,31 +1509,47 @@ __KERNEL__ void BullurKernel(__CONSTANTREF__ BullurParams *params, __TEXTURE2D__
 ]==]
 
 PRESETS = {
-    { name = "Glass", values = { shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.375 } },
-    { name = "Split Diopter", values = { shape = 1, thick = 0.12, curve = 0.5, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.2, fstop = 2.8, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.0, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.528125, 0.5 }, Size = 0.84375 } },
-    { name = "Halo Cone", values = { shape = 3, thick = 0.12, curve = 0.7, facets = 6, core = 0.3, hole = 0.25, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.5, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.4453125 } },
-    { name = "Kaleido", values = { shape = 4, thick = 0.12, curve = 0.35, facets = 6, core = 0.4, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.65625 } },
-    { name = "Linear Ghost", values = { shape = 5, thick = 0.12, curve = 0.5, facets = 5, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.25, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.75 } },
-    { name = "Prism Bar", values = { shape = 7, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 20.0, roll = 8.0, mat = 0, ior = 1.5, disp = 0.7, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.6, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.5, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.2890625, 0.5 }, Size = 0.28125 } },
-    { name = "Crystal Ball", values = { shape = 8, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.25, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 2.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5984375, 0.4 }, Size = 0.2578125 } },
-    { name = "Streak Ring", values = { shape = 0, thick = 0.05, curve = 0.9, facets = 6, core = 0.3, hole = 0.25, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.7, disp = 0.5, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 1.0, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.3984375 } },
-    { name = "Ribbed Pane", values = { shape = 9, thick = 0.12, curve = 0.1, facets = 6, core = 0.9, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.2, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 1, patAmt = 0.4, patNum = 16.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.609375 } },
-    { name = "Liquid Dream", values = { shape = 9, thick = 0.12, curve = 0.05, facets = 6, core = 0.9, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.6, fstop = 2.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.8, thresh = 0.6, pattern = 2, patAmt = 0.25, patNum = 5.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.75 } },
-    { name = "Anamorphic Streak", values = { shape = 2, thick = 0.12, curve = -0.6, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.4, fstop = 2.8, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 1.0, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.703125 } },
-    { name = "Brilliant", values = { shape = 10, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 12.0, tiltY = 18.0, roll = 0.0, mat = 7, ior = 1.5, disp = 0.5, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 1.2, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.12, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.3515625 } },
-    { name = "Crystal Rod", values = { shape = 11, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 12.0, roll = 20.0, mat = 2, ior = 1.5, disp = 0.35, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 2.0, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.3515625 } },
-    { name = "Glass Cube", values = { shape = 12, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 24.0, tiltY = 38.0, roll = 0.0, mat = 1, ior = 1.5, disp = 0.4, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 3.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.06, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.3515625 } },
-    { name = "Glass Tube", values = { shape = 13, thick = 0.12, curve = 0.12, facets = 6, core = 0.7, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 72.0, mat = 1, ior = 1.5, disp = 0.4, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.6, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.515625 } },
-    { name = "Rain Window", values = { shape = 9, thick = 0.12, curve = 0.02, facets = 6, core = 0.95, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 5, ior = 1.5, disp = 0.15, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.25, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 3, patAmt = 0.8, patNum = 11.0, patMove = 0.5, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 1.03125 } },
-    { name = "Cracked Glass", values = { shape = 9, thick = 0.12, curve = 0.02, facets = 6, core = 0.95, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 1, ior = 1.5, disp = 0.5, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 4, patAmt = 0.3, patNum = 14.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 1.03125 } },
-    { name = "Hammered Glass", values = { shape = 9, thick = 0.12, curve = 0.02, facets = 6, core = 0.95, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 1, ior = 1.5, disp = 0.3, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 5, patAmt = 0.5, patNum = 18.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 1.03125 } },
-    { name = "Fresnel Lens", values = { shape = 0, thick = 0.12, curve = 0.1, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.6, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.8, thresh = 0.6, pattern = 6, patAmt = 0.45, patNum = 14.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.515625 } },
-    { name = "Iridescent", values = { shape = 4, thick = 0.12, curve = 0.45, facets = 7, core = 0.35, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.5, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.9, filmNm = 520.0, ghost = 0.0, boost = 0.6, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 1.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.5625 } },
-    { name = "Prism Row", values = { shape = 7, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 4, layout = 0, spacing = 1.0, arrAngle = 0.0, arrRoll = 12.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 24.0, roll = 0.0, mat = 2, ior = 1.5, disp = 0.5, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 1.0, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.1640625 } },
-    { name = "Crystal Ring", values = { shape = 8, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 6, layout = 1, spacing = 1.25, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 1, ior = 1.5, disp = 0.3, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.6, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 1.5, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.08437499999999999 } },
-    { name = "Floating Shards", values = { shape = 6, thick = 0.08, curve = 0.7, facets = 6, core = 0.3, hole = 0.0, count = 6, layout = 2, spacing = 1.0, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.8, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 2, ior = 1.5, disp = 0.5, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 1.5, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.3, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.234375 } },
-    { name = "Double Diopter", values = { shape = 0, thick = 0.12, curve = 0.35, facets = 6, core = 0.3, hole = 0.0, count = 2, layout = 0, spacing = 0.95, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.25, fstop = 4.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.28125 } },
-    { name = "Dream Mist", values = { shape = 3, thick = 0.12, curve = 0.3, facets = 6, core = 0.3, hole = 0.35, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.6, fstop = 4.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.25, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 1.0, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.6, mistR = 0.45, Center = { 0.5, 0.5 }, Size = 0.703125 } },
+    { name = "Fluted Glass", values = { mode = 0, fshape = 0, fstr = 0.8, fcount = 7.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Multi Image", values = { mode = 0, fshape = 1, fstr = 0.9, fcount = 4.5, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Honeycomb", values = { mode = 0, fshape = 2, fstr = 0.9, fcount = 5.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Faceted Dome", values = { mode = 0, fshape = 3, fstr = 0.9, fcount = 6.0, fvar = 0.3, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Gem Facets", values = { mode = 0, fshape = 4, fstr = 0.8, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.6, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Radial Facets", values = { mode = 0, fshape = 5, fstr = 0.8, fcount = 7.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Cone Halo", values = { mode = 0, fshape = 6, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.55, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.5, fstop = 2.8, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.6, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Spherical Ring", values = { mode = 0, fshape = 7, fstr = 0.9, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.5, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 2.8, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Ripple Rings", values = { mode = 0, fshape = 8, fstr = 0.7, fcount = 6.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.35, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.2, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Ghost Ring", values = { mode = 0, fshape = 9, fstr = 1.0, fcount = 6.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.6, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 2.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Stretch Bar", values = { mode = 0, fshape = 10, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 4.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Half Ghost", values = { mode = 0, fshape = 11, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 2.8, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.55625, 0.5 }, Size = 0.140625 } },
+    { name = "Split Diopter", values = { mode = 0, fshape = 12, fstr = 0.6, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 2.8, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Water Beads", values = { mode = 0, fshape = 13, fstr = 1.5, fcount = 5.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 6.0, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 5, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.07500000000000001 } },
+    { name = "Melted Glass", values = { mode = 0, fshape = 14, fstr = 0.5, fcount = 2.5, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.4, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.1, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Vaseline Edges", values = { mode = 0, fshape = 15, fstr = 0.8, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.5, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 3.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 4.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.140625 } },
+    { name = "Glass", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.375 } },
+    { name = "Split Diopter", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 1, thick = 0.12, curve = 0.5, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.2, fstop = 2.8, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.0, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.528125, 0.5 }, Size = 0.84375 } },
+    { name = "Halo Cone", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 3, thick = 0.12, curve = 0.7, facets = 6, core = 0.3, hole = 0.25, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.5, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.4453125 } },
+    { name = "Kaleido", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 4, thick = 0.12, curve = 0.35, facets = 6, core = 0.4, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.3, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.65625 } },
+    { name = "Linear Ghost", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 5, thick = 0.12, curve = 0.5, facets = 5, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.25, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.75 } },
+    { name = "Prism Bar", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 7, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 20.0, roll = 8.0, mat = 0, ior = 1.5, disp = 0.7, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.6, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.5, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.2890625, 0.5 }, Size = 0.28125 } },
+    { name = "Crystal Ball", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 8, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.25, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 2.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5984375, 0.4 }, Size = 0.2578125 } },
+    { name = "Streak Ring", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.05, curve = 0.9, facets = 6, core = 0.3, hole = 0.25, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.7, disp = 0.5, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 1.0, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.3984375 } },
+    { name = "Ribbed Pane", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 9, thick = 0.12, curve = 0.1, facets = 6, core = 0.9, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.2, fstop = 5.6, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 1, patAmt = 0.4, patNum = 16.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.609375 } },
+    { name = "Liquid Dream", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 9, thick = 0.12, curve = 0.05, facets = 6, core = 0.9, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.6, fstop = 2.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.8, thresh = 0.6, pattern = 2, patAmt = 0.25, patNum = 5.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.75 } },
+    { name = "Anamorphic Streak", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 2, thick = 0.12, curve = -0.6, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.4, fstop = 2.8, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 1.0, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.703125 } },
+    { name = "Brilliant", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 10, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 12.0, tiltY = 18.0, roll = 0.0, mat = 7, ior = 1.5, disp = 0.5, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 1.2, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.12, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.3515625 } },
+    { name = "Crystal Rod", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 11, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 12.0, roll = 20.0, mat = 2, ior = 1.5, disp = 0.35, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 2.0, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.3515625 } },
+    { name = "Glass Cube", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 12, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 24.0, tiltY = 38.0, roll = 0.0, mat = 1, ior = 1.5, disp = 0.4, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 3.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.06, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.3515625 } },
+    { name = "Glass Tube", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 13, thick = 0.12, curve = 0.12, facets = 6, core = 0.7, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 72.0, mat = 1, ior = 1.5, disp = 0.4, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.6, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.515625 } },
+    { name = "Rain Window", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 9, thick = 0.12, curve = 0.02, facets = 6, core = 0.95, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 5, ior = 1.5, disp = 0.15, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.25, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 3, patAmt = 0.8, patNum = 11.0, patMove = 0.5, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 1.03125 } },
+    { name = "Cracked Glass", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 9, thick = 0.12, curve = 0.02, facets = 6, core = 0.95, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 1, ior = 1.5, disp = 0.5, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 4, patAmt = 0.3, patNum = 14.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 1.03125 } },
+    { name = "Hammered Glass", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 9, thick = 0.12, curve = 0.02, facets = 6, core = 0.95, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 1, ior = 1.5, disp = 0.3, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 5, patAmt = 0.5, patNum = 18.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 1.03125 } },
+    { name = "Fresnel Lens", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.1, facets = 6, core = 0.3, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.6, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.8, thresh = 0.6, pattern = 6, patAmt = 0.45, patNum = 14.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.515625 } },
+    { name = "Iridescent", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 4, thick = 0.12, curve = 0.45, facets = 7, core = 0.35, hole = 0.0, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.5, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.9, filmNm = 520.0, ghost = 0.0, boost = 0.6, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 1.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.5625 } },
+    { name = "Prism Row", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 7, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 4, layout = 0, spacing = 1.0, arrAngle = 0.0, arrRoll = 12.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 24.0, roll = 0.0, mat = 2, ior = 1.5, disp = 0.5, fstop = 8.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 1.0, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.1640625 } },
+    { name = "Crystal Ring", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 8, thick = 0.12, curve = 0.12, facets = 6, core = 0.3, hole = 0.0, count = 6, layout = 1, spacing = 1.25, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 1, ior = 1.5, disp = 0.3, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.6, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 1.5, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.08437499999999999 } },
+    { name = "Floating Shards", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 6, thick = 0.08, curve = 0.7, facets = 6, core = 0.3, hole = 0.0, count = 6, layout = 2, spacing = 1.0, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.8, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 2, ior = 1.5, disp = 0.5, fstop = 11.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 1.5, boost = 0.8, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.3, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.234375 } },
+    { name = "Double Diopter", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 0, thick = 0.12, curve = 0.35, facets = 6, core = 0.3, hole = 0.0, count = 2, layout = 0, spacing = 0.95, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.25, fstop = 4.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.0, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 0.3, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.0, mistR = 0.35, Center = { 0.5, 0.5 }, Size = 0.28125 } },
+    { name = "Dream Mist", values = { mode = 1, fshape = 0, fstr = 1.0, fcount = 8.0, fvar = 0.0, shape = 3, thick = 0.12, curve = 0.3, facets = 6, core = 0.3, hole = 0.35, count = 1, layout = 0, spacing = 1.1, arrAngle = 0.0, arrRoll = 0.0, scatter = 0.0, arrDepth = 0.0, dist = 1.2, tiltX = 0.0, tiltY = 0.0, roll = 0.0, mat = 0, ior = 1.5, disp = 0.6, fstop = 4.0, blades = 0, squeeze = 1.0, focus = 0.0, frost = 0.25, smudge = 0.0, film = 0.0, filmNm = 420.0, ghost = 0.0, boost = 1.0, thresh = 0.6, pattern = 0, patAmt = 0.3, patNum = 12.0, patMove = 0.0, edge = 0, edgeSoft = 0.3, refl = 1.0, light = 0.0, lightH = 35.0, lightV = 30.0, lightS = 0.25, anim = 0, animAmt = 0.5, animSpd = 1.0, animOfs = 0.0, shutter = 0.5, mist = 0.6, mistR = 0.45, Center = { 0.5, 0.5 }, Size = 0.703125 } },
 }
 
 I = {}
@@ -1371,39 +1658,52 @@ function MotionAt(req)
     return out
 end
 
--- Controls that only matter for some settings hide themselves: (control, source, test, value)
+-- Controls that only matter for some settings hide themselves: (control, rule).
+-- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.
+local function isin(v, list) for _, k in ipairs(list) do if v == k then return true end end return false end
 VISIBILITY = {
-    { "thick", "shape", "notin", {7, 8, 10, 11, 12, 13} },
-    { "curve", "shape", "notin", {7, 8, 10, 11, 12, 13} },
-    { "facets", "shape", "in", {4, 5, 11} },
-    { "core", "shape", "in", {4, 9, 10, 13} },
-    { "hole", "shape", "notin", {7, 8, 9, 11, 12, 13} },
-    { "ior", "mat", "eq", 0 },
-    { "layout", "count", "gt", 1 },
-    { "spacing", "count", "gt", 1 },
-    { "arrAngle", "count", "gt", 1 },
-    { "arrRoll", "count", "gt", 1 },
-    { "arrDepth", "count", "gt", 1 },
-    { "scatter", "count", "gt", 1 },
-    { "patAmt", "pattern", "gt", 0 },
-    { "patNum", "pattern", "gt", 0 },
-    { "patMove", "pattern", "gt", 0 },
-    { "filmNm", "film", "gt", 0 },
-    { "lightH", "light", "gt", 0 },
-    { "lightV", "light", "gt", 0 },
-    { "lightS", "light", "gt", 0 },
-    { "lightC", "light", "gt", 0 },
-    { "edgeSoft", "edge", "ne", 3 },
-    { "mistR", "mist", "gt", 0 },
-    { "animAmt", "anim", "gt", 0 },
-    { "animSpd", "anim", "gt", 0 },
-    { "animOfs", "anim", "gt", 0 },
-    { "shutter", "anim", "gt", 0 },
-    { "MotionKind", "MotionFile", "text", nil },
-    { "MotionAmount", "MotionFile", "text", nil },
-    { "MotionOffset", "MotionFile", "text", nil },
-    { "MotionLoop", "MotionFile", "text", nil },
+    { "shape", function(n, x, t) return n"mode" == 1 end },
+    { "Size", function(n, x, t) return n"mode" == 1 end },
+    { "count", function(n, x, t) return n"mode" == 1 end },
+    { "smudge", function(n, x, t) return n"mode" == 1 end },
+    { "pattern", function(n, x, t) return n"mode" == 1 end },
+    { "film", function(n, x, t) return n"mode" == 1 end },
+    { "fshape", function(n, x, t) return n"mode" == 0 end },
+    { "fstr", function(n, x, t) return n"mode" == 0 end },
+    { "fvar", function(n, x, t) return n"mode" == 0 end },
+    { "fcount", function(n, x, t) return n"mode" == 0 and not isin(n"fshape", {6, 7, 10, 11, 12, 15}) end },
+    { "thick", function(n, x, t) return n"mode" == 1 and not isin(n"shape", {7, 8, 10, 11, 12, 13}) end },
+    { "curve", function(n, x, t) return n"mode" == 1 and not isin(n"shape", {7, 8, 10, 11, 12, 13}) end },
+    { "facets", function(n, x, t) return n"mode" == 1 and isin(n"shape", {4, 5, 11}) end },
+    { "core", function(n, x, t) return n"mode" == 1 and isin(n"shape", {4, 9, 10, 13}) end },
+    { "hole", function(n, x, t) return (n"mode" == 1 and not isin(n"shape", {7, 8, 9, 11, 12, 13})) or (n"mode" == 0 and not isin(n"fshape", {10, 11, 12})) end },
+    { "layout", function(n, x, t) return n"mode" == 1 and x"count" > 1 end },
+    { "spacing", function(n, x, t) return n"mode" == 1 and x"count" > 1 end },
+    { "arrAngle", function(n, x, t) return n"mode" == 1 and x"count" > 1 end },
+    { "arrRoll", function(n, x, t) return n"mode" == 1 and x"count" > 1 end },
+    { "arrDepth", function(n, x, t) return n"mode" == 1 and x"count" > 1 end },
+    { "scatter", function(n, x, t) return n"mode" == 1 and x"count" > 1 end },
+    { "ior", function(n, x, t) return n"mat" == 0 end },
+    { "patAmt", function(n, x, t) return n"mode" == 1 and n"pattern" > 0 end },
+    { "patNum", function(n, x, t) return n"mode" == 1 and n"pattern" > 0 end },
+    { "patMove", function(n, x, t) return (n"mode" == 1 and n"pattern" > 0) or (n"mode" == 0 and isin(n"fshape", {8, 13, 14})) end },
+    { "filmNm", function(n, x, t) return n"mode" == 1 and x"film" > 0 end },
+    { "lightH", function(n, x, t) return x"light" > 0 end },
+    { "lightV", function(n, x, t) return x"light" > 0 end },
+    { "lightS", function(n, x, t) return x"light" > 0 end },
+    { "lightC", function(n, x, t) return x"light" > 0 end },
+    { "edgeSoft", function(n, x, t) return n"edge" ~= 3 end },
+    { "mistR", function(n, x, t) return x"mist" > 0 end },
+    { "animAmt", function(n, x, t) return n"anim" > 0 end },
+    { "animSpd", function(n, x, t) return n"anim" > 0 end },
+    { "animOfs", function(n, x, t) return n"anim" > 0 end },
+    { "shutter", function(n, x, t) return n"anim" > 0 end },
+    { "MotionKind", function(n, x, t) return t"MotionFile" ~= "" end },
+    { "MotionAmount", function(n, x, t) return t"MotionFile" ~= "" end },
+    { "MotionOffset", function(n, x, t) return t"MotionFile" ~= "" end },
+    { "MotionLoop", function(n, x, t) return t"MotionFile" ~= "" end },
 }
+VIS_SOURCE_NAMES = { "MotionFile", "anim", "count", "edge", "film", "fshape", "light", "mat", "mist", "mode", "pattern", "shape" }
 
 local function vis_targets(name)
     if I[name] then return { I[name] } end
@@ -1427,22 +1727,13 @@ function UpdateVisibility(time, inp, param)
         end
         return cache[name]
     end
+    local function n(name) local v = value(name); if type(v) == "number" then return math.floor(v + 0.5) end return -1 end
+    local function x(name) local v = value(name); if type(v) == "number" then return v end return 0 end
+    local function t(name) local v = value(name); if type(v) == "string" then return v end return "" end
     for _, r in ipairs(VISIBILITY) do
-        local v, show = value(r[2]), true
-        if r[3] == "text" then
-            show = type(v) == "string" and v ~= ""
-        elseif type(v) == "number" then
-            local n = math.floor(v + 0.5)
-            if r[3] == "eq" then show = n == r[4]
-            elseif r[3] == "ne" then show = n ~= r[4]
-            elseif r[3] == "gt" then show = v > r[4]
-            else
-                local hit = false
-                for _, x in ipairs(r[4]) do if n == x then hit = true end end
-                show = (r[3] == "in") == hit
-            end
-        end
-        for _, t in ipairs(vis_targets(r[1])) do t:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
+        local ok, res = pcall(r[2], n, x, t)
+        local show = (not ok) or (res and true or false)
+        for _, c in ipairs(vis_targets(r[1])) do c:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
     end
 end
 
@@ -1455,6 +1746,12 @@ local function chance(p) return math.random() < p end
 function SurpriseMe(time)
     pcall(function() math.randomseed(os.time() + math.floor((os.clock() * 1000003) % 100000)) end)
     local v = {
+        mode = chance(0.7) and 0 or 1,
+        fshape = irnd(0, 15),
+        fstr = rnd(0.5, 1.3),
+        fcount = rnd(3, 14),
+        fvar = chance(0.4) and rnd(0.1, 0.6) or 0,
+        patMove = chance(0.3) and rnd(0.05, 0.3) or 0,
         shape = irnd(0, 13),
         mat = pick{0, 1, 1, 2, 3, 4, 6, 7},
         ior = rnd(1.35, 1.9),
@@ -1464,7 +1761,7 @@ function SurpriseMe(time)
         core = rnd(0.15, 0.7),
         hole = chance(0.25) and rnd(0.1, 0.4) or 0,
         Size = rnd(0.15, 0.5),
-        dist = rnd(0.8, 2.0),
+        dist = rnd(1.2, 4.0),
         tiltX = rnd(-25, 25),
         tiltY = rnd(-25, 25),
         roll = rnd(-180, 180),
@@ -1513,6 +1810,22 @@ function Create()
     I.Preset = self:AddInput("Look", "Preset", { INPS_StatusText = "Hazır görünüş. Seçib Load Look düyməsini basın.",
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
         INP_External = false, INP_Passive = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Fluted Glass", },
+        { CCS_AddString = "Multi Image", },
+        { CCS_AddString = "Honeycomb", },
+        { CCS_AddString = "Faceted Dome", },
+        { CCS_AddString = "Gem Facets", },
+        { CCS_AddString = "Radial Facets", },
+        { CCS_AddString = "Cone Halo", },
+        { CCS_AddString = "Spherical Ring", },
+        { CCS_AddString = "Ripple Rings", },
+        { CCS_AddString = "Ghost Ring", },
+        { CCS_AddString = "Stretch Bar", },
+        { CCS_AddString = "Half Ghost", },
+        { CCS_AddString = "Split Diopter", },
+        { CCS_AddString = "Water Beads", },
+        { CCS_AddString = "Melted Glass", },
+        { CCS_AddString = "Vaseline Edges", },
         { CCS_AddString = "Glass", },
         { CCS_AddString = "Split Diopter", },
         { CCS_AddString = "Halo Cone", },
@@ -1551,10 +1864,36 @@ function Create()
         LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
         INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
     })
-    I.GlassIntro = self:AddInput("<font color=\"#8d969e\"><i>Formanı seçin. Viewer-də xaçla sürükləyin, kvadratla böyüdün, xətlə fırladın.</i></font>", "GlassIntro", {
+    I.GlassIntro = self:AddInput("<font color=\"#8d969e\"><i>Lens Filter: lensin qarşısında şüşə. Glass Object: səhnədə şüşə. Viewer-də xaçla sürükləyin, xətlə fırladın.</i></font>", "GlassIntro", {
         LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
     })
-    self:BeginControlNest("Shape", "ShapeNest", true)
+    self:BeginControlNest("Type", "TypeNest", true)
+    I.mode = self:AddInput("Glass Type", "mode", { INPS_StatusText = "Lens Filter: şüşə lensin düz qarşısındadır, kadrı dartır, təkrarlayır və yumşaldır. Glass Object: şüşə səhnədə obyekt kimi görünür.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Lens Filter", MBTNCD_ButtonWidth = 0.5, },
+        { MBTNC_AddButton = "Glass Object", MBTNCD_ButtonWidth = 0.5, },
+    })
+    I.fshape = self:AddInput("Filter Shape", "fshape", { INPS_StatusText = "Filtrin forması: yivli şüşə, zolaqlar, pətək, üzlər, halqalar, damlalar və s.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Fluted Glass", },
+        { CCS_AddString = "Multi Image Strips", },
+        { CCS_AddString = "Honeycomb", },
+        { CCS_AddString = "Faceted Dome", },
+        { CCS_AddString = "Gem Facets", },
+        { CCS_AddString = "Radial Facets", },
+        { CCS_AddString = "Cone Halo", },
+        { CCS_AddString = "Spherical Ring", },
+        { CCS_AddString = "Ripple Rings", },
+        { CCS_AddString = "Ghost Ring", },
+        { CCS_AddString = "Stretch Bar", },
+        { CCS_AddString = "Half Ghost", },
+        { CCS_AddString = "Split Diopter", },
+        { CCS_AddString = "Water Beads", },
+        { CCS_AddString = "Melted Glass", },
+        { CCS_AddString = "Vaseline Edges", },
+    })
     I.shape = self:AddInput("Glass Shape", "shape", { INPS_StatusText = "Şüşənin forması: diopter, prizma, kristal, kub və s.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
         INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
@@ -1573,9 +1912,26 @@ function Create()
         { CCS_AddString = "Glass Cube", },
         { CCS_AddString = "Glass Tube", },
     })
+    self:EndControlNest()
+    self:BeginControlNest("Form", "FormNest", true)
+    I.fstr = self:AddInput("Filter Strength", "fstr", { INPS_StatusText = "Filtrin sındırma gücü: 0 effekt yoxdur, 1 normal, 3 çox güclü.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.8, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    I.fcount = self:AddInput("Pattern Density", "fcount", { INPS_StatusText = "Naxışın sıxlığı: kadrda neçə yiv, zolaq və ya üz olsun.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 7.0, INP_MinScale = 1.0, INP_MaxScale = 40.0,
+        INP_MinAllowed = 1.0, INP_MaxAllowed = 40.0,
+    })
+    I.fvar = self:AddInput("Irregularity", "fvar", { INPS_StatusText = "Üzlərə və səthə təsadüfi fərq verir, şüşə əl işi kimi görünür.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
     I.Size = self:AddInput("Size on Screen", "Size", { INPS_StatusText = "Şüşənin ekrandakı ölçüsü. Viewer-də kvadratı çəkərək də dəyişin.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
-        INP_Default = 0.375, INP_MinScale = 0.01, INP_MaxScale = 1.5, INP_MinAllowed = 0.002, INP_MaxAllowed = 6.0,
+        INP_Default = 0.140625, INP_MinScale = 0.01, INP_MaxScale = 1.5, INP_MinAllowed = 0.002, INP_MaxAllowed = 6.0,
     })
     I.thick = self:AddInput("Thickness", "thick", { INPS_StatusText = "Şüşənin qalınlığı. Qalın şüşə şəkli daha çox sındırır.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
@@ -1597,20 +1953,20 @@ function Create()
         INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 0.9,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 0.9,
     })
-    I.hole = self:AddInput("Center Hole", "hole", { INPS_StatusText = "Ortada deşik: içindən baxanda şəkil dəyişmir.",
+    I.hole = self:AddInput("Center Hole", "hole", { INPS_StatusText = "Ortada təmiz sahə: içindən baxanda şəkil dəyişmir.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 0.95,
         INP_MinAllowed = 0.0, INP_MaxAllowed = 0.95,
     })
     self:EndControlNest()
     self:BeginControlNest("Placement", "PlacementNest", true)
-    I.Center = self:AddInput("Glass Center", "Center", { INPS_StatusText = "Şüşənin yeri. Viewer-də xaçı sürükləyin.",
+    I.Center = self:AddInput("Glass Center", "Center", { INPS_StatusText = "Şüşənin və ya filtr naxışının mərkəzi. Viewer-də xaçı sürükləyin.",
         LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
         INP_DefaultX = 0.5, INP_DefaultY = 0.5, PC_GrabPriority = 2,
     })
-    I.dist = self:AddInput("Glass Distance", "dist", { INPS_StatusText = "Şüşənin kameradan məsafəsi. Yaxın şüşə daha bulanıq görünür.",
+    I.dist = self:AddInput("Glass Distance", "dist", { INPS_StatusText = "Şüşənin lensdən məsafəsi. Filtr lensə nə qədər yaxındırsa, kənarları o qədər yumşaq qarışır.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
-        INP_Default = 1.2, INP_MinScale = 0.5, INP_MaxScale = 6.0,
+        INP_Default = 3.2, INP_MinScale = 0.5, INP_MaxScale = 6.0,
         INP_MinAllowed = 0.5, INP_MaxAllowed = 6.0,
     })
     I.tiltX = self:AddInput("Tilt X", "tiltX", { INPS_StatusText = "Şüşəni üfüqi ox ətrafında əyir.",
@@ -1699,7 +2055,7 @@ function Create()
     self:BeginControlNest("Camera Lens", "CameraLensNest", true)
     I.fstop = self:AddInput("F Stop", "fstop", { INPS_StatusText = "Kamera diafraqması: kiçik rəqəm yumşaq, böyük rəqəm kəskin kənar.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
-        INP_Default = 8.0, INP_MinScale = 0.7, INP_MaxScale = 32.0,
+        INP_Default = 5.6, INP_MinScale = 0.7, INP_MaxScale = 32.0,
         INP_MinAllowed = 0.7, INP_MaxAllowed = 32.0,
     })
     I.blades = self:AddInput("Aperture Blades", "blades", { INPS_StatusText = "Diafraqma ləçəkləri (0-2 dairəvi).",
@@ -1750,7 +2106,7 @@ function Create()
         INP_Default = 12.0, INP_MinScale = 1.0, INP_MaxScale = 40.0,
         INP_MinAllowed = 1.0, INP_MaxAllowed = 40.0,
     })
-    I.patMove = self:AddInput("Pattern Motion", "patMove", { INPS_StatusText = "Naxış hərəkət edir: axan yağış, dalğalanan su.",
+    I.patMove = self:AddInput("Pattern Motion", "patMove", { INPS_StatusText = "Naxış hərəkət edir: axan damlalar, yayılan halqalar, axan şüşə.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.0, INP_MinScale = -2.0, INP_MaxScale = 2.0,
         INP_MinAllowed = -2.0, INP_MaxAllowed = 2.0,
@@ -1977,7 +2333,7 @@ function Create()
     OutImage = self:AddOutput("Output", "Output", { LINKID_DataType = "Image", LINK_Main = 1 })
 
     VIS_SOURCES = {}
-    for _, r in ipairs(VISIBILITY) do if I[r[2]] then VIS_SOURCES[I[r[2]]] = true end end
+    for _, name in ipairs(VIS_SOURCE_NAMES) do if I[name] then VIS_SOURCES[I[name]] = true end end
 end
 
 function OnAddToFlow()
@@ -2036,6 +2392,11 @@ function Process(req)
     p.imgH = H
     p.frame = math.floor(req.Time + 0.5)
     local mo = MotionAt(req)
+    p.ui_mode = math.floor(I.mode:GetValue(req).Value + 0.5)
+    p.ui_fshape = math.floor(I.fshape:GetValue(req).Value + 0.5)
+    p.ui_fstr = I.fstr:GetValue(req).Value
+    p.ui_fcount = I.fcount:GetValue(req).Value
+    p.ui_fvar = I.fvar:GetValue(req).Value
     p.ui_shape = math.floor(I.shape:GetValue(req).Value + 0.5)
     p.ui_thick = I.thick:GetValue(req).Value
     p.ui_curve = I.curve:GetValue(req).Value

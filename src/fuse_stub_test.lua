@@ -166,12 +166,19 @@ local function shown(name)
     local t = S.I[name] or S.I[name .. "_r"]
     return t.attrs.IC_Visible ~= false
 end
+for _, name in ipairs(S.VIS_SOURCE_NAMES) do check(S.I[name] ~= nil, "visibility source missing " .. name) end
 for _, r in ipairs(S.VISIBILITY) do
-    check(S.I[r[2]] ~= nil, "visibility source missing " .. r[2])
     check(S.I[r[1]] ~= nil or S.I[r[1] .. "_r"] ~= nil, "visibility target missing " .. r[1])
+    check(type(r[2]) == "function", "visibility rule is not a function " .. r[1])
 end
 local function set(name, v) S.I[name].v = v; S.NotifyChanged(S.I[name], Number(v), 0) end
 if S.I.shape then
+    set("mode", 0); check(shown("fshape") and not shown("shape") and not shown("Size") and not shown("thick"), "lens filter hides the glass object")
+    set("fshape", 6); check(not shown("fcount") and shown("hole"), "cone halo: no density, has a clear centre")
+    set("fshape", 10); check(not shown("hole"), "stretch bar has no clear centre")
+    set("fshape", 13); check(shown("patMove") and shown("fcount"), "water beads can move")
+    set("fshape", 0); check(not shown("patMove"), "fluted glass does not move")
+    set("mode", 1); check(not shown("fshape") and shown("shape") and shown("Size"), "glass object shows its shape")
     set("shape", 8); check(not shown("thick") and not shown("facets"), "a ball hides thickness and facets")
     set("shape", 4); check(shown("facets") and shown("curve"), "kaleido shows facets and curvature")
     set("count", 1); check(not shown("spacing"), "one glass hides the array controls")

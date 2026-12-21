@@ -5,6 +5,11 @@
 //  GENERATED FILE: edit src/bullur.template.dctl and run src/build.py
 // ============================================================================
 
+DEFINE_UI_PARAMS(ui_mode, Glass Type, DCTLUI_COMBO_BOX, 1, { MD_FILTER, MD_OBJECT }, { Lens Filter, Glass Object })
+DEFINE_UI_PARAMS(ui_fshape, Filter Shape, DCTLUI_COMBO_BOX, 0, { FS_FLUTED, FS_STRIPS, FS_HONEY, FS_DOME, FS_GEM, FS_RADIAL, FS_CONE, FS_SPHRING, FS_RIPPLE, FS_GHOSTRING, FS_STRETCH, FS_HALFGHOST, FS_SPLIT, FS_DROPS, FS_MELT, FS_VASELINE }, { Fluted Glass, Multi Image Strips, Honeycomb, Faceted Dome, Gem Facets, Radial Facets, Cone Halo, Spherical Ring, Ripple Rings, Ghost Ring, Stretch Bar, Half Ghost, Split Diopter, Water Beads, Melted Glass, Vaseline Edges })
+DEFINE_UI_PARAMS(ui_fstr, Filter Strength, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_fcount, Pattern Density, DCTLUI_SLIDER_FLOAT, 8.0, 1.0, 40.0, 0.1)
+DEFINE_UI_PARAMS(ui_fvar, Irregularity, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
 DEFINE_UI_PARAMS(ui_shape, Glass Shape, DCTLUI_COMBO_BOX, 9, { SH_LENS, SH_SPLIT, SH_CYL, SH_CONE, SH_KALEIDO, SH_STRIPS, SH_WEDGE, SH_PRISM, SH_BALL, SH_PANE, SH_DIAMOND, SH_ROD, SH_CUBE, SH_TUBE }, { Round Diopter, Split Diopter, Cylinder Streak, Halo Cone, Kaleido Facets, Linear Facets, Wedge Prism, Triangle Prism, Crystal Ball, Beveled Pane, Brilliant Diamond, Crystal Rod, Glass Cube, Glass Tube })
 DEFINE_UI_PARAMS(ui_size, Size, DCTLUI_SLIDER_FLOAT, 1.6, 0.05, 4.0, 0.01)
 DEFINE_UI_PARAMS(ui_thick, Thickness, DCTLUI_SLIDER_FLOAT, 0.12, 0.01, 1.5, 0.01)
@@ -756,6 +761,137 @@ __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, GPTR const GArr* a, __TE
     return sum;
 }
 
+// ------------------------------------------------------------ lens filter ---
+// atan2 from plain arithmetic (error below 2e-4 rad), the same on every GPU back end.
+__DEVICE__ float g_atan2(float y, float x)
+{
+    const float ax = _fabs(x), ay = _fabs(y);
+    const float a = _fminf(ax, ay) / _fmaxf(_fmaxf(ax, ay), 1.0e-20f);
+    const float s = a * a;
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a;
+    if (ay > ax) r = 1.57079637f - r;
+    if (x < 0.0f) r = 3.14159274f - r;
+    return y < 0.0f ? -r : r;
+}
+// Two octaves of smooth value noise; g_wobble returns its slope, about unit size.
+__DEVICE__ float g_wn(float x, float y, float f, float tm, int seed)
+{
+    return g_noise(x * f + 0.31f * tm, y * f, seed) + 0.5f * g_noise(2.0f * x * f, 2.0f * y * f - 0.23f * tm, seed + 1);
+}
+__DEVICE__ float2 g_wobble(float x, float y, float f, float tm, int seed)
+{
+    const float e = 0.03f;
+    const float gx = (g_wn(x + e, y, f, tm, seed) - g_wn(x - e, y, f, tm, seed)) / (2.0f * e);
+    const float gy = (g_wn(x, y + e, f, tm, seed) - g_wn(x, y - e, f, tm, seed)) / (2.0f * e);
+    return make_float2(gx / f, gy / f);
+}
+
+// Slope that a thin filter adds to a ray crossing it at s (frame half-heights on the
+// filter, centred and turned with it). At strength 1 on crown glass a slope of 1 moves
+// the picture by about 0.3 frame half-heights. *glass is 0 where the filter is clear.
+__DEVICE__ float2 g_filter(int shape, float sx, float sy, float count, float clear, float var, float tm, float rnd, GPTR float* glass)
+{
+    const float r = _sqrtf(sx * sx + sy * sy);
+    const float dx = r > 1.0e-6f ? sx / r : 0.0f, dy = r > 1.0e-6f ? sy / r : 0.0f;
+    const int half = shape == FS_STRETCH || shape == FS_HALFGHOST || shape == FS_SPLIT;
+    const float a = 2.0f / _fmaxf(count, 0.5f);           // cell size
+    float gx = 0.0f, gy = 0.0f;
+    *glass = 1.0f;
+    if (half ? sx > 0.0f : r < clear) { *glass = 0.0f; return make_float2(0.0f, 0.0f); }
+
+    if (shape == FS_FLUTED)                     // vertical ribs, each a small cylinder lens
+    {
+        const float k = _floorf(sx / a + 0.5f);
+        gx = -0.8f * (sx / a - k) + var * 2.0f * (g_rand((int)k, 3, 5, 1) - 0.5f);
+    }
+    else if (shape == FS_STRIPS)                // flat strips, each aimed back at the centre
+    {
+        const float k = _floorf(sx / a + 0.5f);
+        gx = -3.3f * k * a + var * 2.0f * (g_rand((int)k, 1, 5, 2) - 0.5f);
+        gy = var * (g_rand((int)k, 1, 5, 3) - 0.5f);
+    }
+    else if (shape == FS_HONEY)                 // hexagonal facets
+    {
+        const float px = sx / a + 0.5f, py = sy / a + 0.8660254f;
+        const float ax = px - _floorf(px) - 0.5f, ay = py - 1.7320508f * _floorf(py / 1.7320508f) - 0.8660254f;
+        const float qx = sx / a, qy = sy / a;
+        const float bx = qx - _floorf(qx) - 0.5f, by = qy - 1.7320508f * _floorf(qy / 1.7320508f) - 0.8660254f;
+        const int useA = ax * ax + ay * ay < bx * bx + by * by;
+        const float cx = useA ? px - ax - 0.5f : qx - bx, cy = useA ? py - ay - 0.8660254f : qy - by;
+        const int ix = (int)_floorf(2.0f * cx + 0.5f) + 500, iy = (int)_floorf(2.0f * cy + 0.5f) + 500;
+        gx = -3.3f * cx * a + var * 1.5f * (g_rand(ix, iy, 5, 4) - 0.5f);
+        gy = -3.3f * cy * a + var * 1.5f * (g_rand(ix, iy, 5, 5) - 0.5f);
+    }
+    else if (shape == FS_DOME)                  // irregular facets on a dome
+    {
+        const float3 c = g_cell(sx / a, sy / a, 9);
+        gx = -3.3f * (sx - c.x * a) + var * 1.5f * (c.z - 0.5f);
+        gy = -3.3f * (sy - c.y * a) + var * 1.5f * (g_frac(c.z * 7.31f) - 0.5f);
+    }
+    else if (shape == FS_GEM)                   // flat table and two rings of large facets
+    {
+        if (r >= 0.25f)
+        {
+            const float seg = 2.0f * G_PI / (float)max(3, (int)(count + 0.5f));
+            const int ring = r < 0.7f ? 0 : 1;
+            const float sh = ring ? 0.5f * seg : 0.0f;
+            const float pc = _floorf((g_atan2(sy, sx) + sh) / seg + 0.5f) * seg - sh;
+            const float rc = ring ? 0.95f : 0.47f;
+            const int id = (int)_floorf(pc * 10.0f + 100.0f) + 7 * ring;
+            gx = -2.6f * rc * _cosf(pc) + var * 1.5f * (g_rand(id, 2, 5, 6) - 0.5f);
+            gy = -2.6f * rc * _sinf(pc) + var * 1.5f * (g_rand(id, 2, 5, 7) - 0.5f);
+        }
+    }
+    else if (shape == FS_RADIAL)                // sectors and rings, turned alternately
+    {
+        const float seg = 2.0f * G_PI / (float)max(3, (int)(count + 0.5f));
+        const float m = _floorf(r / 0.4f);
+        const float k = _floorf(g_atan2(sy, sx) / seg);
+        const float pc = (k + 0.5f) * seg + ((((int)k + (int)m) & 1) ? 0.55f : -0.55f);
+        const float rc = (m + 0.5f) * 0.4f;
+        gx = -3.0f * rc * _cosf(pc) + var * 1.5f * (g_rand((int)k + 50, (int)m, 5, 8) - 0.5f);
+        gy = -3.0f * rc * _sinf(pc) + var * 1.5f * (g_rand((int)k + 50, (int)m, 5, 9) - 0.5f);
+    }
+    else if (shape == FS_CONE) { gx = -1.3f * dx; gy = -1.3f * dy; }
+    else if (shape == FS_SPHRING) { gx = -2.5f * (r - clear) * dx; gy = -2.5f * (r - clear) * dy; }
+    else if (shape == FS_RIPPLE)
+    {
+        const float w = 1.1f * _sinf(2.0f * G_PI * ((r - clear) * count * 0.5f - tm));
+        gx = w * dx; gy = w * dy;
+    }
+    else if (shape == FS_GHOSTRING)             // a narrow ring of slightly wedged glass
+    {
+        if (r > clear + 0.15f + 0.5f * a) { *glass = 0.0f; return make_float2(0.0f, 0.0f); }
+        gx = -1.0f * dx; gy = -1.0f * dy;
+    }
+    else if (shape == FS_STRETCH) gx = -2.8f * (sx + 0.5f);     // strong cylinder: one slice spread wide
+    else if (shape == FS_HALFGHOST) { gx = 1.2f; gy = 0.2f; }
+    else if (shape == FS_SPLIT) { gx = -1.6f * sx; gy = -1.6f * sy; }
+    else if (shape == FS_DROPS)
+    {
+        const float2 b = g_beads(sx / a, sy / a, tm, 17);
+        if (b.x == 0.0f && b.y == 0.0f) { *glass = 0.0f; return make_float2(0.0f, 0.0f); }
+        gx = -1.2f * b.x; gy = -1.2f * b.y;
+    }
+    else if (shape == FS_MELT)
+    {
+        const float2 w = g_wobble(sx, sy, 0.5f * count, tm, 23);
+        gx = 1.2f * w.x; gy = 1.2f * w.y;
+    }
+    else if (shape == FS_VASELINE)              // grease smeared outwards from a clean centre
+    {
+        const float am = _clampf((r - clear) / 0.7f, 0.0f, 1.0f);
+        const float s = am * (0.4f + 0.6f * g_noise(3.0f * dx + 10.0f, 3.0f * dy + 10.0f, 29)) * (2.0f * rnd - 1.0f) * 2.2f;
+        gx = s * dx; gy = s * dy;
+    }
+    if (var > 0.0f && shape >= FS_CONE && shape != FS_MELT)
+    {
+        const float2 w = g_wobble(sx, sy, 2.0f, tm, 41);
+        gx += var * w.x; gy += var * w.y;
+    }
+    return make_float2(gx, gy);
+}
+
 // Van der Corput: i with its bits mirrored, as a fraction in [0, 1).
 __DEVICE__ float g_vdc(unsigned int b)
 {
@@ -889,7 +1025,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
             if (g_dot(at.pos[c], at.pos[c]) - along * along <= rr * rr) miss = 0;
         }
     }
-    if (miss && ((ui_focus <= 0.0f && ui_mist <= 0.0f) || ui_view != VW_RESULT))
+    if (ui_mode != MD_FILTER && miss && ((ui_focus <= 0.0f && ui_mist <= 0.0f) || ui_view != VW_RESULT))
     {
         if (ui_view == VW_MASK) return make_float3(0.0f, 0.0f, 0.0f);
         return src;
@@ -936,9 +1072,121 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
     float3 acc = make_float3(0.0f, 0.0f, 0.0f), wgt = make_float3(0.0f, 0.0f, 0.0f);
     float cover = 0.0f;
 
+    if (ui_mode == MD_FILTER)
+    {
+        // A thin glass filter just in front of the lens. Each point of the aperture looks
+        // through its own patch of the filter, so the filter's edges melt into the picture.
+        const float D = 0.25f * ui_dist;
+        const float fz = 1.0f / _mix(1.0f / G_SCENE, 1.0f / D, ui_focus);
+        const float fs = 1.0f / (D * G_TAN);
+        const float ftm = sec * ui_patMove;
+        const float gk = 0.03f * ui_ghost;
+        const float3 tint = make_float3(ui_tint.r, ui_tint.g, ui_tint.b);
+        const float3 aim0 = make_float3(u * G_TAN * fz, v * G_TAN * fz, fz);
+        GBasis fb = g_basis(pose.tx, pose.ty, pose.ro);
+        float3 fp = make_float3(pose.px * G_TAN * D, pose.py * G_TAN * D, D);
+        for (int i = 0; i < N; i++)
+        {
+            const float fi = (float)i;
+            const float3 acc0 = acc, wgt0 = wgt;
+            used = i + 1;
+            if (open > 0.0f)
+            {
+                const GPose q = g_pose(rest, ui_anim, ui_animAmt, tm + open * (g_frac(s2 + fi * 0.6180340f) - 0.5f));
+                fb = g_basis(q.tx, q.ty, q.ro);
+                fp = make_float3(q.px * G_TAN * D, q.py * G_TAN * D, D);
+            }
+            const float th = 2.39996323f * fi + 2.0f * G_PI * s2;
+            float rr = lens * _sqrtf(adaptive ? g_frac(g_vdc((unsigned int)i) + s1 / (float)N) : (fi + s1) / (float)N);
+            if (ui_blades >= 3)
+            {
+                const float seg = 2.0f * G_PI / (float)ui_blades;
+                rr *= _cosf(0.5f * seg) / _cosf(g_frac(th / seg) * seg - 0.5f * seg);
+            }
+            const float3 org = make_float3(rr * _cosf(th) / ui_squeeze, rr * _sinf(th), 0.0f);
+            const float j1 = g_frac(s3 + fi * 0.8191725f), j2 = g_frac(s1 + fi * 0.6710436f);
+            const float r1 = g_frac(s4 + fi * 0.6180340f), r2 = g_frac(s5 + fi * 0.7320508f);
+            const float qx = (g_frac(s4 + fi * 0.7548777f) - 0.5f) / hh * G_TAN * fz;
+            const float qy = (g_frac(s5 + fi * 0.5698403f) - 0.5f) / hh * G_TAN * fz;
+            const float3 dir = g_norm(g_sub(make_float3(aim0.x + qx, aim0.y + qy, aim0.z), org));
+            const float dn = g_dot(dir, fb.z);
+            float glass = 0.0f;
+            float2 G = make_float2(0.0f, 0.0f);
+            float3 hit = org;
+            if (dn > 0.05f)
+            {
+                hit = g_mad(org, dir, g_dot(g_sub(fp, org), fb.z) / dn);
+                const float3 loc = g_toLocal(fb, g_sub(hit, fp));
+                G = g_filter(ui_fshape, loc.x * fs, loc.y * fs, ui_fcount, ui_hole, ui_fvar, ftm, r1, &glass);
+            }
+            if (glass <= 0.0f)
+            {
+                const float3 d0 = g_norm(g_sub(aim0, org));    // no sub-pixel jitter: the clear picture stays sharp
+                const float t = G_SCENE / d0.z;
+                acc = g_add(acc, g_picture(e, p_TexR, p_TexG, p_TexB, (org.x + d0.x * t) / (G_SCENE * G_TAN), (org.y + d0.y * t) / (G_SCENE * G_TAN), j1, j2, 0));
+                wgt = g_add(wgt, make_float3(1.0f, 1.0f, 1.0f));
+            }
+            else
+            {
+                cover += 1.0f;
+                if (ui_view == VW_RESULT)
+                {
+                    const float3 ld = g_toLocal(fb, dir);
+                    const float lz = _fmaxf(ld.z, 0.05f);
+                    const float ex = 0.25f * ui_frost * (r1 - 0.5f), ey = 0.25f * ui_frost * (r2 - 0.5f);
+                    for (int k = 0; k < waves; k++)
+                    {
+                        float3 w = make_float3(1.0f, 1.0f, 1.0f);
+                        float ior = nd;
+                        if (waves == 3)
+                        {
+                            const float lam = ((float)k + g_frac(s3 + fi * 0.6180340f)) / 3.0f;
+                            ior = _fmaxf(1.0f, nd + spread * (lam - 0.5f));
+                            w = make_float3(_fmaxf(0.0f, 1.0f - 2.0f * lam), 1.0f - _fabs(2.0f * lam - 1.0f), _fmaxf(0.0f, 2.0f * lam - 1.0f));
+                            w = g_mul(w, make_float3(4.0f / 3.0f, 2.0f / 3.0f, 4.0f / 3.0f));
+                        }
+                        const float kk = 0.24f * ui_fstr * (ior - 1.0f);
+                        const float3 wd = g_toWorld(fb, g_norm(make_float3(ld.x / lz + kk * G.x + ex, ld.y / lz + kk * G.y + ey, 1.0f)));
+                        float3 c = g_world(e, p_TexR, p_TexG, p_TexB, hit, wd, j1, j2);
+                        if (gk > 0.0f)                  // light that crossed the filter three times
+                        {
+                            const float3 gd = g_toWorld(fb, g_norm(make_float3(ld.x / lz + 3.0f * kk * G.x + ex, ld.y / lz + 3.0f * kk * G.y + ey, 1.0f)));
+                            c = g_scl(g_mad(c, g_world(e, p_TexR, p_TexG, p_TexB, hit, gd, j1, j2), gk), 1.0f / (1.0f + gk));
+                        }
+                        const float peak = _fmaxf(c.x, _fmaxf(c.y, c.z));
+                        c = g_mul(g_scl(c, 1.0f + 4.0f * ui_boost * g_smooth(ui_thresh, ui_thresh + 0.5f, peak)), tint);
+                        acc = g_add(acc, g_mul(w, c));
+                        wgt = g_add(wgt, w);
+                    }
+                    if (ui_refl > 0.0f || ui_light > 0.0f)
+                    {   // both faces of the filter mirror what is behind the camera
+                        const float sl = 0.24f * ui_fstr;
+                        const float3 n = g_norm(make_float3(sl * G.x, sl * G.y, -1.0f));
+                        const float cosi = _fmaxf(-g_dot(ld, n), 0.0f);
+                        const float F = 2.0f * g_fresnel(cosi, 1.0f, nd);
+                        const float3 rd = g_toWorld(fb, g_mad(ld, n, 2.0f * cosi));
+                        acc = g_add(acc, g_mul(g_scl(g_world(e, p_TexR, p_TexG, p_TexB, hit, rd, j1, j2), F), g_sub(wgt, wgt0)));
+                    }
+                }
+            }
+            if (adaptive)
+            {
+                const float3 da = g_sub(acc, acc0), dw = g_sub(wgt, wgt0);
+                const float y = (0.2126f * da.x + 0.7152f * da.y + 0.0722f * da.z) / _fmaxf(0.2126f * dw.x + 0.7152f * dw.y + 0.0722f * dw.z, 1.0e-6f);
+                ys += y; yss += y * y;
+                if (used >= 16 && (used & 7) == 0)
+                {
+                    const float m = ys / (float)used;
+                    const float var = _fmaxf(yss / (float)used - m * m, 0.0f);
+                    if (_sqrtf(var / (float)used) <= tol * (_fabs(m) + 0.05f)) break;
+                }
+            }
+        }
+    }
+
     const GBasis basis0 = e.basis;
     const float3 pos0 = e.pos;
-    const int M = (miss && ui_focus <= 0.0f) ? 0 : N;      // mist only: no rays needed
+    const int M = ui_mode == MD_FILTER ? 0 : ((miss && ui_focus <= 0.0f) ? 0 : N);   // mist only: no rays needed
     for (int i = 0; i < M; i++)
     {
         const float fi = (float)i;
