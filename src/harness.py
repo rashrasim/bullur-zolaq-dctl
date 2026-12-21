@@ -111,8 +111,9 @@ def compile_module(source):
     prog = C.c_void_p()
     _ck(rtc.nvrtcCreateProgram(C.byref(prog), source.encode(), b"bullur.cu", 0, None, None), "create")
     opts = [b"--gpu-architecture=compute_75", b"--use_fast_math=false"]
-    arr = (C.c_char_p * 1)(opts[0])
-    r = rtc.nvrtcCompileProgram(prog, 1, arr)
+    opts = opts[:1] + [o.encode() for o in os.environ.get("HARNESS_NVRTC_OPTS", "").split()]
+    arr = (C.c_char_p * len(opts))(*opts)
+    r = rtc.nvrtcCompileProgram(prog, len(opts), arr)
     n = C.c_size_t()
     rtc.nvrtcGetProgramLogSize(prog, C.byref(n))
     log = C.create_string_buffer(n.value + 1)

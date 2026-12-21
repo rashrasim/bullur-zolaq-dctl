@@ -1,0 +1,993 @@
+--[[
+  ZOLAQ Anamorphic v2.0
+  Anamorphic lens: oval bokeh, streaks, mumps and breathing.
+  GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
+  The optical model is the same code as the DCTL version of this plugin.
+]]
+
+FuRegisterClass("ZolaqAnamorphic", CT_Tool, {
+    REGS_Name = "ZOLAQ Anamorphic",
+    REGS_Category = "Fuses\\ZOLAQ",
+    REGS_OpIconString = "ZLQ",
+    REGS_OpDescription = "Anamorphic lens: oval bokeh, streaks, mumps and breathing",
+    REG_OpNoMask = false,
+    REG_NoBlendCtrls = false,
+    REG_NoObjMatCtrls = true,
+    REG_NoMotionBlurCtrls = true,
+    REG_Fuse_NoEdit = false,
+    REG_Fuse_NoReload = false,
+    REG_Version = 200,
+})
+
+ParamsDecl = [==[
+int imgW;
+int imgH;
+int frame;
+int useEnv;
+int depthChan;
+float ui_squeeze;
+int ui_group;
+float ui_focusM;
+float ui_barX;
+float ui_barY;
+float ui_bar4;
+float ui_cyl;
+float ui_mumps;
+float ui_breath;
+float ui_rot;
+int ui_fill;
+float ui_defocus;
+int ui_mode;
+float ui_fx;
+float ui_fy;
+float ui_fs;
+float ui_ff;
+float ui_dFocus;
+float ui_dRange;
+int ui_dInv;
+float ui_astig;
+float ui_edge;
+float ui_cat;
+float ui_ring;
+int ui_blades;
+float ui_boost;
+float ui_caL;
+float ui_caA;
+float ui_thresh;
+float ui_streak;
+float ui_sLen;
+float ui_sThick;
+int ui_coat;
+float ui_coatC_r;
+float ui_coatC_g;
+float ui_coatC_b;
+float ui_ghost;
+float ui_glow;
+float ui_veil;
+float ui_vig;
+int ui_bars;
+int ui_space;
+int ui_quality;
+float ui_mix;
+int ui_view;
+]==]
+
+KernelSource = [==[
+#define G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env
+#define G_TEXARGS p_Src, p_Env
+#define G_PIX(x, y, h) g_pixf(p_Src, x, (h) - 1 - (y))
+#define G_ENVPIX(x, y, h) g_pixf(p_Env, x, (h) - 1 - (y))
+#define G_HAS_ENV 1
+#define G_USE_ENV (params->useEnv)
+#define G_DEPTH(x, y, h) g_depthf(p_Env, x, (h) - 1 - (y), params->depthChan)
+#define TIMELINE_FRAME_INDEX (params->frame)
+__DEVICE__ float3 g_f3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float2 g_f2(float a, float b) { float2 r; r.x = a; r.y = b; return r; }
+__DEVICE__ float3 g_pixf(__TEXTURE2D__ t, int x, int y) { float4 c = _tex2DVec4(t, x, y); return g_f3(c.x, c.y, c.z); }
+__DEVICE__ float g_depthf(__TEXTURE2D__ t, int x, int y, int chan)
+{
+    float4 c = _tex2DVec4(t, x, y);
+    return chan == 3 ? c.w : 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+}
+typedef struct { float r, g, b; } GUiColor;
+__DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }
+#define ui_squeeze (params->ui_squeeze)
+#define GR_FRONT 0
+#define GR_REAR 1
+#define ui_group (params->ui_group)
+#define ui_focusM (params->ui_focusM)
+#define ui_barX (params->ui_barX)
+#define ui_barY (params->ui_barY)
+#define ui_bar4 (params->ui_bar4)
+#define ui_cyl (params->ui_cyl)
+#define ui_mumps (params->ui_mumps)
+#define ui_breath (params->ui_breath)
+#define ui_rot (params->ui_rot)
+#define ui_fill (params->ui_fill)
+#define ui_defocus (params->ui_defocus)
+#define FM_ALL 0
+#define FM_OVAL 1
+#define FM_DEPTH 2
+#define ui_mode (params->ui_mode)
+#define ui_fx (params->ui_fx)
+#define ui_fy (params->ui_fy)
+#define ui_fs (params->ui_fs)
+#define ui_ff (params->ui_ff)
+#define ui_dFocus (params->ui_dFocus)
+#define ui_dRange (params->ui_dRange)
+#define ui_dInv (params->ui_dInv)
+#define ui_astig (params->ui_astig)
+#define ui_edge (params->ui_edge)
+#define ui_cat (params->ui_cat)
+#define ui_ring (params->ui_ring)
+#define ui_blades (params->ui_blades)
+#define ui_boost (params->ui_boost)
+#define ui_caL (params->ui_caL)
+#define ui_caA (params->ui_caA)
+#define ui_thresh (params->ui_thresh)
+#define ui_streak (params->ui_streak)
+#define ui_sLen (params->ui_sLen)
+#define ui_sThick (params->ui_sThick)
+#define CO_BLUE 0
+#define CO_AMBER 1
+#define CO_SOURCE 2
+#define CO_CUSTOM 3
+#define ui_coat (params->ui_coat)
+#define ui_coatC g_uic(params->ui_coatC_r, params->ui_coatC_g, params->ui_coatC_b)
+#define ui_ghost (params->ui_ghost)
+#define ui_glow (params->ui_glow)
+#define ui_veil (params->ui_veil)
+#define ui_vig (params->ui_vig)
+#define BR_OFF 0
+#define BR_239 1
+#define BR_255 2
+#define BR_266 3
+#define BR_200 4
+#define BR_185 5
+#define ui_bars (params->ui_bars)
+#define CS_REC709 0
+#define CS_SRGB 1
+#define CS_LINEAR 2
+#define CS_DI 3
+#define CS_ACESCCT 4
+#define CS_LOGC3 5
+#define CS_LOGC4 6
+#define CS_SLOG3 7
+#define CS_VLOG 8
+#define CS_LOG3G10 9
+#define ui_space (params->ui_space)
+#define QL_DRAFT 0
+#define QL_STANDARD 1
+#define QL_HIGH 2
+#define QL_FINAL 3
+#define ui_quality (params->ui_quality)
+#define ui_mix (params->ui_mix)
+#define VW_RESULT 0
+#define VW_FOCUS 1
+#define VW_FLARE 2
+#define VW_GRID 3
+#define ui_view (params->ui_view)
+// ============================================================================
+//  ZOLAQ - Anamorphic Lens for DaVinci Resolve Studio         [Zolaq 00 Anamorphic 2x]
+//  Original lens model: separate horizontal and vertical power, oval entrance
+//  pupil, astigmatism, mumps, breathing, cylinder flare and ghosts.
+//  GENERATED FILE: edit src/zolaq.template.dctl and run src/build_zolaq.py
+// ============================================================================
+
+
+
+
+
+
+
+#ifndef G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB
+#define G_TEXARGS p_TexR, p_TexG, p_TexB
+#define G_PIX(x, y, h) g_f3(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y))
+#define G_ENVPIX(x, y, h) G_PIX(x, y, h)
+#define G_HAS_ENV 0
+#endif
+
+#define G_PI 3.14159265f
+#define G_BLUR 0.12f        // radius of full defocus, in half frame heights
+
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return g_f3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return g_f3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+
+
+__DEVICE__ float3 g_mad(float3 a, float3 b, float s) { return g_f3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s); }
+__DEVICE__ float3 g_scl(float3 a, float s) { return g_f3(a.x * s, a.y * s, a.z * s); }
+__DEVICE__ float3 g_mul(float3 a, float3 b) { return g_f3(a.x * b.x, a.y * b.y, a.z * b.z); }
+__DEVICE__ float z_peak(float3 c) { return _fmaxf(c.x, _fmaxf(c.y, c.z)); }
+
+// Everything geometric about the lens. Coordinates: y in [-1, 1] over the frame
+// height pointing up, x in [-asp, asp].
+typedef struct
+{
+    int W, H, space;
+    float asp, hh, bx, by, mumps, kx, ky, k4, cyl, m00, m01, m10, m11, fill;
+} ZLens;
+
+// Output position -> position in the source picture.
+__DEVICE__ float2 z_map(ZLens L, float x, float y)
+{
+    x *= L.fill; y *= L.fill;
+    x /= L.bx; y /= L.by;                                   // breathing: each axis by its own power
+    float xi = x / L.asp;
+    x /= 1.0f + L.mumps * (1.0f - 1.5f * _fminf(xi * xi, 1.0f));  // squeeze varies over the field
+    float r2 = (x * x + y * y) / (L.asp * L.asp + 1.0f);
+    float r4 = r2 * r2;
+    x *= 1.0f + L.kx * r2 + L.k4 * r4;
+    y *= 1.0f + L.ky * r2 + L.k4 * r4;
+    if (L.cyl > 0.001f)                                     // cylindrical projection in the squeezed axis
+    {
+        float th = _clampf(x * L.cyl, -1.3f, 1.3f);
+        x = _tanf(th) / L.cyl;
+        y = y / _cosf(th);
+    }
+    return g_f2(L.m00 * x + L.m01 * y, L.m10 * x + L.m11 * y);
+}
+
+__DEVICE__ float3 z_px(ZLens L, G_TEXPARAMS, int x, int y)
+{
+    x = max(0, min(x, L.W - 1)); y = max(0, min(y, L.H - 1));
+    return G_PIX(x, y, L.H);
+}
+__DEVICE__ float2 z_toPx(ZLens L, float x, float y)
+{
+    return g_f2(0.5f * (float)L.W + x * L.hh - 0.5f, 0.5f * (float)L.H - y * L.hh - 0.5f);
+}
+__DEVICE__ float z_cubic(float x)                           // Catmull-Rom
+{
+    x = _fabs(x);
+    if (x < 1.0f) return (1.5f * x - 2.5f) * x * x + 1.0f;
+    if (x < 2.0f) return ((-0.5f * x + 2.5f) * x - 4.0f) * x + 2.0f;
+    return 0.0f;
+}
+// Linear light. sharp = 1 uses a bicubic kernel, 0 the nearest pixel (inside a blur).
+__DEVICE__ float3 z_fetch(ZLens L, G_TEXPARAMS, float x, float y, int sharp)
+{
+    float2 p = z_toPx(L, x, y);
+    if (!sharp) return g_toLin(z_px(L, G_TEXARGS, (int)_floorf(p.x + 0.5f), (int)_floorf(p.y + 0.5f)), L.space);
+    float fx = _floorf(p.x), fy = _floorf(p.y);
+    float ax = p.x - fx, ay = p.y - fy;
+    float3 c = g_f3(0.0f, 0.0f, 0.0f);
+    for (int j = -1; j <= 2; j++)
+    {
+        float wy = z_cubic(ay - (float)j);
+        if (wy == 0.0f) continue;
+        for (int i = -1; i <= 2; i++)
+        {
+            float w = wy * z_cubic(ax - (float)i);
+            if (w != 0.0f) c = g_mad(c, z_px(L, G_TEXARGS, (int)fx + i, (int)fy + j), w);
+        }
+    }
+    return g_toLin(c, L.space);
+}
+__DEVICE__ float3 z_bright(float3 c, float th)              // what is strong enough to flare
+{
+    return g_scl(c, g_smooth(th, th + 0.4f, z_peak(c)));
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS, __CONSTANTREF__ ZolaqParams *params)
+{
+    const float3 src = G_PIX(p_X, p_Y, p_Height);
+    const float S = ui_squeeze;
+
+    // --- lens geometry
+    ZLens L;
+    L.W = p_Width; L.H = p_Height; L.space = ui_space;
+    L.hh = 0.5f * (float)p_Height;
+    L.asp = (float)p_Width / (float)p_Height;
+    const float power = _fminf(1.0f / ui_focusM, 2.5f);      // dioptres of focus travel, 0 at infinity
+    const float by = 0.045f * ui_breath * power;
+    L.by = 1.0f + by;                                       // the long (vertical) focal length breathes more
+    L.bx = 1.0f + by / (S * S);
+    L.mumps = 0.10f * ui_mumps * (S - 1.0f) * power;
+    L.kx = 0.35f * ui_barX; L.ky = 0.35f * ui_barY; L.k4 = 0.25f * ui_bar4;
+    L.cyl = 0.45f * ui_cyl;
+    {   // cylinders turned against the sensor: squeeze along a tilted axis, then a straight desqueeze
+        const float a = ui_rot * G_PI / 180.0f, ca = _cosf(a), sa = _sinf(a), q = 1.0f / S;
+        const float a00 = ca * ca * q + sa * sa, a01 = ca * sa * (q - 1.0f), a11 = sa * sa * q + ca * ca;
+        const float f00 = S * a00, f01 = S * a01, f10 = a01, f11 = a11;
+        const float det = f00 * f11 - f01 * f10;
+        L.m00 = f11 / det; L.m01 = -f01 / det; L.m10 = -f10 / det; L.m11 = f00 / det;
+    }
+    L.fill = 1.0f;
+    if (ui_fill)
+    {
+        for (int k = 0; k < 5; k++)
+        {
+            float e = 0.0f;
+            for (int i = 0; i < 8; i++)                     // points on half of the frame border
+            {
+                const float bx = i < 3 ? L.asp : (i == 3 ? 0.5f * L.asp : (i == 4 ? 0.0f : (i == 5 ? -0.5f * L.asp : -L.asp)));
+                const float bh = i == 0 ? 0.0f : (i == 1 ? 0.5f : (i == 7 ? 0.5f : 1.0f));
+                const float2 q = z_map(L, bx, bh);
+                e = _fmaxf(e, _fmaxf(_fabs(q.x) / L.asp, _fabs(q.y)));
+            }
+            if (_fabs(e - 1.0f) < 1.0e-5f) break;
+            L.fill = _clampf(L.fill / e, 0.3f, 2.0f);
+        }
+    }
+
+    const float x = ((float)p_X + 0.5f - 0.5f * (float)p_Width) / L.hh;
+    const float y = (0.5f * (float)p_Height - (float)p_Y - 0.5f) / L.hh;
+    const float2 m = z_map(L, x, y);
+    const float fx = x / L.asp, fy = y;                     // field position, 1 at the frame edges
+    const float field2 = 0.8f * fx * fx + 0.2f * fy * fy;
+
+    // --- frame mask
+    const float target = ui_bars == BR_239 ? 2.39f : (ui_bars == BR_255 ? 2.55f : (ui_bars == BR_266 ? 2.66f : (ui_bars == BR_200 ? 2.0f : (ui_bars == BR_185 ? 1.85f : 0.0f))));
+    if (target > 0.0f && (target >= L.asp ? _fabs(y) > L.asp / target : _fabs(x) > target))
+        return g_f3(0.0f, 0.0f, 0.0f);
+
+    if (ui_view == VW_GRID)
+    {
+        const float gx = _fabs(g_frac(m.x * 4.0f + 0.5f) - 0.5f), gy = _fabs(g_frac(m.y * 4.0f + 0.5f) - 0.5f);
+        const float rr = _fabs(_sqrtf(m.x * m.x + m.y * m.y) - 0.6f);
+        const float ln = 5.0f / L.hh;
+        const float g = (gx < ln || gy < ln) ? 0.75f : 0.0f;
+        const float3 gc = g_f3(src.x * 0.35f + g, src.y * 0.35f + (rr < 0.4f * ln ? 0.8f : g), src.z * 0.35f + g);
+        return gc;
+    }
+
+    // --- signed defocus of this pixel: + behind the focus plane, - in front of it
+    float D = ui_defocus;
+    const float ex = (x - ui_fx * L.asp) / ui_fs, ey = (y - ui_fy) / ui_fs;
+    if (ui_mode == FM_OVAL) D *= g_smooth(0.0f, ui_ff / ui_fs, _sqrtf(ex * ex * 0.8f + ey * ey * 0.5f) - 1.0f);
+    const float2 dp = z_toPx(L, m.x, m.y);
+    const float dSign = ui_dInv ? -1.0f : 1.0f;
+    if (ui_mode == FM_DEPTH)
+        D = ui_defocus * _clampf(dSign * (G_DEPTH(max(0, min((int)_floorf(dp.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dp.y + 0.5f), p_Height - 1)), p_Height) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
+
+    if (ui_view == VW_FOCUS)
+    {
+        const float dn = ui_defocus > 0.0f ? D / ui_defocus : 0.0f;
+        const float3 fc = g_f3(_clampf(dn, 0.0f, 1.0f), _clampf(1.0f - _fabs(dn), 0.0f, 1.0f) * 0.6f, _clampf(-dn, 0.0f, 1.0f));
+        return fc;
+    }
+
+    const int frame = TIMELINE_FRAME_INDEX;
+    const float s1 = g_rand(p_X, p_Y, frame, 1), s2 = g_rand(p_X, p_Y, frame, 2), s3 = g_rand(p_X, p_Y, frame, 3);
+    const int ql = ui_quality == QL_DRAFT ? 0 : (ui_quality == QL_STANDARD ? 1 : (ui_quality == QL_HIGH ? 2 : 3));
+
+    // --- blur radii. The entrance pupil of a front anamorphic is S times narrower than tall,
+    //     and the cylinders put the horizontal focus at a different distance (astigmatism).
+    const float pupX = ui_group == GR_FRONT ? 1.0f / S : 1.0f;
+    const float Dr = D * G_BLUR + (D < 0.0f ? -1.0f : 1.0f) * 0.018f * ui_edge * field2;
+    const float As = 0.012f * ui_astig * (0.25f + 0.75f * field2);
+    const float rx0 = Dr * pupX + As, ry0 = Dr;
+    const float axial = 0.35f * ui_caA;
+    const float big = _fmaxf(_fabs(rx0), _fabs(ry0)) * L.hh * (1.0f + 0.5f * axial);      // pixels
+    const float latX = 0.006f * ui_caL * S, latY = 0.006f * ui_caL;                       // stronger along the squeeze
+    const int colored = (latX > 0.0f || (axial > 0.0f && big > 0.3f)) ? 1 : 0;
+    const int sharp = big < 1.5f ? 1 : 0;
+
+    int N = ql == 0 ? 12 : (ql == 1 ? 40 : (ql == 2 ? 96 : 256));
+    if (big < 0.3f) N = colored ? (ql == 0 ? 5 : 9) : 1;
+    else if (big < 3.0f) N = min(N, ql == 3 ? 64 : 24);
+
+    float3 acc = g_f3(0.0f, 0.0f, 0.0f), wgt = g_f3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < N; i++)
+    {
+        const float fi = (float)i;
+        float px = 0.0f, py = 0.0f, w = 1.0f;
+        if (big >= 0.3f)
+        {
+            float r = _sqrtf((fi + s1) / (float)N);
+            const float th = 2.39996323f * fi + 2.0f * G_PI * s2;
+            w = _fmaxf(0.05f, 1.0f + ui_ring * (2.0f * r * r * r * r - 0.667f));          // spherical aberration
+            if (ui_blades >= 3)
+            {
+                const float seg = 2.0f * G_PI / (float)ui_blades;
+                r *= _cosf(0.5f * seg) / _cosf(g_frac(th / seg) * seg - 0.5f * seg);
+            }
+            px = r * _cosf(th); py = r * _sinf(th);
+            const float kx = px + 1.1f * ui_cat * fx, ky = py + 0.7f * ui_cat * fy;       // barrel clips the pupil off axis
+            if (kx * kx + ky * ky > 1.0f) w *= 0.02f;
+        }
+        float lam = 0.5f;
+        float3 cw = g_f3(1.0f, 1.0f, 1.0f);
+        if (colored)
+        {
+            lam = big < 0.3f ? (fi + 0.5f) / (float)N : g_frac(s3 + fi * 0.6180340f);     // 0 red .. 1 blue
+            cw = g_f3(_fmaxf(0.0f, 1.0f - 2.0f * lam), 1.0f - _fabs(2.0f * lam - 1.0f), _fmaxf(0.0f, 2.0f * lam - 1.0f));
+        }
+        const float ax = 1.0f + axial * (lam - 0.5f) * 2.0f;
+        const float qx = m.x * (1.0f + latX * (lam - 0.5f)) + px * rx0 * ax;
+        const float qy = m.y * (1.0f + latY * (lam - 0.5f)) + py * ry0 * ax;
+        float3 c;
+        if (!ui_fill && (_fabs(qx) > L.asp || _fabs(qy) > 1.0f)) c = g_f3(0.0f, 0.0f, 0.0f);
+        else c = z_fetch(L, G_TEXARGS, qx, qy, sharp);
+        if (ui_mode == FM_DEPTH && !sharp)                  // sharp things must not smear into the blur
+        {
+            const float2 dq = z_toPx(L, qx, qy);
+            const float ds = ui_defocus * _clampf(dSign * (G_DEPTH(max(0, min((int)_floorf(dq.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dq.y + 0.5f), p_Height - 1)), p_Height) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
+            w *= 0.002f + g_smooth(0.1f, 0.8f, _fabs(ds) / _fmaxf(_fabs(D), 1.0e-4f));
+        }
+
+        if (!sharp) c = g_scl(c, 1.0f + 3.0f * ui_boost * g_smooth(ui_thresh, ui_thresh + 0.4f, z_peak(c)) * _fminf(big / 12.0f, 1.0f));
+        acc = g_mad(acc, g_mul(c, cw), w);
+        wgt = g_mad(wgt, cw, w);
+    }
+    float3 lin = g_f3(acc.x / _fmaxf(wgt.x, 1.0e-6f), acc.y / _fmaxf(wgt.y, 1.0e-6f), acc.z / _fmaxf(wgt.z, 1.0e-6f));
+
+    // --- flare
+    float3 flare = g_f3(0.0f, 0.0f, 0.0f);
+    const float2 mp = z_toPx(L, m.x, m.y);
+    float3 tint = g_f3(0.10f, 0.42f, 1.0f);
+    if (ui_coat == CO_AMBER) tint = g_f3(1.0f, 0.52f, 0.14f);
+    if (ui_coat == CO_SOURCE) tint = g_f3(1.0f, 1.0f, 1.0f);
+    if (ui_coat == CO_CUSTOM) tint = g_f3(ui_coatC.r, ui_coatC.g, ui_coatC.b);
+    const float own = ui_coat == CO_SOURCE ? 1.0f : 0.15f;   // how much of the lamp's own colour survives the coating
+
+    if (ui_streak > 0.0f)
+    {
+        // Fixed tap columns shared by the whole row keep the streak free of noise;
+        // each row is shifted so that together they see every small light.
+        const int T = ql == 0 ? 96 : (ql == 1 ? 240 : (ql == 2 ? 320 : 480));
+        const int K = ql < 2 ? 1 : 3;
+        const float step = (float)p_Width / (float)T;
+        const float len = ui_sLen * (float)p_Width * 0.5f;
+        const float thick = _fmaxf(0.7f, ui_sThick * (float)p_Height / 1080.0f);
+        const float rowStep = _fmaxf(1.0f, thick / (float)K);
+        const int r0 = (int)_floorf(mp.y / rowStep + 0.5f);
+        float3 sum = g_f3(0.0f, 0.0f, 0.0f);
+        float rw = 0.0f;
+        for (int k = -K; k <= K; k++)
+        {
+            const float row = (float)(r0 + k) * rowStep;
+            const float dy = (row - mp.y) / thick;
+            const float wy = _expf(-dy * dy);
+            const float off = g_frac((float)(r0 + k) * 0.6180340f) * step;
+            rw += wy;
+            for (int i = 0; i < T; i++)
+            {
+                const float tx = (float)i * step + off;
+                const float3 raw = z_px(L, G_TEXARGS, (int)tx, (int)_floorf(row + 0.5f));
+                const float3 b = z_bright(g_toLin(raw, ui_space), ui_thresh);
+                const float pk = z_peak(b);
+                if (pk <= 0.0f) continue;
+                const float d = _fabs(tx - mp.x) / len;
+                const float w = wy / (1.0f + 6.0f * d + 30.0f * d * d);
+                sum = g_f3(sum.x + w * _mix(pk, b.x, own), sum.y + w * _mix(pk, b.y, own), sum.z + w * _mix(pk, b.z, own));
+            }
+        }
+        flare = g_mad(flare, g_mul(sum, tint), 2.4f * ui_streak * step / (rw * 0.12f * (float)p_Width));
+    }
+
+    if (ui_ghost > 0.0f)
+    {
+        const int T = ql == 0 ? 8 : (ql == 1 ? 20 : (ql == 2 ? 48 : 128));
+        for (int g = 0; g < 4; g++)
+        {
+            // each reflection pair images the light mirrored through the axis at its own size;
+            // the cylinders make every ghost an oval
+            const float k = g == 0 ? -1.35f : (g == 1 ? -2.3f : (g == 2 ? 1.9f : -0.75f));
+            const float rad = g == 0 ? 0.05f : (g == 1 ? 0.10f : (g == 2 ? 0.07f : 0.16f));
+            const float amp = g == 0 ? 0.10f : (g == 1 ? 0.12f : (g == 2 ? 0.06f : 0.05f));
+            const float3 gc = g_f3(_mix(1.0f, tint.x, 0.6f) * (g == 2 ? 0.5f : 1.0f), _mix(1.0f, tint.y, 0.6f) * (g == 1 ? 0.6f : 1.0f), _mix(1.0f, tint.z, 0.6f) * (g == 3 ? 0.5f : 1.0f));
+            float3 sum = g_f3(0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < T; i++)
+            {
+                const float r = rad * _sqrtf(((float)i + s1) / (float)T);
+                const float th = 2.39996323f * (float)i + 2.0f * G_PI * s2;
+                const float qx = k * x + r * _cosf(th) / S, qy = k * y + r * _sinf(th);
+                if (_fabs(qx) > L.asp || _fabs(qy) > 1.0f) continue;
+                sum = g_mad(sum, z_bright(z_fetch(L, G_TEXARGS, qx, qy, 0), ui_thresh), 1.0f);
+            }
+            flare = g_mad(flare, g_mul(sum, gc), amp * ui_ghost / (float)T);
+        }
+    }
+
+    if (ui_glow > 0.0f)
+    {
+        const int T = ql == 0 ? 16 : (ql == 1 ? 32 : (ql == 2 ? 80 : 200));
+        float3 sum = g_f3(0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < T; i++)
+        {
+            const float q = ((float)i + s3) / (float)T;
+            const float r = 0.35f * q * q;
+            const float th = 2.39996323f * (float)i + 2.0f * G_PI * s1;
+            sum = g_mad(sum, z_fetch(L, G_TEXARGS, m.x + r * _cosf(th) / S, m.y + r * _sinf(th), 0), 1.0f / (float)T);
+        }
+        lin = g_mad(g_scl(lin, 1.0f - 0.4f * ui_glow), sum, 0.4f * ui_glow);
+    }
+
+    if (ui_veil > 0.0f)                                     // stray light lifts the whole frame
+    {
+        float3 sum = g_f3(0.0f, 0.0f, 0.0f);
+        for (int j = 0; j < 9; j++)
+            for (int i = 0; i < 16; i++)
+                sum = g_mad(sum, g_toLin(z_px(L, G_TEXARGS, (2 * i + 1) * p_Width / 32, (2 * j + 1) * p_Height / 18), ui_space), 1.0f / 144.0f);
+        flare = g_mad(flare, g_mul(sum, g_f3(_mix(1.0f, tint.x, 0.35f), _mix(1.0f, tint.y, 0.35f), _mix(1.0f, tint.z, 0.35f))), 0.25f * ui_veil);
+    }
+
+    lin = g_scl(lin, 1.0f / (1.0f + ui_vig * (0.9f * fx * fx + 0.35f * fy * fy) * (1.0f + 0.5f * fx * fx)));
+    if (ui_view == VW_FLARE) lin = flare;
+    else lin = g_mad(lin, flare, 1.0f);
+
+    if (ui_mix < 1.0f) lin = g_mad(g_scl(lin, ui_mix), g_toLin(src, ui_space), 1.0f - ui_mix);
+    const float3 res = g_fromLin(lin, ui_space);
+    const int broken = isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z);
+    const float3 fin = broken ? src : res;
+    return fin;
+}
+
+__KERNEL__ void ZolaqKernel(__CONSTANTREF__ ZolaqParams *params, __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < params->imgW && y < params->imgH)
+    {
+        const float3 c = g_transform(params->imgW, params->imgH, x, params->imgH - 1 - y, p_Src, p_Env, params);
+        const float4 s = _tex2DVec4(p_Src, x, y);
+        _tex2DVec4Write(dst, x, y, to_float4(c.x, c.y, c.z, s.w));
+    }
+}
+
+]==]
+
+PRESETS = {
+    { name = "Anamorphic 2x", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, cat = 0.4, ring = 0.2, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, coat = 0, ghost = 0.3, glow = 0.1, veil = 0.1, vig = 0.25, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125 } },
+    { name = "Clean 1.5x", values = { squeeze = 1.5, group = 0, focusM = 3.0, barX = 0.1, barY = 0.04, bar4 = 0.0, cyl = 0.0, mumps = 0.0, breath = 0.25, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.05, edge = 0.12, cat = 0.25, ring = 0.0, blades = 0, boost = 0.5, caL = 0.05, caA = 0.08, thresh = 0.6, streak = 0.2, sLen = 0.35, sThick = 1.0, coat = 0, ghost = 0.1, glow = 0.0, veil = 0.0, vig = 0.1, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125 } },
+    { name = "Vintage Blue", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.5, barY = 0.2, bar4 = -0.15, cyl = 0.0, mumps = 0.8, breath = 1.0, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.35, edge = 0.7, cat = 0.6, ring = 0.45, blades = 0, boost = 0.5, caL = 0.4, caA = 0.45, thresh = 0.6, streak = 0.9, sLen = 0.6, sThick = 1.0, coat = 0, ghost = 0.8, glow = 0.3, veil = 0.35, vig = 0.45, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125 } },
+    { name = "Vintage Amber", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.4, barY = 0.15, bar4 = 0.0, cyl = 0.0, mumps = 0.6, breath = 0.9, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.3, edge = 0.6, cat = 0.5, ring = 0.3, blades = 0, boost = 0.5, caL = 0.3, caA = 0.35, thresh = 0.6, streak = 0.8, sLen = 0.5, sThick = 1.0, coat = 1, ghost = 0.7, glow = 0.35, veil = 0.4, vig = 0.4, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125 } },
+    { name = "Night Streak", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, cat = 0.4, ring = 0.2, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.45, streak = 1.8, sLen = 1.0, sThick = 1.4, coat = 0, ghost = 1.2, glow = 0.2, veil = 0.15, vig = 0.25, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125 } },
+    { name = "Wide Barrel", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.8, barY = 0.35, bar4 = 0.1, cyl = 0.6, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.5, cat = 0.4, ring = 0.2, blades = 0, boost = 0.5, caL = 0.3, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, coat = 0, ghost = 0.3, glow = 0.1, veil = 0.1, vig = 0.4, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125 } },
+    { name = "Oval Bokeh Portrait", values = { squeeze = 2.0, group = 0, focusM = 1.5, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.45, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, cat = 0.7, ring = 0.35, blades = 0, boost = 1.2, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.35, sLen = 0.35, sThick = 1.0, coat = 0, ghost = 0.3, glow = 0.1, veil = 0.1, vig = 0.25, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.25312500000000004 } },
+    { name = "Full Defocus", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.6, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, cat = 0.6, ring = 0.3, blades = 0, boost = 1.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.3, sLen = 0.35, sThick = 1.0, coat = 0, ghost = 0.3, glow = 0.1, veil = 0.1, vig = 0.25, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125 } },
+    { name = "Close Focus Mumps", values = { squeeze = 2.0, group = 0, focusM = 0.7, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 1.4, breath = 1.2, rot = 0.0, fill = 1, defocus = 0.3, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.5, cat = 0.4, ring = 0.2, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, coat = 0, ghost = 0.3, glow = 0.1, veil = 0.1, vig = 0.25, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.30937500000000007 } },
+    { name = "Rear Zoom", values = { squeeze = 2.0, group = 1, focusM = 3.0, barX = 0.1, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.1, breath = 0.2, rot = 0.0, fill = 1, defocus = 0.35, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, cat = 0.2, ring = 0.2, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.12, sLen = 0.15, sThick = 1.0, coat = 0, ghost = 0.4, glow = 0.1, veil = 0.1, vig = 0.25, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.3375 } },
+    { name = "Depth From Alpha", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.5, mode = 2, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, cat = 0.6, ring = 0.3, blades = 0, boost = 1.0, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, coat = 0, ghost = 0.3, glow = 0.1, veil = 0.1, vig = 0.25, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125 } },
+}
+
+I = {}
+
+function Create()
+    I.PresetLabel = self:AddInput("ZOLAQ Anamorphic  v2.0", "PresetLabel", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    I.Preset = self:AddInput("Look", "Preset", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        INP_External = false, INP_Passive = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Anamorphic 2x", },
+        { CCS_AddString = "Clean 1.5x", },
+        { CCS_AddString = "Vintage Blue", },
+        { CCS_AddString = "Vintage Amber", },
+        { CCS_AddString = "Night Streak", },
+        { CCS_AddString = "Wide Barrel", },
+        { CCS_AddString = "Oval Bokeh Portrait", },
+        { CCS_AddString = "Full Defocus", },
+        { CCS_AddString = "Close Focus Mumps", },
+        { CCS_AddString = "Rear Zoom", },
+        { CCS_AddString = "Depth From Alpha", },
+    })
+    I.Load = self:AddInput("Load Look", "Load", {
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 1.0,
+    })
+    self:BeginControlNest("Anamorphic", "AnamorphicNest", true)
+    I.squeeze = self:AddInput("Squeeze Ratio", "squeeze", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 2.0, INP_MinScale = 1.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 1.0, INP_MaxAllowed = 2.0,
+    })
+    I.group = self:AddInput("Cylinder Position", "group", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Front Oval Bokeh", },
+        { CCS_AddString = "Rear Round Bokeh", },
+    })
+    I.focusM = self:AddInput("Focus Distance m", "focusM", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 3.0, INP_MinScale = 0.4, INP_MaxScale = 30.0,
+        INP_MinAllowed = 0.4, INP_MaxAllowed = 30.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Geometry", "GeometryNest", true)
+    I.barX = self:AddInput("Barrel Horizontal", "barX", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.25, INP_MinScale = -0.5, INP_MaxScale = 1.0,
+        INP_MinAllowed = -0.5, INP_MaxAllowed = 1.0,
+    })
+    I.barY = self:AddInput("Barrel Vertical", "barY", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.1, INP_MinScale = -0.5, INP_MaxScale = 1.0,
+        INP_MinAllowed = -0.5, INP_MaxAllowed = 1.0,
+    })
+    I.bar4 = self:AddInput("Mustache", "bar4", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = -1.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = -1.0, INP_MaxAllowed = 1.0,
+    })
+    I.cyl = self:AddInput("Cylindrical Perspective", "cyl", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.mumps = self:AddInput("Mumps", "mumps", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
+    })
+    I.breath = self:AddInput("Breathing", "breath", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.5, INP_MinScale = 0.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
+    })
+    I.rot = self:AddInput("Cylinder Misalignment", "rot", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = -5.0, INP_MaxScale = 5.0,
+        INP_MinAllowed = -5.0, INP_MaxAllowed = 5.0,
+    })
+    I.fill = self:AddInput("Fill Frame", "fill", {
+        LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Focus")
+    self:BeginControlNest("Defocus", "DefocusNest", true)
+    I.defocus = self:AddInput("Defocus", "defocus", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.mode = self:AddInput("Defocus Area", "mode", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Whole Frame", },
+        { CCS_AddString = "Outside Focus Oval", },
+        { CCS_AddString = "Depth Map", },
+    })
+    I.FocusCenter = self:AddInput("Focus Center", "FocusCenter", {
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = 0.5, INP_DefaultY = 0.5, CHC_Style = "Circle", PC_GrabPriority = 2,
+    })
+    I.FocusSize = self:AddInput("Focus Size", "FocusSize", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
+        INP_Default = 0.28125, INP_MinScale = 0.01, INP_MaxScale = 1.2, INP_MinAllowed = 0.005, INP_MaxAllowed = 3.0,
+    })
+    I.ff = self:AddInput("Focus Feather", "ff", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.6, INP_MinScale = 0.02, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.02, INP_MaxAllowed = 2.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Depth Map", "DepthMapNest", true)
+    I.DepthFrom = self:AddInput("Depth From", "DepthFrom", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        { CCS_AddString = "Depth Input Brightness", },
+        { CCS_AddString = "Alpha of Main Input", },
+    })
+    I.dFocus = self:AddInput("Depth In Focus", "dFocus", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.5, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.dRange = self:AddInput("Depth Range", "dRange", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.5, INP_MinScale = 0.02, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.02, INP_MaxAllowed = 1.0,
+    })
+    I.dInv = self:AddInput("White Is Near", "dInv", {
+        LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Bokeh", "BokehNest", true)
+    I.astig = self:AddInput("Astigmatism", "astig", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.15, INP_MinScale = -1.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = -1.0, INP_MaxAllowed = 1.0,
+    })
+    I.edge = self:AddInput("Edge Softness", "edge", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.cat = self:AddInput("Cat Eye", "cat", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.4, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.ring = self:AddInput("Bokeh Ring", "ring", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.2, INP_MinScale = -1.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = -1.0, INP_MaxAllowed = 1.0,
+    })
+    I.blades = self:AddInput("Iris Blades", "blades", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
+        INP_Default = 0, INP_MinScale = 0.0, INP_MaxScale = 11.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 11.0,
+    })
+    I.boost = self:AddInput("Highlight Recovery", "boost", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.5, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Color Fringing", "ColorFringingNest", true)
+    I.caL = self:AddInput("Lateral Color", "caL", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.15, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.caA = self:AddInput("Axial Color", "caA", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.2, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Flare")
+    self:BeginControlNest("Streak", "StreakNest", true)
+    I.thresh = self:AddInput("Flare Threshold", "thresh", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.6, INP_MinScale = 0.0, INP_MaxScale = 4.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 4.0,
+    })
+    I.streak = self:AddInput("Streak", "streak", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.5, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    I.sLen = self:AddInput("Streak Length", "sLen", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.02, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.02, INP_MaxAllowed = 1.0,
+    })
+    I.sThick = self:AddInput("Streak Thickness", "sThick", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.1, INP_MaxScale = 4.0,
+        INP_MinAllowed = 0.1, INP_MaxAllowed = 4.0,
+    })
+    I.coat = self:AddInput("Coating", "coat", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Classic Blue", },
+        { CCS_AddString = "Warm Amber", },
+        { CCS_AddString = "Light Source Color", },
+        { CCS_AddString = "Custom Color", },
+    })
+    I.coatC_r = self:AddInput("Red", "coatCRed", {
+        ICS_Name = "Custom Coating Color", CLRC_ShowWheel = false, LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 0.2, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 590, IC_ControlID = 0,
+    })
+    I.coatC_g = self:AddInput("Green", "coatCGreen", {
+        LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 0.8, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 590, IC_ControlID = 1,
+    })
+    I.coatC_b = self:AddInput("Blue", "coatCBlue", {
+        LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 590, IC_ControlID = 2,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Ghosts and Glow", "GhostsandGlowNest", true)
+    I.ghost = self:AddInput("Oval Ghosts", "ghost", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    I.glow = self:AddInput("Glow", "glow", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.1, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.veil = self:AddInput("Veiling Glare", "veil", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.1, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.vig = self:AddInput("Vignette", "vig", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.25, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Output")
+    self:BeginControlNest("Output", "OutputNest", true)
+    I.bars = self:AddInput("Frame Mask", "bars", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Off", },
+        { CCS_AddString = "2.39 Scope", },
+        { CCS_AddString = "2.55 Classic Scope", },
+        { CCS_AddString = "2.66 Full Width", },
+        { CCS_AddString = "2.00", },
+        { CCS_AddString = "1.85", },
+    })
+    I.space = self:AddInput("Input Gamma", "space", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Rec.709 Gamma 2.4", },
+        { CCS_AddString = "sRGB", },
+        { CCS_AddString = "Linear", },
+        { CCS_AddString = "DaVinci Intermediate", },
+        { CCS_AddString = "ACEScct", },
+        { CCS_AddString = "ARRI LogC3", },
+        { CCS_AddString = "ARRI LogC4", },
+        { CCS_AddString = "Sony SLog3", },
+        { CCS_AddString = "Panasonic VLog", },
+        { CCS_AddString = "RED Log3G10", },
+    })
+    I.quality = self:AddInput("Quality", "quality", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 4, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Draft", },
+        { CCS_AddString = "Standard", },
+        { CCS_AddString = "High", },
+        { CCS_AddString = "Final Render", },
+        { CCS_AddString = "Auto: Standard in viewer, Final on render", },
+    })
+    I.mix = self:AddInput("Mix", "mix", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.view = self:AddInput("View", "view", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Result", },
+        { CCS_AddString = "Focus Map", },
+        { CCS_AddString = "Flare Only", },
+        { CCS_AddString = "Distortion Grid", },
+    })
+    self:EndControlNest()
+    I.FocusSize:SetAttrs({ INPID_PreviewControl = "RectangleControl", RCP_Center = I.FocusCenter, RCD_LockAspect = 1.0 })
+
+    InImage = self:AddInput("Input", "Input", { LINKID_DataType = "Image", LINK_Main = 1 })
+    InEnv = self:AddInput("Depth", "Depth", { LINKID_DataType = "Image", LINK_Main = 2, INP_Required = false })
+    OutImage = self:AddOutput("Output", "Output", { LINKID_DataType = "Image", LINK_Main = 1 })
+end
+
+-- "Load Look" copies the chosen preset into every control, as a keyframe if the control is animated.
+function NotifyChanged(inp, param, time)
+    if inp ~= I.Load or param == nil then return end
+    local choice = PRESETS[math.floor(I.Preset:GetSource(time).Value + 0.5) + 1]
+    if not choice then return end
+    for k, v in pairs(choice.values) do
+        local target = I[k]
+        if target then
+            if type(v) == "table" then
+                target:SetSource(Point(v[1], v[2]), time)
+            else
+                target:SetSource(Number(v), time)
+            end
+        end
+    end
+end
+
+function Process(req)
+    local img = InImage:GetValue(req)
+    local env = InEnv:GetValue(req)
+    local W = img.DataWindow:Width()
+    local H = img.DataWindow:Height()
+    local aspect = (W * (img.XScale or 1)) / (H * (img.YScale or 1))
+    local useEnv = 0
+    if env then
+        if env.Width ~= img.Width or env.Height ~= img.Height then
+            local fit = Image({ IMG_Like = img })
+            env:Resize(fit, { RSZ_Filter = "BiLinear", RSZ_Width = img.Width, RSZ_Height = img.Height })
+            env = fit
+        end
+        useEnv = 1
+    end
+
+    local node = DVIPComputeNode(req, "ZolaqKernel", KernelSource, "ZolaqParams", ParamsDecl)
+    if not node then
+        print("ZOLAQ Anamorphic: GPU kernel could not be created")
+        OutImage:Set(req, img)
+        return
+    end
+    local p = node:GetParamBlock(ParamsDecl)
+    p.imgW = W
+    p.imgH = H
+    p.frame = math.floor(req.Time + 0.5)
+    p.ui_squeeze = I.squeeze:GetValue(req).Value
+    p.ui_group = math.floor(I.group:GetValue(req).Value + 0.5)
+    p.ui_focusM = I.focusM:GetValue(req).Value
+    p.ui_barX = I.barX:GetValue(req).Value
+    p.ui_barY = I.barY:GetValue(req).Value
+    p.ui_bar4 = I.bar4:GetValue(req).Value
+    p.ui_cyl = I.cyl:GetValue(req).Value
+    p.ui_mumps = I.mumps:GetValue(req).Value
+    p.ui_breath = I.breath:GetValue(req).Value
+    p.ui_rot = I.rot:GetValue(req).Value
+    p.ui_fill = math.floor(I.fill:GetValue(req).Value + 0.5)
+    p.ui_defocus = I.defocus:GetValue(req).Value
+    p.ui_mode = math.floor(I.mode:GetValue(req).Value + 0.5)
+    p.ui_ff = I.ff:GetValue(req).Value
+    p.ui_dFocus = I.dFocus:GetValue(req).Value
+    p.ui_dRange = I.dRange:GetValue(req).Value
+    p.ui_dInv = math.floor(I.dInv:GetValue(req).Value + 0.5)
+    p.ui_astig = I.astig:GetValue(req).Value
+    p.ui_edge = I.edge:GetValue(req).Value
+    p.ui_cat = I.cat:GetValue(req).Value
+    p.ui_ring = I.ring:GetValue(req).Value
+    p.ui_blades = math.floor(I.blades:GetValue(req).Value + 0.5)
+    p.ui_boost = I.boost:GetValue(req).Value
+    p.ui_caL = I.caL:GetValue(req).Value
+    p.ui_caA = I.caA:GetValue(req).Value
+    p.ui_thresh = I.thresh:GetValue(req).Value
+    p.ui_streak = I.streak:GetValue(req).Value
+    p.ui_sLen = I.sLen:GetValue(req).Value
+    p.ui_sThick = I.sThick:GetValue(req).Value
+    p.ui_coat = math.floor(I.coat:GetValue(req).Value + 0.5)
+    p.ui_coatC_r = I.coatC_r:GetValue(req).Value
+    p.ui_coatC_g = I.coatC_g:GetValue(req).Value
+    p.ui_coatC_b = I.coatC_b:GetValue(req).Value
+    p.ui_ghost = I.ghost:GetValue(req).Value
+    p.ui_glow = I.glow:GetValue(req).Value
+    p.ui_veil = I.veil:GetValue(req).Value
+    p.ui_vig = I.vig:GetValue(req).Value
+    p.ui_bars = math.floor(I.bars:GetValue(req).Value + 0.5)
+    p.ui_space = math.floor(I.space:GetValue(req).Value + 0.5)
+    local q = math.floor(I.quality:GetValue(req).Value + 0.5)
+    if q >= 4 then q = req:IsQuick() and 1 or 3 end
+    p.ui_quality = q
+    p.ui_mix = I.mix:GetValue(req).Value
+    p.ui_view = math.floor(I.view:GetValue(req).Value + 0.5)
+    local fc = I.FocusCenter:GetValue(req)
+    p.ui_fx = (fc.X - 0.5) * 2.0
+    p.ui_fy = (fc.Y - 0.5) * 2.0
+    p.ui_fs = I.FocusSize:GetValue(req).Value * aspect
+    p.useEnv = useEnv
+    p.depthChan = (useEnv == 0 or I.DepthFrom:GetValue(req).Value > 0.5) and 3 or 0
+    node:SetParamBlock(p)
+
+    local out = Image({ IMG_Like = img })
+    node:AddInput("p_Src", img)
+    node:AddInput("p_Env", (useEnv == 1 and env) or img)
+    node:AddOutput("dst", out)
+    if node:RunSession(req) then
+        OutImage:Set(req, out)
+    else
+        print("ZOLAQ Anamorphic: GPU kernel failed, see the console above")
+        OutImage:Set(req, img)
+    end
+end

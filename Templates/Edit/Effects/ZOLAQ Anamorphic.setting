@@ -1,0 +1,263 @@
+{
+	Tools = ordered() {
+		ZOLAQ_Anamorphic = GroupOperator {
+			Inputs = ordered() {
+				MainInput1 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "Input",
+				},
+				Input1 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "Preset",
+					Page = "Lens",
+				},
+				Input2 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "Load",
+					Page = "Lens",
+				},
+				Input3 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "squeeze",
+					Page = "Lens",
+				},
+				Input4 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "group",
+					Page = "Lens",
+				},
+				Input5 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "focusM",
+					Page = "Lens",
+				},
+				Input6 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "barX",
+					Page = "Lens",
+				},
+				Input7 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "barY",
+					Page = "Lens",
+				},
+				Input8 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "bar4",
+					Page = "Lens",
+				},
+				Input9 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "cyl",
+					Page = "Lens",
+				},
+				Input10 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "mumps",
+					Page = "Lens",
+				},
+				Input11 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "breath",
+					Page = "Lens",
+				},
+				Input12 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "rot",
+					Page = "Lens",
+				},
+				Input13 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "fill",
+					Page = "Lens",
+				},
+				Input14 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "defocus",
+					Page = "Focus",
+				},
+				Input15 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "mode",
+					Page = "Focus",
+				},
+				Input16 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "FocusCenter",
+					Page = "Focus",
+				},
+				Input17 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "FocusSize",
+					Page = "Focus",
+				},
+				Input18 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "ff",
+					Page = "Focus",
+				},
+				Input19 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "DepthFrom",
+					Page = "Focus",
+				},
+				Input20 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "dFocus",
+					Page = "Focus",
+				},
+				Input21 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "dRange",
+					Page = "Focus",
+				},
+				Input22 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "dInv",
+					Page = "Focus",
+				},
+				Input23 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "astig",
+					Page = "Focus",
+				},
+				Input24 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "edge",
+					Page = "Focus",
+				},
+				Input25 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "cat",
+					Page = "Focus",
+				},
+				Input26 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "ring",
+					Page = "Focus",
+				},
+				Input27 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "blades",
+					Page = "Focus",
+				},
+				Input28 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "boost",
+					Page = "Focus",
+				},
+				Input29 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "caL",
+					Page = "Focus",
+				},
+				Input30 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "caA",
+					Page = "Focus",
+				},
+				Input31 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "thresh",
+					Page = "Flare",
+				},
+				Input32 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "streak",
+					Page = "Flare",
+				},
+				Input33 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "sLen",
+					Page = "Flare",
+				},
+				Input34 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "sThick",
+					Page = "Flare",
+				},
+				Input35 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "coat",
+					Page = "Flare",
+				},
+				Input36 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "coatCRed",
+					Page = "Flare",
+				},
+				Input37 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "coatCGreen",
+					Page = "Flare",
+				},
+				Input38 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "coatCBlue",
+					Page = "Flare",
+				},
+				Input39 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "ghost",
+					Page = "Flare",
+				},
+				Input40 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "glow",
+					Page = "Flare",
+				},
+				Input41 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "veil",
+					Page = "Flare",
+				},
+				Input42 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "vig",
+					Page = "Flare",
+				},
+				Input43 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "bars",
+					Page = "Output",
+				},
+				Input44 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "space",
+					Page = "Output",
+				},
+				Input45 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "quality",
+					Page = "Output",
+				},
+				Input46 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "mix",
+					Page = "Output",
+				},
+				Input47 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "view",
+					Page = "Output",
+				},
+			},
+			Outputs = {
+				MainOutput1 = InstanceOutput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "Output",
+				}
+			},
+			ViewInfo = GroupInfo { Pos = { 0, 0 } },
+			Tools = ordered() {
+				ZolaqAnamorphic1 = Fuse.ZolaqAnamorphic {
+					CtrlWShown = false,
+					NameSet = true,
+					ViewInfo = OperatorInfo { Pos = { 0, 0 } },
+					Version = 200
+				}
+			},
+		}
+	},
+	ActiveTool = "ZOLAQ_Anamorphic"
+}

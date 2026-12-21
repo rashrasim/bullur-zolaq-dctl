@@ -1,0 +1,236 @@
+"""Tests the generated Fuses.
+  lua <plugin>     run the Lua part in Resolve's fuscript against a stand-in Fusion API
+  gpu <plugin>     compile the Fuse kernel as Fusion would hand it to CUDA and compare
+                   it, picture for picture, with the DCTL of the same preset"""
+import ctypes as C
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import build
+import build_fuse as BF
+import build_zolaq
+import harness as H
+
+ROOT = BF.ROOT
+FUSCRIPT = r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fuscript.exe"
+fails = []
+
+
+def check(name, ok, info=""):
+    print(("PASS " if ok else "FAIL ") + name, info, flush=True)
+    if not ok:
+        fails.append(name)
+
+
+def preset_texts(plugin):
+    if plugin == "Bullur":
+        return {n: build.render(n) for n in build.PRESETS}
+    return {n: build_zolaq.render(n) for n in build_zolaq.PRESETS}
+
+
+def expected_params(plugin):
+    """What the kernel must receive for each preset, from the DCTL builders."""
+    ui = BF.parse_ui(BF.build_zolaq.render(next(iter(build_zolaq.PRESETS)), fuse=True) if plugin == "Zolaq"
+                     else build.render(next(iter(build.PRESETS))))
+    rows = []
+    for name, v in BF.presets_for(plugin).items():
+        vals = {}
+        for c in ui:
+            k = c["var"][3:]
+            if c["kind"] == "DCTLUI_COLOR_PICKER" or k == "quality":
+                continue
+            vals[c["var"]] = float(v[k])
+        rows.append((name.split(" ", 2)[2], vals))
+    return rows
+
+
+def run_lua(plugin):
+    fuse = ROOT / "Fuses" / f"{plugin}.fuse"
+    tmp = Path(tempfile.mkdtemp())
+    exp = tmp / "expected.lua"
+    lines = ["return {"]
+    for name, vals in expected_params(plugin):
+        body = ", ".join(f"{k} = {v!r}" for k, v in vals.items())
+        lines.append(f'  {{ name = "{name}", values = {{ {body} }} }},')
+    lines.append("}")
+    exp.write_text("\n".join(lines), encoding="ascii")
+    driver = tmp / "driver.lua"
+    stub = (Path(__file__).parent / "fuse_stub_test.lua").as_posix()
+    # one top-level script: fuscript gives every dofile'd file a sandbox of its own
+    body = Path(stub).read_text(encoding="ascii")
+    driver.write_text(f'FUSE_PATH = [[{fuse.as_posix()}]]\nEXPECTED_PATH = [[{exp.as_posix()}]]\n' + body, encoding="ascii")
+    r = subprocess.run([FUSCRIPT, "-l", "lua", str(driver)], capture_output=True, text=True, timeout=60)
+    out = [l for l in (r.stdout + r.stderr).splitlines() if l.strip() and "Copyright" not in l and "Interpreter" not in l]
+    for l in out:
+        print("   ", l)
+    check(f"{plugin} Lua: Create, Load Look, Process", any("ALL PASSED" in l for l in out))
+
+
+TEMPLATE_CHECK = r"""
+local ok, err = pcall(function()
+ordered = function() return function(t) return t end end
+local function ctor(name) return function(t) t.__ctor = name; return t end end
+GroupOperator, InstanceInput, InstanceOutput, GroupInfo, OperatorInfo = ctor('G'), ctor('I'), ctor('O'), ctor('GI'), ctor('OI')
+Fuse = setmetatable({}, { __index = function(_, k) return function(t) t.__fuse = k; return t end end })
+local f = assert(io.open(SETTING, 'r')); local txt = f:read('*a'); f:close()
+local chunk = assert(loadstring('return ' .. txt)); setfenv(chunk, getfenv(1))
+local s = chunk()
+local f2 = assert(io.open(FUSE, 'r')); local fuse = f2:read('*a'); f2:close()
+local ids = {}
+for id in fuse:gmatch('self:AddInput%("[^"]*", "([%w_]+)"') do ids[id] = true end
+local cls = fuse:match('FuRegisterClass%("([%w_]+)"')
+local bad, n, group = 0, 0, nil
+for k, v in pairs(s.Tools) do group = v end
+for k, v in pairs(group.Tools) do assert(v.__fuse == cls, 'tool class mismatch') end
+for k, v in pairs(group.Inputs) do n = n + 1; if not ids[v.Source] then bad = bad + 1 end end
+assert(group.Outputs.MainOutput1.Source == 'Output' and group.Inputs.MainInput1.Source == 'Input')
+print(string.format('RESULT %d %d', n, bad))
+end)
+if not ok then print('RESULT ERROR ' .. tostring(err)) end
+"""
+
+
+def run_template(plugin):
+    """The Edit page macro must parse and point only at controls the Fuse creates."""
+    setting = ROOT / "Templates" / "Edit" / "Effects" / f"{BF.SPECS[plugin]['name']}.setting"
+    fuse = ROOT / "Fuses" / f"{plugin}.fuse"
+    tmp = Path(tempfile.mkdtemp()) / "tpl.lua"
+    tmp.write_text(f"SETTING = [[{setting.as_posix()}]]\nFUSE = [[{fuse.as_posix()}]]\n" + TEMPLATE_CHECK, encoding="ascii")
+    r = subprocess.run([FUSCRIPT, "-l", "lua", str(tmp)], capture_output=True, text=True, timeout=60)
+    line = next((l for l in (r.stdout + r.stderr).splitlines() if l.startswith("RESULT")), "RESULT none")
+    parts = line.split()
+    ok = len(parts) == 3 and parts[1].isdigit() and int(parts[1]) > 10 and parts[2] == "0"
+    check(f"{plugin} Edit page template", ok, line[7:])
+
+
+# ------------------------------------------------------------------ GPU
+PRELUDE = H.PRELUDE.replace("#define __TEXTURE__ TexRef", "") + r"""
+#define __TEXTURE2D__ TexRef
+struct TexOut { float* p; int w, h; };
+#define __TEXTURE2D_WRITE__ TexOut
+#define __KERNEL__ extern "C" __global__
+#define __CONSTANTREF__ const
+#define DEFINE_KERNEL_ITERATORS_XY(x, y) int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
+#define to_float4 make_float4
+#define _tanf tanf
+__DEVICE__ float4 _tex2DVec4(TexRef t, float fx, float fy) {
+  int x = (int)floorf(fx), y = (int)floorf(fy);
+  x = x < 0 ? 0 : (x >= t.w ? t.w - 1 : x); y = y < 0 ? 0 : (y >= t.h ? t.h - 1 : y);
+  const float* q = t.p + ((size_t)y * t.w + x) * 4; return make_float4(q[0], q[1], q[2], q[3]); }
+__DEVICE__ void _tex2DVec4Write(TexOut t, int x, int y, float4 c) {
+  float* q = t.p + ((size_t)y * t.w + x) * 4; q[0] = c.x; q[1] = c.y; q[2] = c.z; q[3] = c.w; }
+"""
+
+FLIP = r"""
+extern "C" __global__ void flip(const float4* s, float4* d, int w, int h) {
+  int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
+  if (x < w && y < h) d[(size_t)(h - 1 - y) * w + x] = s[(size_t)y * w + x]; }
+extern "C" __global__ void scenea(float4* d, int w, int h) {
+  int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
+  if (x < w && y < h) { size_t i = (size_t)y * w + x; d[i].w = (float)x / (w - 1); } }
+"""
+_flip, _ = H.compile_module(FLIP)
+
+
+class Tex(C.Structure):
+    _fields_ = [("p", C.c_uint64), ("w", C.c_int), ("h", C.c_int)]
+
+
+def fuse_parts(plugin):
+    text = (ROOT / "Fuses" / f"{plugin}.fuse").read_text()
+    decl = re.search(r"ParamsDecl = \[==\[\n(.*?)\]==\]", text, re.S).group(1)
+    src = re.search(r"KernelSource = \[==\[\n(.*?)\]==\]", text, re.S).group(1)
+    return decl, src
+
+
+def flipped(buf, w, h):
+    out = H.Buf(w * h * 16)
+    H.launch(_flip, b"flip", [buf, out, w, h], w, h)
+    return out
+
+
+def fuse_render(plugin, decl, mod, values, src, env, w, h):
+    """values: field -> number. src/env are top-down buffers; Fusion's are bottom-up."""
+    fields = re.findall(r"(int|float) (\w+);", decl)
+    Params = type("Params", (C.Structure,), {"_fields_": [(n, C.c_int if t == "int" else C.c_float) for t, n in fields]})
+    p = Params()
+    for t, n in fields:
+        setattr(p, n, int(values[n]) if t == "int" else float(values[n]))
+    pbuf = H.Buf(C.sizeof(Params)).put(C.byref(p))
+    s, e = flipped(src, w, h), flipped(env, w, h)
+    out = H.Buf(w * h * 16)
+    fn = C.c_void_p()
+    H._ck(H.cu.cuModuleGetFunction(C.byref(fn), mod, BF.SPECS[plugin]["kernel"].encode()), "function")
+    ts, te, to = Tex(s.p.value, w, h), Tex(e.p.value, w, h), Tex(out.p.value, w, h)
+    pp = C.c_uint64(pbuf.p.value)
+    args = (C.c_void_p * 4)(*[C.cast(C.byref(a), C.c_void_p) for a in (pp, ts, te, to)])
+    H._ck(H.cu.cuLaunchKernel(fn, (w + 7) // 8, (h + 7) // 8, 1, 8, 8, 1, 0, None, args, None), "launch")
+    H._ck(H.cu.cuCtxSynchronize(), "run")
+    return flipped(out, w, h)
+
+
+def run_gpu(plugin):
+    # both sides without fused multiply-add, so equal code must give equal bits
+    __import__("os").environ["HARNESS_NVRTC_OPTS"] = "--fmad=false"
+    decl, src = fuse_parts(plugin)
+    name = BF.SPECS[plugin]["params"]
+    mod, log = H.compile_module(PRELUDE + f"typedef struct {{\n{decl}\n}} {name};\n" + src)
+    check(f"{plugin} kernel compiles in the Fuse dialect", True, log[:200])
+    w, h = 1280, 720
+    img = H.make(b"scene", w, h)
+    H.launch(_flip, b"scenea", [img, w, h], w, h)          # alpha = horizontal ramp, for depth
+    texts = preset_texts(plugin)
+    picks = list(texts)[:: max(1, len(texts) // 6)] + [list(texts)[-1]]
+    for n in dict.fromkeys(picks):
+        ui = BF.parse_ui(texts[n])
+        vals = {c["var"]: c["default"] for c in ui if c["kind"] != "DCTLUI_COLOR_PICKER"}
+        for c in ui:
+            if c["kind"] == "DCTLUI_COLOR_PICKER":
+                for k, d in zip("rgb", c["default"]):
+                    vals[f"{c['var']}_{k}"] = d
+        vals.update(ui_quality=1, imgW=w, imgH=h, frame=0, useEnv=0, depthChan=3)
+        if plugin == "Zolaq":
+            for k, d in (("ui_dFocus", 0.5), ("ui_dRange", 0.5), ("ui_dInv", 1)):
+                vals.setdefault(k, d)
+        a = fuse_render(plugin, decl, mod, vals, img, img, w, h)
+        b, _ = H.render(texts[n], img, w, h, ui_quality=1)
+        c = H.compare(a, b, w, h)
+        tol = float(__import__("os").environ.get("FUSE_TOL", "2e-5"))
+        check(f"{plugin} Fuse = DCTL: {n}", c["max"] < tol and not c["bad"], f"max difference {c['max']:.1e}")
+
+    # second input: Bullur sees it beyond the frame, Zolaq reads it as depth
+    white = H.make(b"white", w, h)
+    n = list(texts)[6 if plugin == "Bullur" else 10]
+    ui = BF.parse_ui(texts[n])
+    vals = {c["var"]: c["default"] for c in ui if c["kind"] != "DCTLUI_COLOR_PICKER"}
+    for c in ui:
+        if c["kind"] == "DCTLUI_COLOR_PICKER":
+            for k, d in zip("rgb", c["default"]):
+                vals[f"{c['var']}_{k}"] = d
+    vals.update(ui_quality=1, imgW=w, imgH=h, frame=0, depthChan=0, useEnv=0)
+    if plugin == "Bullur":
+        vals.update(ui_refl=3.0, ui_size=1.2)
+        off = fuse_render(plugin, decl, mod, vals, img, white, w, h)
+        vals["useEnv"] = 1
+        on = fuse_render(plugin, decl, mod, vals, img, white, w, h)
+        d = H.compare(on, off, w, h)
+        check("Bullur environment input reaches the glass", d["mean"] > 1e-3 and d["changed"] == 0, f"mean change {d['mean']:.4f}")
+    else:
+        for k in ("barX", "barY", "bar4", "cyl", "mumps", "breath", "astig", "edge", "cat", "ring", "boost", "caL", "caA",
+                  "streak", "ghost", "glow", "veil", "vig"):
+            vals["ui_" + k] = 0
+        near = fuse_render(plugin, decl, mod, {**vals, "useEnv": 1, "ui_dFocus": 1.0}, img, white, w, h)
+        far = fuse_render(plugin, decl, mod, {**vals, "useEnv": 1, "ui_dFocus": 0.0}, img, white, w, h)
+        dn, df = H.compare(near, img, w, h)["mean"], H.compare(far, img, w, h)["mean"]
+        check("Zolaq depth input: in focus stays, out of focus blurs", dn < 0.25 * df, f"{dn:.4f} vs {df:.4f}")
+
+
+if __name__ == "__main__":
+    mode, plugin = sys.argv[1], sys.argv[2]
+    {"lua": run_lua, "gpu": run_gpu, "tpl": run_template}[mode](plugin)
+    print(f"\n{mode} {plugin}: " + ("ALL PASSED" if not fails else f"{len(fails)} FAILED"))
+    sys.exit(bool(fails))

@@ -1,0 +1,527 @@
+"""Builds Fusion Fuse versions of Bullur and Zolaq.
+
+The optical code is the very same template the DCTLs are made from; this file
+only adds a Fusion host layer: an Inspector with tabs and nests, viewer
+widgets, one-click presets and the GPU hand-off (DVIPComputeNode)."""
+import re
+from pathlib import Path
+
+import build
+import build_zolaq
+
+ROOT = Path(__file__).resolve().parent.parent
+VERSION = "2.0"
+ASPECT = 16.0 / 9.0      # frame aspect assumed when presets are converted to screen units
+
+UI_RE = re.compile(r"^DEFINE_UI_PARAMS\((\w+), ([^,]+), (\w+), (.*)\)$", re.M)
+
+
+def parse_ui(text):
+    """DEFINE_UI_PARAMS lines -> list of control descriptions."""
+    out = []
+    for var, label, kind, rest in UI_RE.findall(text):
+        c = dict(var=var, label=label.strip(), kind=kind)
+        if kind == "DCTLUI_COMBO_BOX":
+            c["default"] = int(rest.split(",")[0])
+            lists = re.findall(r"\{([^}]*)\}", rest)
+            c["enums"] = [s.strip() for s in lists[0].split(",")]
+            c["items"] = [s.strip() for s in lists[1].split(",")]
+        elif kind == "DCTLUI_COLOR_PICKER":
+            c["default"] = [float(v.strip().rstrip("f")) for v in rest.split(",")]
+        elif kind == "DCTLUI_CHECK_BOX":
+            c["default"] = int(rest.strip())
+        else:
+            v = [x.strip() for x in rest.split(",")]
+            c["default"], c["min"], c["max"] = float(v[0]), float(v[1]), float(v[2])
+        out.append(c)
+    return out
+
+
+def is_int(c):
+    return c["kind"] in ("DCTLUI_COMBO_BOX", "DCTLUI_CHECK_BOX", "DCTLUI_SLIDER_INT")
+
+
+def lua_num(v):
+    return repr(float(v)) if not isinstance(v, int) else str(v)
+
+
+def lua_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+# ------------------------------------------------------------------ specs
+# Each plugin: pages -> nests -> controls. Special controls are written by hand.
+SPECS = {
+    "Bullur": dict(
+        cls="BullurGlass", name="BULLUR Glass", icon="BLR", category="Fuses\\BULLUR",
+        desc="Ray traced optical glass in front of the lens",
+        kernel="BullurKernel", params="BullurParams",
+        pages=[
+            ("Glass", [("Shape", ["shape", "Size", "thick", "curve", "facets", "core", "hole"]),
+                       ("Placement", ["Center", "dist", "tiltX", "tiltY", "roll"])]),
+            ("Optics", [("Material", ["mat", "ior", "disp"]),
+                        ("Camera Lens", ["fstop", "blades", "squeeze", "focus"]),
+                        ("Surface", ["frost", "smudge", "pattern", "patAmt", "patNum", "patMove"]),
+                        ("Coating and Ghosts", ["film", "filmNm", "ghost", "tint"]),
+                        ("Highlights", ["boost", "thresh"])]),
+            ("Light", [("Reflections", ["refl", "light", "lightH", "lightV", "lightS", "lightC"]),
+                       ("Beyond Frame", ["edge", "edgeSoft", "UseEnv"]),
+                       ("Mist Filter", ["mist", "mistR"])]),
+            ("Motion", [("Animation", ["anim", "animAmt", "animSpd", "animOfs", "shutter"])]),
+            ("Output", [("Output", ["space", "quality", "mix", "view"])]),
+        ],
+        env_label="Environment",
+    ),
+    "Zolaq": dict(
+        cls="ZolaqAnamorphic", name="ZOLAQ Anamorphic", icon="ZLQ", category="Fuses\\ZOLAQ",
+        desc="Anamorphic lens: oval bokeh, streaks, mumps and breathing",
+        kernel="ZolaqKernel", params="ZolaqParams",
+        pages=[
+            ("Lens", [("Anamorphic", ["squeeze", "group", "focusM"]),
+                      ("Geometry", ["barX", "barY", "bar4", "cyl", "mumps", "breath", "rot", "fill"])]),
+            ("Focus", [("Defocus", ["defocus", "mode", "FocusCenter", "FocusSize", "ff"]),
+                       ("Depth Map", ["DepthFrom", "dFocus", "dRange", "dInv"]),
+                       ("Bokeh", ["astig", "edge", "cat", "ring", "blades", "boost"]),
+                       ("Color Fringing", ["caL", "caA"])]),
+            ("Flare", [("Streak", ["thresh", "streak", "sLen", "sThick", "coat", "coatC"]),
+                       ("Ghosts and Glow", ["ghost", "glow", "veil", "vig"])]),
+            ("Output", [("Output", ["bars", "space", "quality", "mix", "view"])]),
+        ],
+        env_label="Depth",
+    ),
+}
+
+
+def presets_for(plugin):
+    """name -> {var: value} with every DCTL control, from the DCTL builders."""
+    if plugin == "Bullur":
+        out = {}
+        base = parse_ui(build.render(next(iter(build.PRESETS))))
+        defaults = {c["var"][3:]: c["default"] for c in base}
+        for n in build.PRESETS:
+            v = {**defaults, **{k: val for k, val in build.BASE.items()}, **build.PRESETS[n]}
+            if isinstance(v["shape"], str):
+                v["shape"] = build.SHAPES[v["shape"]]
+            out[n] = v
+        return out
+    out = {}
+    base = parse_ui(build_zolaq.render(next(iter(build_zolaq.PRESETS)), fuse=True))
+    defaults = {c["var"][3:]: c["default"] for c in base}
+    for n in build_zolaq.PRESETS:
+        v = {**defaults, **build_zolaq.BASE, **build_zolaq.PRESETS[n]}
+        v.pop("depth", None)
+        out[n] = v
+    return out
+
+
+def screen_values(plugin, v):
+    """Preset values for the on-screen controls (Fusion units, 0..1 across the frame)."""
+    if plugin == "Bullur":
+        return dict(Center=(0.5 + v["posX"] / (2 * ASPECT), 0.5 + v["posY"] / 2),
+                    Size=v["size"] / (v["dist"] * ASPECT))
+    return dict(FocusCenter=(0.5 + v["fx"] / 2, 0.5 + v["fy"] / 2), FocusSize=v["fs"] / ASPECT)
+
+
+# ------------------------------------------------------------------ kernel
+def kernel_source(plugin, dctl, ui, spec):
+    body = re.sub(r"^DEFINE_UI_\w+\(.*\)$\n?", "", dctl, flags=re.M)
+    body = body.replace("DEFINE_DCTL_ALPHA_MODE_STRAIGHT", "")
+    head = ["#define G_HOST_DEFINED",
+            "#define G_TEXPARAMS __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env",
+            "#define G_TEXARGS p_Src, p_Env",
+            "#define G_PIX(x, y, h) g_pixf(p_Src, x, (h) - 1 - (y))",
+            "#define G_ENVPIX(x, y, h) g_pixf(p_Env, x, (h) - 1 - (y))",
+            "#define G_HAS_ENV 1",
+            "#define G_USE_ENV (params->useEnv)",
+            "#define G_DEPTH(x, y, h) g_depthf(p_Env, x, (h) - 1 - (y), params->depthChan)",
+            "#define TIMELINE_FRAME_INDEX (params->frame)",
+            "__DEVICE__ float3 g_f3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }",
+            "__DEVICE__ float2 g_f2(float a, float b) { float2 r; r.x = a; r.y = b; return r; }",
+            "__DEVICE__ float3 g_pixf(__TEXTURE2D__ t, int x, int y) { float4 c = _tex2DVec4(t, x, y); return g_f3(c.x, c.y, c.z); }",
+            "__DEVICE__ float g_depthf(__TEXTURE2D__ t, int x, int y, int chan)",
+            "{",
+            "    float4 c = _tex2DVec4(t, x, y);",
+            "    return chan == 3 ? c.w : 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;",
+            "}",
+            "typedef struct { float r, g, b; } GUiColor;",
+            "__DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }"]
+    for c in ui:
+        if c["kind"] == "DCTLUI_COMBO_BOX":
+            head += [f"#define {e} {i}" for i, e in enumerate(c["enums"])]
+        if c["kind"] == "DCTLUI_COLOR_PICKER":
+            v = c["var"]
+            head.append(f"#define {v} g_uic(params->{v}_r, params->{v}_g, params->{v}_b)")
+        else:
+            head.append(f"#define {c['var']} (params->{c['var']})")
+    body = body.replace("make_float3(", "g_f3(").replace("make_float2(", "g_f2(")
+    sig = re.search(r"__DEVICE__ float3 transform\(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS\)", body)
+    assert sig, "entry point not found"
+    body = body.replace(sig.group(0), f"__DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS, __CONSTANTREF__ {spec['params']} *params)")
+    kernel = f"""
+__KERNEL__ void {spec['kernel']}(__CONSTANTREF__ {spec['params']} *params, __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env, __TEXTURE2D_WRITE__ dst)
+{{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < params->imgW && y < params->imgH)
+    {{
+        const float3 c = g_transform(params->imgW, params->imgH, x, params->imgH - 1 - y, p_Src, p_Env, params);
+        const float4 s = _tex2DVec4(p_Src, x, y);
+        _tex2DVec4Write(dst, x, y, to_float4(c.x, c.y, c.z, s.w));
+    }}
+}}
+"""
+    src = "\n".join(head) + "\n" + body + kernel
+    assert "]==]" not in src
+    return src
+
+
+def params_decl(ui):
+    lines = ["int imgW;", "int imgH;", "int frame;", "int useEnv;", "int depthChan;"]
+    for c in ui:
+        if c["kind"] == "DCTLUI_COLOR_PICKER":
+            lines += [f"float {c['var']}_{k};" for k in "rgb"]
+        else:
+            lines.append(f"{'int' if is_int(c) else 'float'} {c['var']};")
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ Lua UI
+def lua_control(c, default=None):
+    """One AddInput for an ordinary DCTL control."""
+    v, d = c["var"][3:], c["default"] if default is None else default
+    lab = lua_str(c["label"])
+    if c["kind"] == "DCTLUI_COMBO_BOX":
+        items = "".join(f"\n        {{ CCS_AddString = {lua_str(s.replace('Rec709', 'Rec.709').replace('Depth In Alpha', 'Depth Map'))}, }}," for s in c["items"])
+        extra = ""
+        if v == "quality":
+            items += '\n        { CCS_AddString = "Auto: Standard in viewer, Final on render", },'
+            d = len(c["items"])
+        return f"""    I.{v} = self:AddInput({lab}, "{v}", {{
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = {d}, INP_Integer = true, CC_LabelPosition = "Horizontal",{items}{extra}
+    }})"""
+    if c["kind"] == "DCTLUI_CHECK_BOX":
+        return f"""    I.{v} = self:AddInput({lab}, "{v}", {{
+        LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = {int(d)},
+    }})"""
+    if c["kind"] == "DCTLUI_COLOR_PICKER":
+        g = 100 + sum(ord(ch) for ch in v)
+        parts = []
+        for i, (k, name) in enumerate(zip("rgb", ("Red", "Green", "Blue"))):
+            first = f'ICS_Name = {lab}, CLRC_ShowWheel = false, ' if i == 0 else ""
+            parts.append(f"""    I.{v}_{k} = self:AddInput("{name}", "{v}{name}", {{
+        {first}LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = {lua_num(float(d[i]))}, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = {g}, IC_ControlID = {i},
+    }})""")
+        return "\n".join(parts)
+    integer = "INP_Integer = true, " if c["kind"] == "DCTLUI_SLIDER_INT" else ""
+    return f"""    I.{v} = self:AddInput({lab}, "{v}", {{
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", {integer}
+        INP_Default = {lua_num(int(d) if integer else float(d))}, INP_MinScale = {lua_num(c['min'])}, INP_MaxScale = {lua_num(c['max'])},
+        INP_MinAllowed = {lua_num(c['min'])}, INP_MaxAllowed = {lua_num(c['max'])},
+    }})"""
+
+
+def lua_special(plugin, name, base, sv):
+    if name == "Center":
+        x, y = sv["Center"]
+        return f"""    I.Center = self:AddInput("Glass Center", "Center", {{
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = {x!r}, INP_DefaultY = {y!r}, PC_GrabPriority = 2,
+    }})"""
+    if name == "Size":
+        return f"""    I.Size = self:AddInput("Size on Screen", "Size", {{
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
+        INP_Default = {sv['Size']!r}, INP_MinScale = 0.01, INP_MaxScale = 1.5, INP_MinAllowed = 0.002, INP_MaxAllowed = 6.0,
+    }})"""
+    if name == "FocusCenter":
+        x, y = sv["FocusCenter"]
+        return f"""    I.FocusCenter = self:AddInput("Focus Center", "FocusCenter", {{
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = {x!r}, INP_DefaultY = {y!r}, CHC_Style = "Circle", PC_GrabPriority = 2,
+    }})"""
+    if name == "FocusSize":
+        return f"""    I.FocusSize = self:AddInput("Focus Size", "FocusSize", {{
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
+        INP_Default = {sv['FocusSize']!r}, INP_MinScale = 0.01, INP_MaxScale = 1.2, INP_MinAllowed = 0.005, INP_MaxAllowed = 3.0,
+    }})"""
+    if name == "UseEnv":
+        return """    I.UseEnv = self:AddInput("Use Environment Input", "UseEnv", {
+        LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1,
+    })"""
+    if name == "DepthFrom":
+        return """    I.DepthFrom = self:AddInput("Depth From", "DepthFrom", {
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        { CCS_AddString = "Depth Input Brightness", },
+        { CCS_AddString = "Alpha of Main Input", },
+    })"""
+    raise KeyError(name)
+
+
+SPECIAL = {"Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom"}
+REPLACED = {"Bullur": {"posX", "posY", "size"}, "Zolaq": {"fx", "fy", "fs"}}
+
+
+def lua_process_lines(plugin, ui):
+    """Lua that fills the parameter block p from the controls."""
+    L = []
+    replaced = REPLACED[plugin]
+    for c in ui:
+        v = c["var"][3:]
+        if v in replaced:
+            continue
+        if c["kind"] == "DCTLUI_COLOR_PICKER":
+            L += [f"    p.{c['var']}_{k} = I.{v}_{k}:GetValue(req).Value" for k in "rgb"]
+        elif v == "quality":
+            n = len(c["items"])
+            L += ["    local q = math.floor(I.quality:GetValue(req).Value + 0.5)",
+                  f"    if q >= {n} then q = req:IsQuick() and 1 or 3 end",
+                  "    p.ui_quality = q"]
+        elif is_int(c):
+            L.append(f"    p.{c['var']} = math.floor(I.{v}:GetValue(req).Value + 0.5)")
+        else:
+            L.append(f"    p.{c['var']} = I.{v}:GetValue(req).Value")
+    if plugin == "Bullur":
+        L += ["    local center = I.Center:GetValue(req)",
+              "    p.ui_posX = (center.X - 0.5) * 2.0 * aspect",
+              "    p.ui_posY = (center.Y - 0.5) * 2.0",
+              "    p.ui_size = I.Size:GetValue(req).Value * I.dist:GetValue(req).Value * aspect"]
+    else:
+        L += ["    local fc = I.FocusCenter:GetValue(req)",
+              "    p.ui_fx = (fc.X - 0.5) * 2.0",
+              "    p.ui_fy = (fc.Y - 0.5) * 2.0",
+              "    p.ui_fs = I.FocusSize:GetValue(req).Value * aspect"]
+    return "\n".join(L)
+
+
+def lua_presets(plugin, ui, presets):
+    """Preset table: name and the value of every control in Fusion units."""
+    rows = []
+    for name, v in presets.items():
+        sv = screen_values(plugin, v)
+        vals = []
+        for c in ui:
+            k = c["var"][3:]
+            if k in REPLACED[plugin] or c["kind"] == "DCTLUI_COLOR_PICKER" or k not in v:
+                continue
+            if k in ("quality", "space", "view", "mix", "bars"):
+                continue                        # presets leave the render and colour settings alone
+            vals.append(f"{k} = {lua_num(int(v[k]) if is_int(c) else float(v[k]))}")
+        for k, val in sv.items():
+            vals.append(f"{k} = {{ {val[0]!r}, {val[1]!r} }}" if isinstance(val, tuple) else f"{k} = {val!r}")
+        rows.append(f"    {{ name = {lua_str(name.split(' ', 2)[2])}, values = {{ {', '.join(vals)} }} }},")
+    return "PRESETS = {\n" + "\n".join(rows) + "\n}"
+
+
+def build_fuse(plugin):
+    spec = SPECS[plugin]
+    if plugin == "Bullur":
+        first = next(iter(build.PRESETS))
+        dctl = build.render(first)
+    else:
+        first = next(iter(build_zolaq.PRESETS))
+        dctl = build_zolaq.render(first, fuse=True)
+    ui = parse_ui(dctl)
+    by_var = {c["var"][3:]: c for c in ui}
+    presets = presets_for(plugin)
+    base = presets[first]
+    sv = screen_values(plugin, base)
+
+    placed = set()
+    create = [f"""    I.PresetLabel = self:AddInput("{spec['name']}  v{VERSION}", "PresetLabel", {{
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    }})
+    I.Preset = self:AddInput("Look", "Preset", {{
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        INP_External = false, INP_Passive = true, CC_LabelPosition = "Horizontal",""" ]
+    for p in presets:
+        create.append(f"        {{ CCS_AddString = {lua_str(p.split(' ', 2)[2])}, }},")
+    create.append("""    })
+    I.Load = self:AddInput("Load Look", "Load", {
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 1.0,
+    })""")
+    for pi, (page, nests) in enumerate(spec["pages"]):
+        if pi > 0:
+            create.append(f'    self:AddControlPage("{page}")')
+        for nest, names in nests:
+            create.append(f'    self:BeginControlNest("{nest}", "{re.sub("[^A-Za-z]", "", nest)}Nest", true)')
+            for n in names:
+                if n in SPECIAL:
+                    create.append(lua_special(plugin, n, base, sv))
+                else:
+                    create.append(lua_control(by_var[n], base.get(n)))
+                placed.add(n)
+            create.append("    self:EndControlNest()")
+    missing = set(by_var) - placed - REPLACED[plugin]
+    assert not missing, f"{plugin}: controls without a place in the panel: {missing}"
+
+    # widgets that refer to other inputs are linked once everything exists
+    if plugin == "Bullur":
+        create.append("""    I.Size:SetAttrs({ INPID_PreviewControl = "RectangleControl", RCP_Center = I.Center, RCP_Angle = I.roll, RCD_LockAspect = 1.0 })
+    I.roll:SetAttrs({ INPID_PreviewControl = "AngleControl", ACP_Center = I.Center, ACP_Radius = I.Size, PC_GrabPriority = 1 })""")
+    else:
+        create.append("""    I.FocusSize:SetAttrs({ INPID_PreviewControl = "RectangleControl", RCP_Center = I.FocusCenter, RCD_LockAspect = 1.0 })""")
+
+    params = params_decl(ui)
+    kernel = kernel_source(plugin, dctl, ui, spec)
+    nl = "\n"
+    lua = f'''--[[
+  {spec["name"]} v{VERSION}
+  {spec["desc"]}.
+  GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
+  The optical model is the same code as the DCTL version of this plugin.
+]]
+
+FuRegisterClass("{spec["cls"]}", CT_Tool, {{
+    REGS_Name = "{spec["name"]}",
+    REGS_Category = "{spec["category"].replace(chr(92), chr(92) * 2)}",
+    REGS_OpIconString = "{spec["icon"]}",
+    REGS_OpDescription = "{spec["desc"]}",
+    REG_OpNoMask = false,
+    REG_NoBlendCtrls = false,
+    REG_NoObjMatCtrls = true,
+    REG_NoMotionBlurCtrls = true,
+    REG_Fuse_NoEdit = false,
+    REG_Fuse_NoReload = false,
+    REG_Version = 200,
+}})
+
+ParamsDecl = [==[
+{params}
+]==]
+
+KernelSource = [==[
+{kernel}
+]==]
+
+{lua_presets(plugin, ui, presets)}
+
+I = {{}}
+
+function Create()
+{nl.join(create)}
+
+    InImage = self:AddInput("Input", "Input", {{ LINKID_DataType = "Image", LINK_Main = 1 }})
+    InEnv = self:AddInput("{spec["env_label"]}", "{spec["env_label"]}", {{ LINKID_DataType = "Image", LINK_Main = 2, INP_Required = false }})
+    OutImage = self:AddOutput("Output", "Output", {{ LINKID_DataType = "Image", LINK_Main = 1 }})
+end
+
+-- "Load Look" copies the chosen preset into every control, as a keyframe if the control is animated.
+function NotifyChanged(inp, param, time)
+    if inp ~= I.Load or param == nil then return end
+    local choice = PRESETS[math.floor(I.Preset:GetSource(time).Value + 0.5) + 1]
+    if not choice then return end
+    for k, v in pairs(choice.values) do
+        local target = I[k]
+        if target then
+            if type(v) == "table" then
+                target:SetSource(Point(v[1], v[2]), time)
+            else
+                target:SetSource(Number(v), time)
+            end
+        end
+    end
+end
+
+function Process(req)
+    local img = InImage:GetValue(req)
+    local env = InEnv:GetValue(req)
+    local W = img.DataWindow:Width()
+    local H = img.DataWindow:Height()
+    local aspect = (W * (img.XScale or 1)) / (H * (img.YScale or 1))
+    local useEnv = 0
+    if env then
+        if env.Width ~= img.Width or env.Height ~= img.Height then
+            local fit = Image({{ IMG_Like = img }})
+            env:Resize(fit, {{ RSZ_Filter = "BiLinear", RSZ_Width = img.Width, RSZ_Height = img.Height }})
+            env = fit
+        end
+        useEnv = 1
+    end
+
+    local node = DVIPComputeNode(req, "{spec["kernel"]}", KernelSource, "{spec["params"]}", ParamsDecl)
+    if not node then
+        print("{spec["name"]}: GPU kernel could not be created")
+        OutImage:Set(req, img)
+        return
+    end
+    local p = node:GetParamBlock(ParamsDecl)
+    p.imgW = W
+    p.imgH = H
+    p.frame = math.floor(req.Time + 0.5)
+{lua_process_lines(plugin, ui)}
+{"    p.useEnv = useEnv * I.UseEnv:GetValue(req).Value" if plugin == "Bullur" else "    p.useEnv = useEnv"}
+{"    p.depthChan = 0" if plugin == "Bullur" else "    p.depthChan = (useEnv == 0 or I.DepthFrom:GetValue(req).Value > 0.5) and 3 or 0"}
+    node:SetParamBlock(p)
+
+    local out = Image({{ IMG_Like = img }})
+    node:AddInput("p_Src", img)
+    node:AddInput("p_Env", (useEnv == 1 and env) or img)
+    node:AddOutput("dst", out)
+    if node:RunSession(req) then
+        OutImage:Set(req, out)
+    else
+        print("{spec["name"]}: GPU kernel failed, see the console above")
+        OutImage:Set(req, img)
+    end
+end
+'''
+    return lua
+
+
+def build_setting(plugin, lua):
+    """Edit page effect: a macro around the Fuse that shows every control, page by page."""
+    spec = SPECS[plugin]
+    tool = spec["cls"] + "1"
+    create = lua[lua.index("function Create()"):lua.index("    InImage = self:AddInput")]
+    page, rows = spec["pages"][0][0], []
+    for m in re.finditer(r'self:AddControlPage\("([^"]+)"\)|I\.\w+ = self:AddInput\("[^"]*", "(\w+)"', create):
+        if m.group(1):
+            page = m.group(1)
+        elif m.group(2) != "PresetLabel":
+            rows.append((m.group(2), page))
+    inputs = [f'\t\t\t\tMainInput1 = InstanceInput {{\n\t\t\t\t\tSourceOp = "{tool}",\n\t\t\t\t\tSource = "Input",\n\t\t\t\t}},']
+    for i, (src, pg) in enumerate(rows, 1):
+        inputs.append(f'\t\t\t\tInput{i} = InstanceInput {{\n\t\t\t\t\tSourceOp = "{tool}",\n\t\t\t\t\tSource = "{src}",\n\t\t\t\t\tPage = "{pg}",\n\t\t\t\t}},')
+    group = spec["name"].replace(" ", "_")
+    nl = "\n"
+    return f"""{{
+\tTools = ordered() {{
+\t\t{group} = GroupOperator {{
+\t\t\tInputs = ordered() {{
+{nl.join(inputs)}
+\t\t\t}},
+\t\t\tOutputs = {{
+\t\t\t\tMainOutput1 = InstanceOutput {{
+\t\t\t\t\tSourceOp = "{tool}",
+\t\t\t\t\tSource = "Output",
+\t\t\t\t}}
+\t\t\t}},
+\t\t\tViewInfo = GroupInfo {{ Pos = {{ 0, 0 }} }},
+\t\t\tTools = ordered() {{
+\t\t\t\t{tool} = Fuse.{spec["cls"]} {{
+\t\t\t\t\tCtrlWShown = false,
+\t\t\t\t\tNameSet = true,
+\t\t\t\t\tViewInfo = OperatorInfo {{ Pos = {{ 0, 0 }} }},
+\t\t\t\t\tVersion = 200
+\t\t\t\t}}
+\t\t\t}},
+\t\t}}
+\t}},
+\tActiveTool = "{group}"
+}}
+"""
+
+
+if __name__ == "__main__":
+    out = ROOT / "Fuses"
+    out.mkdir(exist_ok=True)
+    tpl = ROOT / "Templates" / "Edit" / "Effects"
+    tpl.mkdir(parents=True, exist_ok=True)
+    for plugin in SPECS:
+        lua = build_fuse(plugin)
+        path = out / f"{plugin}.fuse"
+        path.write_text(lua, encoding="ascii", newline="\n")
+        setting = tpl / f"{SPECS[plugin]['name']}.setting"
+        setting.write_text(build_setting(plugin, lua), encoding="ascii", newline="\n")
+        print(path.name, path.stat().st_size // 1024, "KB,", setting.name, setting.read_text().count("InstanceInput"), "controls")

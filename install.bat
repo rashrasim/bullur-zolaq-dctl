@@ -1,20 +1,35 @@
 @echo off
-rem Copies the Bullur and Zolaq DCTL files into DaVinci Resolve's LUT folder.
-rem Optional argument: another target LUT folder.
+rem Installs Bullur and Zolaq: DCTL files (Color page), Fuses (Fusion page)
+rem and Edit page effect templates.
+rem Optional argument: a test folder; LUT and Fusion folders are made inside it.
 setlocal
 set "LUT=%ProgramData%\Blackmagic Design\DaVinci Resolve\Support\LUT"
-if not "%~1"=="" set "LUT=%~1"
+set "FU=%ProgramData%\Blackmagic Design\DaVinci Resolve\Support\Fusion"
+if not "%~1"=="" (
+  set "LUT=%~1\LUT"
+  set "FU=%~1\Fusion"
+  if not exist "%~1\LUT\" mkdir "%~1\LUT"
+)
 if not exist "%LUT%\" (
   echo DaVinci Resolve LUT folder not found: "%LUT%"
+  echo Is DaVinci Resolve installed?
   goto fail
 )
 for %%P in (Bullur Zolaq) do (
   if not exist "%LUT%\%%P\" mkdir "%LUT%\%%P"
   copy /y "%~dp0%%P\*.dctl" "%LUT%\%%P\" >nul || goto copyfail
-  echo Installed %%P
+  echo Installed %%P DCTL
 )
-echo Done: "%LUT%"
-echo Restart DaVinci Resolve, then Color page - Effects - ResolveFX Color - DCTL.
+if not exist "%FU%\Fuses\" mkdir "%FU%\Fuses"
+if not exist "%FU%\Templates\Edit\Effects\" mkdir "%FU%\Templates\Edit\Effects"
+copy /y "%~dp0Fuses\*.fuse" "%FU%\Fuses\" >nul || goto copyfail
+copy /y "%~dp0Templates\Edit\Effects\*.setting" "%FU%\Templates\Edit\Effects\" >nul || goto copyfail
+echo Installed Fuses and Edit page effects
+echo.
+echo Restart DaVinci Resolve. Then:
+echo   Color page  - Effects - ResolveFX Color - DCTL
+echo   Fusion page - Add Tool - Fuses - BULLUR / ZOLAQ
+echo   Edit page   - Effects - Fusion Effects - BULLUR Glass / ZOLAQ Anamorphic
 if "%~1"=="" if not defined NOPAUSE pause
 exit /b 0
 :copyfail

@@ -67,6 +67,15 @@ DEFINE_UI_PARAMS(ui_quality, Quality, DCTLUI_COMBO_BOX, 1, { QL_DRAFT, QL_STANDA
 DEFINE_UI_PARAMS(ui_mix, Mix, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
 DEFINE_UI_PARAMS(ui_view, View, DCTLUI_COMBO_BOX, 0, { VW_RESULT, VW_GUIDE, VW_MASK }, { Result, Placement Guide, Glass Mask })
 
+#ifndef G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB
+#define G_TEXARGS p_TexR, p_TexG, p_TexB
+#define G_PIX(x, y, h) make_float3(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y))
+#define G_ENVPIX(x, y, h) G_PIX(x, y, h)
+#define G_HAS_ENV 0
+#define G_USE_ENV 0
+#endif
+
 #ifdef DEVICE_IS_METAL
 #define GPTR thread
 #else
@@ -435,7 +444,7 @@ __DEVICE__ GHit g_enter(GPTR const GSolid* s, float3 o, float3 d)
 // Everything the tracer needs that comes from the user interface.
 typedef struct
 {
-    int W, H, space, edge, pattern;
+    int W, H, space, edge, pattern, useEnv;
     float edgeSoft, boost, thresh, refl, light, lightCos0, lightCos1, patAmt, patNum, patTime, frost, smudge, film, filmNm, ghost, size;
     float3 lightDir, lightCol, tintLog, pos;
     GBasis basis;
@@ -454,7 +463,7 @@ __DEVICE__ float g_fold(float x, float n, int mode)   // x in pixel edges 0..n
 }
 
 // u, v: picture plane, v in [-1, 1] over the frame height. Returns linear light.
-__DEVICE__ float3 g_picture(GEnv e, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB, float u, float v, float j1, float j2)
+__DEVICE__ float3 g_picture(GEnv e, G_TEXPARAMS, float u, float v, float j1, float j2, int behind)
 {
     float hh = 0.5f * (float)e.H, hw = 0.5f * (float)e.W;
     float asp = hw / hh;
@@ -482,14 +491,21 @@ __DEVICE__ float3 g_picture(GEnv e, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ 
     int y0 = max(0, min((int)fy, e.H - 1)), y1 = max(0, min((int)fy + 1, e.H - 1));
     float w00 = (1.0f - ax) * (1.0f - ay), w10 = ax * (1.0f - ay), w01 = (1.0f - ax) * ay, w11 = ax * ay;
     float3 c;
-    c.x = _tex2D(tR, x0, y0) * w00 + _tex2D(tR, x1, y0) * w10 + _tex2D(tR, x0, y1) * w01 + _tex2D(tR, x1, y1) * w11;
-    c.y = _tex2D(tG, x0, y0) * w00 + _tex2D(tG, x1, y0) * w10 + _tex2D(tG, x0, y1) * w01 + _tex2D(tG, x1, y1) * w11;
-    c.z = _tex2D(tB, x0, y0) * w00 + _tex2D(tB, x1, y0) * w10 + _tex2D(tB, x0, y1) * w01 + _tex2D(tB, x1, y1) * w11;
+    if (G_HAS_ENV && e.useEnv && (behind || outside > 0.0f))
+    {
+        const float3 a = G_ENVPIX(x0, y0, e.H), b = G_ENVPIX(x1, y0, e.H), d = G_ENVPIX(x0, y1, e.H), f = G_ENVPIX(x1, y1, e.H);
+        c = make_float3(a.x * w00 + b.x * w10 + d.x * w01 + f.x * w11, a.y * w00 + b.y * w10 + d.y * w01 + f.y * w11, a.z * w00 + b.z * w10 + d.z * w01 + f.z * w11);
+    }
+    else
+    {
+        const float3 a = G_PIX(x0, y0, e.H), b = G_PIX(x1, y0, e.H), d = G_PIX(x0, y1, e.H), f = G_PIX(x1, y1, e.H);
+        c = make_float3(a.x * w00 + b.x * w10 + d.x * w01 + f.x * w11, a.y * w00 + b.y * w10 + d.y * w01 + f.y * w11, a.z * w00 + b.z * w10 + d.z * w01 + f.z * w11);
+    }
     return g_toLin(c, e.space);
 }
 
 // What a ray sees after it leaves the glass (world space).
-__DEVICE__ float3 g_world(GEnv e, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB, float3 p, float3 d, float j1, float j2)
+__DEVICE__ float3 g_world(GEnv e, G_TEXPARAMS, float3 p, float3 d, float j1, float j2)
 {
     float gain = 1.0f;
     float3 c = make_float3(0.0f, 0.0f, 0.0f);
@@ -505,7 +521,7 @@ __DEVICE__ float3 g_world(GEnv e, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB
     {
         float t = (G_SCENE - p.z) / _fmaxf(dz, 0.08f);
         float u = (p.x + d.x * t) / (G_SCENE * G_TAN), v = (p.y + d.y * t) / (G_SCENE * G_TAN);
-        c = g_mad(c, g_picture(e, tR, tG, tB, u, v, j1, j2), gain);
+        c = g_mad(c, g_picture(e, G_TEXARGS, u, v, j1, j2, d.z < 0.0f ? 1 : 0), gain);
     }
     return c;
 }
@@ -638,7 +654,7 @@ __DEVICE__ float3 g_reflectance(GEnv e, float F, float cosi)
 
 // Follows one wavelength through the glass. o, d are local; first hit is known.
 // A second pass follows the light reflected at the first exit (internal ghost).
-__DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB,
+__DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, G_TEXPARAMS,
                           float3 o, float3 d, GHit h, float ior, float r1, float r2, float j1, float j2)
 {
     float3 sum = make_float3(0.0f, 0.0f, 0.0f);
@@ -682,7 +698,7 @@ __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, __TEXTURE__ tR, __TEXTUR
             {
                 float3 R = g_reflectance(e, F, inside ? _sqrtf(_fmaxf(1.0f - ior * ior * (1.0f - cosi * cosi), 0.0f)) : cosi);
                 if (b == 0 && (e.refl > 0.0f || e.light > 0.0f))
-                    sum = g_mul(g_world(e, tR, tG, tB, g_mad(e.pos, g_toWorld(e.basis, o), e.size), g_toWorld(e.basis, rd), j1, j2), R);
+                    sum = g_mul(g_world(e, G_TEXARGS, g_mad(e.pos, g_toWorld(e.basis, o), e.size), g_toWorld(e.basis, rd), j1, j2), R);
                 if (inside && pass == 0 && !ghost && e.ghost > 0.0f)
                 {
                     ghost = 1;
@@ -695,7 +711,7 @@ __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, __TEXTURE__ tR, __TEXTUR
             }
         }
 
-        float3 c = g_world(e, tR, tG, tB, g_mad(e.pos, g_toWorld(e.basis, o), e.size), g_toWorld(e.basis, d), j1, j2);
+        float3 c = g_world(e, G_TEXARGS, g_mad(e.pos, g_toWorld(e.basis, o), e.size), g_toWorld(e.basis, d), j1, j2);
         float peak = _fmaxf(c.x, _fmaxf(c.y, c.z));
         c = g_scl(g_mul(c, thru), 1.0f + 4.0f * e.boost * g_smooth(e.thresh, e.thresh + 0.5f, peak));
         c = g_mul(c, make_float3(_expf(e.tintLog.x * path), _expf(e.tintLog.y * path), _expf(e.tintLog.z * path)));
@@ -730,9 +746,9 @@ __DEVICE__ GPose g_pose(GPose p, int mode, float am, float tm)
 }
 
 // ------------------------------------------------------------------- main ---
-__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS)
 {
-    const float3 src = make_float3(_tex2D(p_TexR, p_X, p_Y), _tex2D(p_TexG, p_X, p_Y), _tex2D(p_TexB, p_X, p_Y));
+    const float3 src = G_PIX(p_X, p_Y, p_Height);
 
     // --- animation
     GPose rest;
@@ -753,6 +769,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
     // --- glass placement. Position is in frame heights at unit distance.
     GEnv e;
     e.W = p_Width; e.H = p_Height; e.space = ui_space; e.edge = ui_edge; e.pattern = ui_pattern;
+    e.useEnv = G_USE_ENV;
     e.size = ui_size * G_TAN;
     e.pos = make_float3(pose.px * G_TAN * ui_dist, pose.py * G_TAN * ui_dist, ui_dist);
     e.basis = g_basis(pose.tx, pose.ty, pose.ro);
@@ -846,7 +863,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
         {
             const float3 d0 = g_norm(g_sub(aim, org));   // no sub-pixel jitter: the clean picture stays sharp
             const float t = G_SCENE / d0.z;
-            const float3 c = g_picture(e, p_TexR, p_TexG, p_TexB, (org.x + d0.x * t) / (G_SCENE * G_TAN), (org.y + d0.y * t) / (G_SCENE * G_TAN), j1, j2);
+            const float3 c = g_picture(e, G_TEXARGS, (org.x + d0.x * t) / (G_SCENE * G_TAN), (org.y + d0.y * t) / (G_SCENE * G_TAN), j1, j2, 0);
             acc = g_add(acc, c);
             wgt = g_add(wgt, make_float3(1.0f, 1.0f, 1.0f));
             continue;
@@ -865,7 +882,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
                 w = make_float3(_fmaxf(0.0f, 1.0f - 2.0f * lam), 1.0f - _fabs(2.0f * lam - 1.0f), _fmaxf(0.0f, 2.0f * lam - 1.0f));
                 w = g_mul(w, make_float3(4.0f / 3.0f, 2.0f / 3.0f, 4.0f / 3.0f));      // unit mean per channel
             }
-            acc = g_add(acc, g_mul(w, g_trace(e, &solid, p_TexR, p_TexG, p_TexB, lo, ld, first, ior, r1, r2, j1, j2)));
+            acc = g_add(acc, g_mul(w, g_trace(e, &solid, G_TEXARGS, lo, ld, first, ior, r1, r2, j1, j2)));
             wgt = g_add(wgt, w);
         }
     }
@@ -898,7 +915,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
             const float an = 2.39996323f * (float)i + 2.0f * G_PI * s4;
             const int hx = p_X + (int)_floorf(rad * _cosf(an) + 0.5f), hy = p_Y + (int)_floorf(rad * _sinf(an) + 0.5f);
             if (hx < 0 || hy < 0 || hx >= p_Width || hy >= p_Height) continue;
-            halo = g_mad(halo, g_toLin(make_float3(_tex2D(p_TexR, hx, hy), _tex2D(p_TexG, hx, hy), _tex2D(p_TexB, hx, hy)), ui_space), 1.0f);
+            halo = g_mad(halo, g_toLin(G_PIX(hx, hy, p_Height), ui_space), 1.0f);
             hw += 1.0f;
         }
         const float k = 0.45f * ui_mist;

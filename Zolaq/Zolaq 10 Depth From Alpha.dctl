@@ -5,6 +5,7 @@
 //  GENERATED FILE: edit src/zolaq.template.dctl and run src/build_zolaq.py
 // ============================================================================
 DEFINE_DCTL_ALPHA_MODE_STRAIGHT
+#define G_DEPTH(x, y, h) _tex2D(p_TexA, x, y)
 DEFINE_UI_PARAMS(ui_squeeze, Squeeze Ratio, DCTLUI_SLIDER_FLOAT, 2.0, 1.0, 2.0, 0.01)
 DEFINE_UI_PARAMS(ui_group, Cylinder Position, DCTLUI_COMBO_BOX, 0, { GR_FRONT, GR_REAR }, { Front Oval Bokeh, Rear Round Bokeh })
 DEFINE_UI_PARAMS(ui_focusM, Focus Distance m, DCTLUI_SLIDER_FLOAT, 3.0, 0.4, 30.0, 0.05)
@@ -53,6 +54,14 @@ DEFINE_UI_PARAMS(ui_space, Input Gamma, DCTLUI_COMBO_BOX, 0, { CS_REC709, CS_SRG
 DEFINE_UI_PARAMS(ui_quality, Quality, DCTLUI_COMBO_BOX, 1, { QL_DRAFT, QL_STANDARD, QL_HIGH, QL_FINAL }, { Draft, Standard, High, Final Render })
 DEFINE_UI_PARAMS(ui_mix, Mix, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
 DEFINE_UI_PARAMS(ui_view, View, DCTLUI_COMBO_BOX, 0, { VW_RESULT, VW_FOCUS, VW_FLARE, VW_GRID }, { Result, Focus Map, Flare Only, Distortion Grid })
+
+#ifndef G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB
+#define G_TEXARGS p_TexR, p_TexG, p_TexB
+#define G_PIX(x, y, h) make_float3(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y))
+#define G_ENVPIX(x, y, h) G_PIX(x, y, h)
+#define G_HAS_ENV 0
+#endif
 
 #define G_PI 3.14159265f
 #define G_BLUR 0.12f        // radius of full defocus, in half frame heights
@@ -139,10 +148,10 @@ __DEVICE__ float2 z_map(ZLens L, float x, float y)
     return make_float2(L.m00 * x + L.m01 * y, L.m10 * x + L.m11 * y);
 }
 
-__DEVICE__ float3 z_px(ZLens L, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB, int x, int y)
+__DEVICE__ float3 z_px(ZLens L, G_TEXPARAMS, int x, int y)
 {
     x = max(0, min(x, L.W - 1)); y = max(0, min(y, L.H - 1));
-    return make_float3(_tex2D(tR, x, y), _tex2D(tG, x, y), _tex2D(tB, x, y));
+    return G_PIX(x, y, L.H);
 }
 __DEVICE__ float2 z_toPx(ZLens L, float x, float y)
 {
@@ -156,10 +165,10 @@ __DEVICE__ float z_cubic(float x)                           // Catmull-Rom
     return 0.0f;
 }
 // Linear light. sharp = 1 uses a bicubic kernel, 0 the nearest pixel (inside a blur).
-__DEVICE__ float3 z_fetch(ZLens L, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ tB, float x, float y, int sharp)
+__DEVICE__ float3 z_fetch(ZLens L, G_TEXPARAMS, float x, float y, int sharp)
 {
     float2 p = z_toPx(L, x, y);
-    if (!sharp) return g_toLin(z_px(L, tR, tG, tB, (int)_floorf(p.x + 0.5f), (int)_floorf(p.y + 0.5f)), L.space);
+    if (!sharp) return g_toLin(z_px(L, G_TEXARGS, (int)_floorf(p.x + 0.5f), (int)_floorf(p.y + 0.5f)), L.space);
     float fx = _floorf(p.x), fy = _floorf(p.y);
     float ax = p.x - fx, ay = p.y - fy;
     float3 c = make_float3(0.0f, 0.0f, 0.0f);
@@ -170,7 +179,7 @@ __DEVICE__ float3 z_fetch(ZLens L, __TEXTURE__ tR, __TEXTURE__ tG, __TEXTURE__ t
         for (int i = -1; i <= 2; i++)
         {
             float w = wy * z_cubic(ax - (float)i);
-            if (w != 0.0f) c = g_mad(c, z_px(L, tR, tG, tB, (int)fx + i, (int)fy + j), w);
+            if (w != 0.0f) c = g_mad(c, z_px(L, G_TEXARGS, (int)fx + i, (int)fy + j), w);
         }
     }
     return g_toLin(c, L.space);
@@ -183,7 +192,7 @@ __DEVICE__ float3 z_bright(float3 c, float th)              // what is strong en
 // ------------------------------------------------------------------- main ---
 __DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA)
 {
-    const float3 src = make_float3(_tex2D(p_TexR, p_X, p_Y), _tex2D(p_TexG, p_X, p_Y), _tex2D(p_TexB, p_X, p_Y));
+    const float3 src = G_PIX(p_X, p_Y, p_Height);
     const float S = ui_squeeze;
 
     // --- lens geometry
@@ -251,7 +260,7 @@ __DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
     const float2 dp = z_toPx(L, m.x, m.y);
     const float dSign = ui_dInv ? -1.0f : 1.0f;
     if (ui_mode == FM_DEPTH)
-        D = ui_defocus * _clampf(dSign * (_tex2D(p_TexA, max(0, min((int)_floorf(dp.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dp.y + 0.5f), p_Height - 1))) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
+        D = ui_defocus * _clampf(dSign * (G_DEPTH(max(0, min((int)_floorf(dp.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dp.y + 0.5f), p_Height - 1)), p_Height) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
 
     if (ui_view == VW_FOCUS)
     {
@@ -311,11 +320,11 @@ __DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
         const float qy = m.y * (1.0f + latY * (lam - 0.5f)) + py * ry0 * ax;
         float3 c;
         if (!ui_fill && (_fabs(qx) > L.asp || _fabs(qy) > 1.0f)) c = make_float3(0.0f, 0.0f, 0.0f);
-        else c = z_fetch(L, p_TexR, p_TexG, p_TexB, qx, qy, sharp);
+        else c = z_fetch(L, G_TEXARGS, qx, qy, sharp);
         if (ui_mode == FM_DEPTH && !sharp)                  // sharp things must not smear into the blur
         {
             const float2 dq = z_toPx(L, qx, qy);
-            const float ds = ui_defocus * _clampf(dSign * (_tex2D(p_TexA, max(0, min((int)_floorf(dq.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dq.y + 0.5f), p_Height - 1))) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
+            const float ds = ui_defocus * _clampf(dSign * (G_DEPTH(max(0, min((int)_floorf(dq.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dq.y + 0.5f), p_Height - 1)), p_Height) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
             w *= 0.002f + g_smooth(0.1f, 0.8f, _fabs(ds) / _fmaxf(_fabs(D), 1.0e-4f));
         }
 
@@ -357,7 +366,7 @@ __DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
             for (int i = 0; i < T; i++)
             {
                 const float tx = (float)i * step + off;
-                const float3 raw = z_px(L, p_TexR, p_TexG, p_TexB, (int)tx, (int)_floorf(row + 0.5f));
+                const float3 raw = z_px(L, G_TEXARGS, (int)tx, (int)_floorf(row + 0.5f));
                 const float3 b = z_bright(g_toLin(raw, ui_space), ui_thresh);
                 const float pk = z_peak(b);
                 if (pk <= 0.0f) continue;
@@ -387,7 +396,7 @@ __DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
                 const float th = 2.39996323f * (float)i + 2.0f * G_PI * s2;
                 const float qx = k * x + r * _cosf(th) / S, qy = k * y + r * _sinf(th);
                 if (_fabs(qx) > L.asp || _fabs(qy) > 1.0f) continue;
-                sum = g_mad(sum, z_bright(z_fetch(L, p_TexR, p_TexG, p_TexB, qx, qy, 0), ui_thresh), 1.0f);
+                sum = g_mad(sum, z_bright(z_fetch(L, G_TEXARGS, qx, qy, 0), ui_thresh), 1.0f);
             }
             flare = g_mad(flare, g_mul(sum, gc), amp * ui_ghost / (float)T);
         }
@@ -402,7 +411,7 @@ __DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
             const float q = ((float)i + s3) / (float)T;
             const float r = 0.35f * q * q;
             const float th = 2.39996323f * (float)i + 2.0f * G_PI * s1;
-            sum = g_mad(sum, z_fetch(L, p_TexR, p_TexG, p_TexB, m.x + r * _cosf(th) / S, m.y + r * _sinf(th), 0), 1.0f / (float)T);
+            sum = g_mad(sum, z_fetch(L, G_TEXARGS, m.x + r * _cosf(th) / S, m.y + r * _sinf(th), 0), 1.0f / (float)T);
         }
         lin = g_mad(g_scl(lin, 1.0f - 0.4f * ui_glow), sum, 0.4f * ui_glow);
     }
@@ -412,7 +421,7 @@ __DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
         float3 sum = make_float3(0.0f, 0.0f, 0.0f);
         for (int j = 0; j < 9; j++)
             for (int i = 0; i < 16; i++)
-                sum = g_mad(sum, g_toLin(z_px(L, p_TexR, p_TexG, p_TexB, (2 * i + 1) * p_Width / 32, (2 * j + 1) * p_Height / 18), ui_space), 1.0f / 144.0f);
+                sum = g_mad(sum, g_toLin(z_px(L, G_TEXARGS, (2 * i + 1) * p_Width / 32, (2 * j + 1) * p_Height / 18), ui_space), 1.0f / 144.0f);
         flare = g_mad(flare, g_mul(sum, make_float3(_mix(1.0f, tint.x, 0.35f), _mix(1.0f, tint.y, 0.35f), _mix(1.0f, tint.z, 0.35f))), 0.25f * ui_veil);
     }
 

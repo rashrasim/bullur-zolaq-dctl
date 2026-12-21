@@ -1,0 +1,313 @@
+{
+	Tools = ordered() {
+		BULLUR_Glass = GroupOperator {
+			Inputs = ordered() {
+				MainInput1 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "Input",
+				},
+				Input1 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "Preset",
+					Page = "Glass",
+				},
+				Input2 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "Load",
+					Page = "Glass",
+				},
+				Input3 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "shape",
+					Page = "Glass",
+				},
+				Input4 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "Size",
+					Page = "Glass",
+				},
+				Input5 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "thick",
+					Page = "Glass",
+				},
+				Input6 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "curve",
+					Page = "Glass",
+				},
+				Input7 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "facets",
+					Page = "Glass",
+				},
+				Input8 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "core",
+					Page = "Glass",
+				},
+				Input9 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "hole",
+					Page = "Glass",
+				},
+				Input10 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "Center",
+					Page = "Glass",
+				},
+				Input11 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "dist",
+					Page = "Glass",
+				},
+				Input12 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "tiltX",
+					Page = "Glass",
+				},
+				Input13 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "tiltY",
+					Page = "Glass",
+				},
+				Input14 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "roll",
+					Page = "Glass",
+				},
+				Input15 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "mat",
+					Page = "Optics",
+				},
+				Input16 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "ior",
+					Page = "Optics",
+				},
+				Input17 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "disp",
+					Page = "Optics",
+				},
+				Input18 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "fstop",
+					Page = "Optics",
+				},
+				Input19 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "blades",
+					Page = "Optics",
+				},
+				Input20 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "squeeze",
+					Page = "Optics",
+				},
+				Input21 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "focus",
+					Page = "Optics",
+				},
+				Input22 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "frost",
+					Page = "Optics",
+				},
+				Input23 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "smudge",
+					Page = "Optics",
+				},
+				Input24 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "pattern",
+					Page = "Optics",
+				},
+				Input25 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "patAmt",
+					Page = "Optics",
+				},
+				Input26 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "patNum",
+					Page = "Optics",
+				},
+				Input27 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "patMove",
+					Page = "Optics",
+				},
+				Input28 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "film",
+					Page = "Optics",
+				},
+				Input29 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "filmNm",
+					Page = "Optics",
+				},
+				Input30 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "ghost",
+					Page = "Optics",
+				},
+				Input31 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "tintRed",
+					Page = "Optics",
+				},
+				Input32 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "tintGreen",
+					Page = "Optics",
+				},
+				Input33 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "tintBlue",
+					Page = "Optics",
+				},
+				Input34 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "boost",
+					Page = "Optics",
+				},
+				Input35 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "thresh",
+					Page = "Optics",
+				},
+				Input36 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "refl",
+					Page = "Light",
+				},
+				Input37 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "light",
+					Page = "Light",
+				},
+				Input38 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "lightH",
+					Page = "Light",
+				},
+				Input39 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "lightV",
+					Page = "Light",
+				},
+				Input40 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "lightS",
+					Page = "Light",
+				},
+				Input41 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "lightCRed",
+					Page = "Light",
+				},
+				Input42 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "lightCGreen",
+					Page = "Light",
+				},
+				Input43 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "lightCBlue",
+					Page = "Light",
+				},
+				Input44 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "edge",
+					Page = "Light",
+				},
+				Input45 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "edgeSoft",
+					Page = "Light",
+				},
+				Input46 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "UseEnv",
+					Page = "Light",
+				},
+				Input47 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "mist",
+					Page = "Light",
+				},
+				Input48 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "mistR",
+					Page = "Light",
+				},
+				Input49 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "anim",
+					Page = "Motion",
+				},
+				Input50 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "animAmt",
+					Page = "Motion",
+				},
+				Input51 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "animSpd",
+					Page = "Motion",
+				},
+				Input52 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "animOfs",
+					Page = "Motion",
+				},
+				Input53 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "shutter",
+					Page = "Motion",
+				},
+				Input54 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "space",
+					Page = "Output",
+				},
+				Input55 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "quality",
+					Page = "Output",
+				},
+				Input56 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "mix",
+					Page = "Output",
+				},
+				Input57 = InstanceInput {
+					SourceOp = "BullurGlass1",
+					Source = "view",
+					Page = "Output",
+				},
+			},
+			Outputs = {
+				MainOutput1 = InstanceOutput {
+					SourceOp = "BullurGlass1",
+					Source = "Output",
+				}
+			},
+			ViewInfo = GroupInfo { Pos = { 0, 0 } },
+			Tools = ordered() {
+				BullurGlass1 = Fuse.BullurGlass {
+					CtrlWShown = false,
+					NameSet = true,
+					ViewInfo = OperatorInfo { Pos = { 0, 0 } },
+					Version = 200
+				}
+			},
+		}
+	},
+	ActiveTool = "BULLUR_Glass"
+}

@@ -29,7 +29,7 @@ PRESETS = {
 }
 INT_KEYS = {"group", "mode", "coat", "bars"}
 
-RGB_SIG = "__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)"
+RGB_SIG = "__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS)"
 RGBA_SIG = "__DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA)"
 
 DEPTH_UI = """DEFINE_UI_PARAMS(ui_dFocus, Depth In Focus, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.005)
@@ -38,12 +38,12 @@ DEFINE_UI_PARAMS(ui_dInv, White Is Near, DCTLUI_CHECK_BOX, 1)"""
 DEPTH_D = """    const float2 dp = z_toPx(L, m.x, m.y);
     const float dSign = ui_dInv ? -1.0f : 1.0f;
     if (ui_mode == FM_DEPTH)
-        D = ui_defocus * _clampf(dSign * (_tex2D(p_TexA, max(0, min((int)_floorf(dp.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dp.y + 0.5f), p_Height - 1))) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
+        D = ui_defocus * _clampf(dSign * (G_DEPTH(max(0, min((int)_floorf(dp.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dp.y + 0.5f), p_Height - 1)), p_Height) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
 """
 DEPTH_W = """        if (ui_mode == FM_DEPTH && !sharp)                  // sharp things must not smear into the blur
         {
             const float2 dq = z_toPx(L, qx, qy);
-            const float ds = ui_defocus * _clampf(dSign * (_tex2D(p_TexA, max(0, min((int)_floorf(dq.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dq.y + 0.5f), p_Height - 1))) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
+            const float ds = ui_defocus * _clampf(dSign * (G_DEPTH(max(0, min((int)_floorf(dq.x + 0.5f), p_Width - 1)), max(0, min((int)_floorf(dq.y + 0.5f), p_Height - 1)), p_Height) - ui_dFocus) / ui_dRange, -1.0f, 1.0f);
             w *= 0.002f + g_smooth(0.1f, 0.8f, _fabs(ds) / _fmaxf(_fabs(D), 1.0e-4f));
         }
 """
@@ -56,17 +56,19 @@ def common():
     return cut("__DEVICE__ float g_frac", "typedef struct { float3 x, y, z; } GBasis;") + cut("// ------------------------------------------------------ transfer", "// --------------------------------------------------------- glass geometry")
 
 
-def render(name):
+def render(name, fuse=False):
+    """fuse=True: depth blocks on, RGB entry point; the Fuse host supplies G_DEPTH."""
     vals = {**BASE, **PRESETS[name]}
-    depth = vals.pop("depth", False)
+    depth = vals.pop("depth", False) or fuse
+    alpha = depth and not fuse
     text = (ROOT / "src" / "zolaq.template.dctl").read_text(encoding="ascii")
-    ret = (lambda c: f"make_float4({c}.x, {c}.y, {c}.z, _tex2D(p_TexA, p_X, p_Y))") if depth else (lambda c: c)
+    ret = (lambda c: f"make_float4({c}.x, {c}.y, {c}.z, _tex2D(p_TexA, p_X, p_Y))") if alpha else (lambda c: c)
     blocks = {
-        "PRESET": f"[{name}]", "COMMON": common(), "SIGNATURE": RGBA_SIG if depth else RGB_SIG,
-        "ALPHA_MODE": "DEFINE_DCTL_ALPHA_MODE_STRAIGHT" if depth else "",
+        "PRESET": f"[{name}]", "COMMON": common(), "SIGNATURE": RGBA_SIG if alpha else RGB_SIG,
+        "ALPHA_MODE": "DEFINE_DCTL_ALPHA_MODE_STRAIGHT\n#define G_DEPTH(x, y, h) _tex2D(p_TexA, x, y)" if alpha else "",
         "FM_ENUM": ", FM_DEPTH" if depth else "", "FM_LABEL": ", Depth In Alpha" if depth else "",
         "DEPTH_UI": DEPTH_UI if depth else "", "DEPTH_D": DEPTH_D if depth else "", "DEPTH_W": DEPTH_W if depth else "",
-        "BLACK": "make_float4(0.0f, 0.0f, 0.0f, 1.0f)" if depth else "make_float3(0.0f, 0.0f, 0.0f)",
+        "BLACK": "make_float4(0.0f, 0.0f, 0.0f, 1.0f)" if alpha else "make_float3(0.0f, 0.0f, 0.0f)",
         "GRID": ret("gc"), "FOCUS": ret("fc"), "RESULT": ret("fin"),
     }
     for k, v in blocks.items():
