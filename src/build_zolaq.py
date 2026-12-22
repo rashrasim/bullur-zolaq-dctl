@@ -12,7 +12,8 @@ BASE = dict(squeeze=2.0, group=0, focusM=3.0,
             astig=0.15, edge=0.35, cat=0.4, ring=0.2, boost=0.5,
             caL=0.15, caA=0.2,
             thresh=0.6, streak=0.5, sLen=0.35, sThick=1.0, coat=0, ghost=0.3, glow=0.1, veil=0.1, vig=0.25, bars=0,
-            curv=0.0, onion=0.0, fringe=0.0, sLines=1, sGap=5.0, sCore=0.0, sRain=0.0, cghost=0.0, lamp=0.0, lx=0.6, ly=0.5)
+            curv=0.0, onion=0.0, fringe=0.0, sLines=1, sGap=5.0, sCore=0.0, sRain=0.0, cghost=0.0, lamp=0.0, lx=0.6, ly=0.5,
+            char=0, coatNm=620.0, sens=0.35)
 
 PRESETS = {
     "Zolaq 00 Anamorphic 2x": {},
@@ -34,8 +35,19 @@ PRESETS = {
     "Zolaq 13 Off Frame Lamp": dict(lamp=1.6, lx=1.12, ly=0.55, streak=0.8, sLen=0.8, sLines=3, sCore=0.4, sRain=0.25, ghost=1.6, cghost=1.0, glow=0.25, veil=0.5, vig=0.35),
     "Zolaq 14 Curved Field": dict(defocus=0.3, mode=1, fs=0.35, curv=0.9, astig=0.4, cat=0.9, ring=0.5, boost=1.3, fringe=0.5, edge=0.6, barX=0.45, barY=0.15, streak=0.4),
     "Zolaq 15 Textured Ovals": dict(defocus=0.75, cat=0.5, ring=0.45, onion=0.8, fringe=0.7, boost=1.6, caA=0.35, streak=0.35, thresh=0.5),
+    # Traced Lens: numbers follow two published lens prescriptions traced ray by ray (docs/ZOLAQ_PLAN.md)
+    "Zolaq 16 Traced Night": dict(char=1, thresh=0.55, streak=1.1, sLen=0.5, sThick=1.0, coat=4, coatNm=690.0, sens=0.35, ghost=0.6, cghost=0.5, glow=0.2, veil=0.2, barX=0.27, barY=0.17,
+                                  mumps=1.0, breath=1.0, focusM=5.0, curv=0.25, edge=0.4, cat=0.6, ring=-0.45, vig=0.4),
+    "Zolaq 17 Traced Close Up": dict(char=1, defocus=0.45, mode=1, fy=0.15, fs=0.45, focusM=1.2, mumps=1.0, breath=1.0, curv=0.35, edge=0.6, cat=0.7, ring=-0.45, boost=1.2, fringe=0.3,
+                                     barX=0.27, barY=0.17, streak=0.4, coat=4, coatNm=690.0, sens=0.2, ghost=0.3, vig=0.4),
+    "Zolaq 18 Traced Clean Modern": dict(char=1, barX=0.36, barY=0.3, mumps=0.0, breath=0.0, astig=0.05, curv=0.1, edge=0.15, cat=0.5, ring=-0.25, caL=0.05, caA=0.1, streak=0.2, sLen=0.4,
+                                         coat=4, coatNm=550.0, sens=0.12, ghost=0.15, glow=0.0, veil=0.0, vig=0.25),
+    "Zolaq 19 Traced Against Light": dict(char=1, lamp=1.4, lx=0.75, ly=0.45, streak=0.8, sLen=0.5, sCore=0.3, coat=4, coatNm=660.0, sens=0.5, ghost=1.6, cghost=0.8, glow=0.3, veil=0.6, barX=0.27, barY=0.17,
+                                          curv=0.25, edge=0.4, cat=0.6, ring=-0.45, vig=0.4),
+    "Zolaq 20 Traced Uncoated": dict(char=1, thresh=0.6, streak=1.2, sLen=0.6, sThick=1.2, coat=2, sens=0.5, ghost=1.3, cghost=1.0, glow=0.25, veil=0.4, barX=0.27, barY=0.17, mumps=1.0, breath=1.0,
+                                     curv=0.4, edge=0.7, cat=0.7, ring=-0.5, vig=0.5),
 }
-INT_KEYS = {"group", "mode", "coat", "bars", "sLines"}
+INT_KEYS = {"char", "group", "mode", "coat", "bars", "sLines"}
 
 RGB_SIG = "__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS)"
 RGBA_SIG = "__DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA)"

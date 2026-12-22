@@ -1,5 +1,5 @@
 --[[
-  ZOLAQ Anamorphic v4.0
+  ZOLAQ Anamorphic v5.0
   Anamorphic lens: oval bokeh, streaks, mumps and breathing.
   GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
   The optical model is the same code as the DCTL version of this plugin.
@@ -25,6 +25,7 @@ int imgH;
 int frame;
 int useEnv;
 int depthChan;
+int ui_char;
 float ui_squeeze;
 int ui_group;
 float ui_focusM;
@@ -60,11 +61,13 @@ float ui_thresh;
 float ui_streak;
 float ui_sLen;
 float ui_sThick;
+float ui_sens;
 int ui_sLines;
 float ui_sGap;
 float ui_sCore;
 float ui_sRain;
 int ui_coat;
+float ui_coatNm;
 float ui_coatC_r;
 float ui_coatC_g;
 float ui_coatC_b;
@@ -106,6 +109,9 @@ __DEVICE__ float g_depthf(__TEXTURE2D__ t, int x, int y, int chan)
 }
 typedef struct { float r, g, b; } GUiColor;
 __DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }
+#define LC_ORIGINAL 0
+#define LC_TRACED 1
+#define ui_char (params->ui_char)
 #define ui_squeeze (params->ui_squeeze)
 #define GR_FRONT 0
 #define GR_REAR 1
@@ -146,6 +152,7 @@ __DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g 
 #define ui_streak (params->ui_streak)
 #define ui_sLen (params->ui_sLen)
 #define ui_sThick (params->ui_sThick)
+#define ui_sens (params->ui_sens)
 #define ui_sLines (params->ui_sLines)
 #define ui_sGap (params->ui_sGap)
 #define ui_sCore (params->ui_sCore)
@@ -154,7 +161,9 @@ __DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g 
 #define CO_AMBER 1
 #define CO_SOURCE 2
 #define CO_CUSTOM 3
+#define CO_LAYER 4
 #define ui_coat (params->ui_coat)
+#define ui_coatNm (params->ui_coatNm)
 #define ui_coatC g_uic(params->ui_coatC_r, params->ui_coatC_g, params->ui_coatC_b)
 #define ui_ghost (params->ui_ghost)
 #define ui_cghost (params->ui_cghost)
@@ -279,6 +288,7 @@ typedef struct
 {
     int W, H, space;
     float asp, hh, bx, by, mumps, kx, ky, k4, cyl, m00, m01, m10, m11, fill;
+    int real;                                               // 1: formulas fitted to traced lenses, see docs
 } ZLens;
 
 // Output position -> position in the source picture.
@@ -290,8 +300,17 @@ __DEVICE__ float2 z_map(ZLens L, float x, float y)
     x /= 1.0f + L.mumps * (1.0f - 1.5f * _fminf(xi * xi, 1.0f));  // squeeze varies over the field
     float r2 = (x * x + y * y) / (L.asp * L.asp + 1.0f);
     float r4 = r2 * r2;
-    x *= 1.0f + L.kx * r2 + L.k4 * r4;
-    y *= 1.0f + L.ky * r2 + L.k4 * r4;
+    if (L.real)                                             // both directions of the field count differently
+    {
+        const float q2 = 1.0f / (L.asp * L.asp + 1.0f), ax2 = x * x * q2, ay2 = y * y * q2;
+        x *= 1.0f + L.kx * (0.93f * ax2 + 0.374f * ay2 + 0.26f * ax2 * ax2 + 0.106f * ax2 * ay2 + 0.986f * ay2 * ay2) + L.k4 * r4;
+        y *= 1.0f + L.ky * (0.93f * ax2 + 0.263f * ay2 + 0.247f * ax2 * ax2 + 0.158f * ax2 * ay2 + 0.385f * ay2 * ay2) + L.k4 * r4;
+    }
+    else
+    {
+        x *= 1.0f + L.kx * r2 + L.k4 * r4;
+        y *= 1.0f + L.ky * r2 + L.k4 * r4;
+    }
     if (L.cyl > 0.001f)                                     // cylindrical projection in the squeezed axis
     {
         float th = _clampf(x * L.cyl, -1.3f, 1.3f);
@@ -351,6 +370,33 @@ __DEVICE__ float z_tail(float d, float rain, int ch)
     const float ripple = 1.0f + 0.65f * rain * _cosf(2.0f * G_PI * (2.6f * _sqrtf(d) - (float)ch / 3.0f)) * g_smooth(0.0f, 0.12f, d);
     return ripple / (1.0f + 6.0f * e + 30.0f * e * e);
 }
+// The streak of a traced front anamorphic (src/lens_lab): six reflections between pairs of cylinders. Each piece has its own
+// place and length and moves at its own rate, some against the lamp. mirrored: the line thrown back by the sensor.
+__DEVICE__ float z_pieces(float x, float lamp, float asp, float len, int mirrored)
+{
+    const float u = asp / 2.26f * len;
+    float s = 0.0f;
+    for (int k = 0; k < 6; k++)
+    {
+        float a, b, e;                                      // place as a part of the lamp's place, half length, brightness
+        if (!mirrored)
+        {
+            a = k == 0 ? 0.0f : (k == 1 ? -0.98f : (k == 2 ? -0.52f : (k == 3 ? 0.185f : (k == 4 ? -0.12f : -0.70f))));
+            b = k == 0 ? 4.1f : (k == 1 ? 0.40f : (k == 2 ? 2.10f : (k == 3 ? 0.58f : (k == 4 ? 0.55f : 1.46f))));
+            e = k == 0 ? 7.6f : (k == 1 ? 57.0f : (k == 2 ? 8.1f : (k == 3 ? 10.0f : (k == 4 ? 10.0f : 1.7f))));
+        }
+        else
+        {
+            if (k > 3) break;
+            a = k == 0 ? -1.25f : (k == 1 ? -0.53f : (k == 2 ? 0.60f : 0.45f));
+            b = k == 0 ? 1.45f : (k == 1 ? 1.55f : (k == 2 ? 1.30f : 1.00f));
+            e = k == 0 ? 22.0f : (k == 1 ? 16.0f : (k == 2 ? 15.0f : 1.0f));
+        }
+        const float d = _fabs(x - a * lamp) / (b * u);
+        s += e * (1.0f - g_smooth(0.55f, 1.2f, d)) * (0.8f + 0.4f * d * d);
+    }
+    return s / 40.0f;
+}
 // Reflections inside the lens: field scale, radius, strength of ghost g.
 // 0-3 come from round surfaces and mirror through the axis; 4-6 bounce between two
 // cylinders, which have power in one direction only, so they stay on the lamp's own row.
@@ -382,10 +428,17 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
     L.hh = 0.5f * (float)p_Height;
     L.asp = (float)p_Width / (float)p_Height;
     const float power = _fminf(1.0f / ui_focusM, 2.5f);      // dioptres of focus travel, 0 at infinity
-    const float by = 0.045f * ui_breath * power;
+    const int real = ui_char == LC_TRACED;
+    L.real = real;
+    const float by = real ? 0.061f * ui_breath * power / (1.0f + 0.04f * power) : 0.045f * ui_breath * power;
     L.by = 1.0f + by;                                       // the long (vertical) focal length breathes more
     L.bx = 1.0f + by / (S * S);
     L.mumps = 0.10f * ui_mumps * (S - 1.0f) * power;
+    if (real)                                               // the squeezed direction changes most, evenly over the field
+    {
+        L.bx = (1.0f + by) * (1.0f + 0.1765f * ui_mumps * (S - 1.0f) * power / (1.0f + 0.21f * power));
+        L.mumps = 0.0f;
+    }
     L.kx = 0.35f * ui_barX; L.ky = 0.35f * ui_barY; L.k4 = 0.25f * ui_bar4;
     L.cyl = 0.45f * ui_cyl;
     {   // cylinders turned against the sensor: squeeze along a tilted axis, then a straight desqueeze
@@ -457,9 +510,14 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
     // --- blur radii. The entrance pupil of a front anamorphic is S times narrower than tall,
     //     and the cylinders put the horizontal focus at a different distance (astigmatism).
     const float pupX = ui_group == GR_FRONT ? 1.0f / S : 1.0f;
-    const float Dr = D * G_BLUR + (D < 0.0f ? -1.0f : 1.0f) * 0.018f * ui_edge * field2 + 0.05f * ui_curv * (field2 + 0.5f * fx * fx * fy * fy);
+    const float sgD = D < 0.0f ? -1.0f : 1.0f;
+    // the lens's own errors arise on the sensor side of the cylinders: S times wider than tall
+    const float Es = sgD * 0.006f * ui_edge * (0.45f * fx * fx + 0.55f * fy * fy) * (1.0f + fx * fx * fy * fy);
+    const float Cs = 0.022f * ui_curv * (0.6f * fx * fx + 0.4f * fy * fy);
+    const float Dr = real ? D * G_BLUR + 0.4f * Es + Cs : D * G_BLUR + (D < 0.0f ? -1.0f : 1.0f) * 0.018f * ui_edge * field2 + 0.05f * ui_curv * (field2 + 0.5f * fx * fx * fy * fy);
     const float As = 0.012f * ui_astig * (0.25f + 0.75f * field2);
-    const float rx0 = Dr * pupX + As, ry0 = Dr;
+    const float rx0 = real ? D * G_BLUR * pupX + (ui_group == GR_FRONT ? S : 1.0f) * (Es + 1.2f * Cs) + As : Dr * pupX + As, ry0 = Dr;
+    const float ring = real ? ui_ring * sgD : ui_ring;       // the bright rim changes sides between background and foreground
     const float axial = 0.35f * ui_caA;
     const float big = _fmaxf(_fabs(rx0), _fabs(ry0)) * L.hh * (1.0f + 0.5f * axial);      // pixels
     const float latX = 0.006f * ui_caL * S, latY = 0.006f * ui_caL;                       // stronger along the squeeze
@@ -479,7 +537,7 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
         {
             float r = _sqrtf((fi + s1) / (float)N);
             const float th = 2.39996323f * fi + 2.0f * G_PI * s2;
-            w = _fmaxf(0.05f, 1.0f + ui_ring * (2.0f * r * r * r * r - 0.667f));          // spherical aberration
+            w = _fmaxf(0.05f, 1.0f + ring * (2.0f * r * r * r * r - 0.667f));          // spherical aberration
             if (ui_blades >= 3)
             {
                 const float seg = 2.0f * G_PI / (float)ui_blades;
@@ -487,8 +545,16 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
             }
             rr = r;
             px = r * _cosf(th); py = r * _sinf(th);
-            const float kx = px + 1.1f * ui_cat * fx, ky = py + 0.7f * ui_cat * fy;       // barrel clips the pupil off axis
-            if (kx * kx + ky * ky > 1.0f) w *= 0.02f;
+            if (real)                                       // cut from two sides, by the front and by the rear glass
+            {
+                const float kx = px + 0.55f * ui_cat * fx, ky = py + 0.75f * ui_cat * fy, jx = px - 0.55f * ui_cat * fx, jy = py - 0.75f * ui_cat * fy;
+                if (kx * kx + ky * ky > 1.0f || jx * jx + jy * jy > 1.0f) w *= 0.002f;
+            }
+            else
+            {
+                const float kx = px + 1.1f * ui_cat * fx, ky = py + 0.7f * ui_cat * fy;   // barrel clips the pupil off axis
+                if (kx * kx + ky * ky > 1.0f) w *= 0.02f;
+            }
         }
         float lam = 0.5f;
         float3 cw = g_f3(1.0f, 1.0f, 1.0f);
@@ -529,7 +595,19 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
     if (ui_coat == CO_AMBER) tint = g_f3(1.0f, 0.52f, 0.14f);
     if (ui_coat == CO_SOURCE) tint = g_f3(1.0f, 1.0f, 1.0f);
     if (ui_coat == CO_CUSTOM) tint = g_f3(ui_coatC.r, ui_coatC.g, ui_coatC.b);
+    if (ui_coat == CO_LAYER)                                // one quarter-wave layer of magnesium fluoride on glass of index 1.7, reflected twice
+    {
+        const float a = -0.1597f, b = -0.1039f;
+        const float cr = 2.0f * a * b * _cosf(G_PI * ui_coatNm / 610.0f), cg = 2.0f * a * b * _cosf(G_PI * ui_coatNm / 546.0f), cb = 2.0f * a * b * _cosf(G_PI * ui_coatNm / 465.0f);
+        const float rr = (a * a + b * b + cr) / (1.0f + a * a * b * b + cr), rg = (a * a + b * b + cg) / (1.0f + a * a * b * b + cg), rb = (a * a + b * b + cb) / (1.0f + a * a * b * b + cb);
+        const float top = _fmaxf(rr, _fmaxf(rg, rb));
+        tint = g_f3(rr * rr / (top * top), rg * rg / (top * top), rb * rb / (top * top));
+    }
     const float own = ui_coat == CO_SOURCE ? 1.0f : 0.15f;   // how much of the lamp's own colour survives the coating
+
+    // darker than this in the picture's own gamma: cannot flare, no need to look closer
+    const float enc = g_fromLin1(ui_thresh, ui_space);
+    const float dark = enc - 1.0e-4f * (1.0f + _fabs(enc));
 
     if (ui_streak > 0.0f)
     {
@@ -540,15 +618,16 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
         const float len = ui_sLen * (float)p_Width * 0.5f;
         const float thick = _fmaxf(0.7f, ui_sThick * (float)p_Height / 1080.0f);
         const float gap = ui_sGap * thick;
-        for (int ln = 0; ln < ui_sLines; ln++)              // line 0 passes through the lamp, the others lie above and below
+        const int lines = real ? (ui_sens > 0.0f ? 2 : 1) : ui_sLines;
+        for (int ln = 0; ln < lines; ln++)                  // line 0 passes through the lamp, the others lie above and below
         {
             const int T = ln == 0 ? T0 : (ql == 0 ? 60 : (ql == 3 ? 360 : 160));  // the faint side lines need fewer taps
             const int K = ln == 0 ? K0 : 1;
             const float step = (float)p_Width / (float)T;
             const float rowStep = _fmaxf(1.0f, thick / (float)K);
             const int side = (ln + 1) / 2;
-            const float lineAmp = ln == 0 ? 1.0f : 0.55f / (float)(side * side + (ln & 1));
-            const float my = mp.y + (ln == 0 ? 0.0f : ((ln & 1) ? -1.0f : 1.15f) * (float)side * gap);
+            const float lineAmp = real ? (ln == 0 ? 1.0f : ui_sens) : (ln == 0 ? 1.0f : 0.55f / (float)(side * side + (ln & 1)));
+            const float my = real ? (ln == 0 ? mp.y : (float)p_Height - 1.0f - mp.y) : mp.y + (ln == 0 ? 0.0f : ((ln & 1) ? -1.0f : 1.15f) * (float)side * gap);
             const int r0 = (int)_floorf(my / rowStep + 0.5f);
             float3 sum = g_f3(0.0f, 0.0f, 0.0f);
             float hot = 0.0f, rw = 0.0f;
@@ -564,18 +643,24 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
                 {
                     const float tx = (float)i * step + off;
                     const float3 raw = z_px(L, G_TEXARGS, (int)tx, (int)_floorf(row + 0.5f));
+                    if (raw.x < dark && raw.y < dark && raw.z < dark) continue;
                     const float3 b = z_bright(g_toLin(raw, ui_space), ui_thresh);
                     const float pk = z_peak(b);
                     if (pk <= 0.0f) continue;
                     const float d = _fabs(tx - mp.x) / len;
-                    if (ui_sRain > 0.0f)
+                    if (real)
+                    {
+                        const float w = 0.16f * wy * z_pieces(m.x, (tx + 0.5f - 0.5f * (float)p_Width) / L.hh, L.asp, 2.0f * ui_sLen, ln);
+                        sum = g_f3(sum.x + w * _mix(pk, b.x, own), sum.y + w * _mix(pk, b.y, own), sum.z + w * _mix(pk, b.z, own));
+                    }
+                    else if (ui_sRain > 0.0f)
                         sum = g_f3(sum.x + wy * z_tail(d, ui_sRain, 0) * _mix(pk, b.x, own), sum.y + wy * z_tail(d, ui_sRain, 1) * _mix(pk, b.y, own), sum.z + wy * z_tail(d, ui_sRain, 2) * _mix(pk, b.z, own));
                     else
                     {
                         const float w = wy / (1.0f + 6.0f * d + 30.0f * d * d);
                         sum = g_f3(sum.x + w * _mix(pk, b.x, own), sum.y + w * _mix(pk, b.y, own), sum.z + w * _mix(pk, b.z, own));
                     }
-                    if (ui_sCore > 0.0f) hot += wy * pk * _expf(-22.0f * d);
+                    if (ui_sCore > 0.0f && !(real && ln > 0)) hot += wy * pk * _expf(-22.0f * d);
                 }
             }
             const float amp = 2.4f * ui_streak * step / (rw * 0.12f * (float)p_Width);
@@ -594,7 +679,7 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
             // each reflection pair images the light mirrored through the axis at its own size;
             // the cylinders make every ghost an oval
             const float3 G = z_ghost(g);
-            const float kx = G.x, ky = g < 4 ? G.x : 1.0f, narrow = g < 4 ? S : 2.2f * S;
+            const float kx = G.x, ky = g < 4 ? G.x : 1.0f, narrow = g < 4 ? (real ? 1.0f / (0.9f * S) : S) : 2.2f * S;   // traced: round on the sensor, so wide after the desqueeze
             float3 sum = g_f3(0.0f, 0.0f, 0.0f);
             for (int i = 0; i < T; i++)
             {
@@ -602,7 +687,10 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
                 const float th = 2.39996323f * (float)i + 2.0f * G_PI * s2;
                 const float qx = kx * x + r * _cosf(th) / narrow, qy = ky * y + r * _sinf(th);
                 if (_fabs(qx) > L.asp || _fabs(qy) > 1.0f) continue;
-                sum = g_mad(sum, z_bright(z_fetch(L, G_TEXARGS, qx, qy, 0), ui_thresh), 1.0f);
+                const float2 gp = z_toPx(L, qx, qy);
+                const float3 raw = z_px(L, G_TEXARGS, (int)_floorf(gp.x + 0.5f), (int)_floorf(gp.y + 0.5f));
+                if (raw.x < dark && raw.y < dark && raw.z < dark) continue;
+                sum = g_mad(sum, z_bright(g_toLin(raw, L.space), ui_thresh), 1.0f);
             }
             flare = g_mad(flare, g_mul(sum, z_ghostColor(g, tint)), G.z * level / (float)T);
         }
@@ -617,7 +705,15 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
         const float lx = ui_lx * L.asp, ly = ui_ly, dx = x - lx, dy = y - ly;
         const float thick = _fmaxf(1.4f / (float)p_Height, 2.0f * ui_sThick / 1080.0f) * 1.6f;
         const float d = _fabs(dx) / (ui_sLen * L.asp * 1.8f);
-        for (int ln = 0; ln < ui_sLines; ln++)
+        if (real)
+            for (int q = 0; q < 2; q++)
+            {
+                const float o = (q ? y + ly : dy) / thick;
+                const float v = ui_lamp * ui_streak * (q ? ui_sens : 1.0f) * (_expf(-o * o) + 0.03f / (1.0f + 0.2f * o * o));
+                flare = g_mad(flare, st, v * z_pieces(x, lx, L.asp, 2.0f * ui_sLen, q));
+                if (q == 0) flare = g_mad(flare, lc, 0.6f * ui_sCore * v * _expf(-22.0f * d));
+            }
+        for (int ln = 0; ln < (real ? 0 : ui_sLines); ln++)
         {
             const int side = (ln + 1) / 2;
             const float lineAmp = ln == 0 ? 1.0f : 0.55f / (float)(side * side + (ln & 1));
@@ -631,7 +727,7 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
             const float level = g < 4 ? ui_ghost : ui_cghost;
             if (level <= 0.0f) continue;
             const float3 G = z_ghost(g);
-            const float gx = lx / G.x, gy = g < 4 ? ly / G.x : ly, rad = g < 4 ? G.y / _fabs(G.x) * 1.5f : G.y, narrow = g < 4 ? S : 2.2f * S;
+            const float gx = lx / G.x, gy = g < 4 ? ly / G.x : ly, rad = g < 4 ? G.y / _fabs(G.x) * 1.5f : G.y, narrow = g < 4 ? (real ? 1.0f / (0.9f * S) : S) : 2.2f * S;
             const float ox = (x - gx) * narrow / rad, oy = (y - gy) / rad;
             const float e = _sqrtf(ox * ox + oy * oy);
             const float disc = (1.0f - g_smooth(0.90f, 1.03f, e)) * (0.45f + 0.75f * e * e * e * e);
@@ -650,7 +746,8 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
             const float q = ((float)i + s3) / (float)T;
             const float r = 0.35f * q * q;
             const float th = 2.39996323f * (float)i + 2.0f * G_PI * s1;
-            sum = g_mad(sum, z_fetch(L, G_TEXARGS, m.x + r * _cosf(th) / S, m.y + r * _sinf(th), 0), 1.0f / (float)T);
+            const float gx = real ? r * _cosf(th) * S * 0.7f : r * _cosf(th) / S, gy = real ? r * _sinf(th) * 0.7f : r * _sinf(th);
+            sum = g_mad(sum, z_fetch(L, G_TEXARGS, m.x + gx, m.y + gy, 0), 1.0f / (float)T);
         }
         lin = g_mad(g_scl(lin, 1.0f - 0.4f * ui_glow), sum, 0.4f * ui_glow);
     }
@@ -664,7 +761,8 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
         flare = g_mad(flare, g_mul(sum, g_f3(_mix(1.0f, tint.x, 0.35f), _mix(1.0f, tint.y, 0.35f), _mix(1.0f, tint.z, 0.35f))), 0.25f * ui_veil);
     }
 
-    lin = g_scl(lin, 1.0f / (1.0f + ui_vig * (0.9f * fx * fx + 0.35f * fy * fy) * (1.0f + 0.5f * fx * fx)));
+    if (real) lin = g_scl(lin, 1.0f / (1.0f + ui_vig * (0.85f * fx * fx + 0.65f * fy * fy) * (1.0f + 0.55f * fx * fx)));
+    else lin = g_scl(lin, 1.0f / (1.0f + ui_vig * (0.9f * fx * fx + 0.35f * fy * fy) * (1.0f + 0.5f * fx * fx)));
     if (ui_view == VW_FLARE) lin = flare;
     else lin = g_mad(lin, flare, 1.0f);
 
@@ -689,22 +787,27 @@ __KERNEL__ void ZolaqKernel(__CONSTANTREF__ ZolaqParams *params, __TEXTURE2D__ p
 ]==]
 
 PRESETS = {
-    { name = "Anamorphic 2x", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Clean 1.5x", values = { squeeze = 1.5, group = 0, focusM = 3.0, barX = 0.1, barY = 0.04, bar4 = 0.0, cyl = 0.0, mumps = 0.0, breath = 0.25, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.05, edge = 0.12, curv = 0.0, cat = 0.25, ring = 0.0, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.05, caA = 0.08, thresh = 0.6, streak = 0.2, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.1, cghost = 0.0, glow = 0.0, veil = 0.0, vig = 0.1, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Vintage Blue", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.5, barY = 0.2, bar4 = -0.15, cyl = 0.0, mumps = 0.8, breath = 1.0, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.35, edge = 0.7, curv = 0.0, cat = 0.6, ring = 0.45, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.4, caA = 0.45, thresh = 0.6, streak = 0.9, sLen = 0.6, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.8, cghost = 0.0, glow = 0.3, veil = 0.35, vig = 0.45, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Vintage Amber", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.4, barY = 0.15, bar4 = 0.0, cyl = 0.0, mumps = 0.6, breath = 0.9, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.3, edge = 0.6, curv = 0.0, cat = 0.5, ring = 0.3, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.3, caA = 0.35, thresh = 0.6, streak = 0.8, sLen = 0.5, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 1, ghost = 0.7, cghost = 0.0, glow = 0.35, veil = 0.4, vig = 0.4, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Night Streak", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.45, streak = 1.8, sLen = 1.0, sThick = 1.4, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 1.2, cghost = 0.0, glow = 0.2, veil = 0.15, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Wide Barrel", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.8, barY = 0.35, bar4 = 0.1, cyl = 0.6, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.5, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.3, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.4, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Oval Bokeh Portrait", values = { squeeze = 2.0, group = 0, focusM = 1.5, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.45, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.7, ring = 0.35, onion = 0.0, fringe = 0.0, blades = 0, boost = 1.2, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.35, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.25312500000000004, LampPos = { 0.8, 0.75 } } },
-    { name = "Full Defocus", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.6, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.6, ring = 0.3, onion = 0.0, fringe = 0.0, blades = 0, boost = 1.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.3, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Close Focus Mumps", values = { squeeze = 2.0, group = 0, focusM = 0.7, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 1.4, breath = 1.2, rot = 0.0, fill = 1, defocus = 0.3, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.5, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.30937500000000007, LampPos = { 0.8, 0.75 } } },
-    { name = "Rear Zoom", values = { squeeze = 2.0, group = 1, focusM = 3.0, barX = 0.1, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.1, breath = 0.2, rot = 0.0, fill = 1, defocus = 0.35, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.2, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.12, sLen = 0.15, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.4, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.3375, LampPos = { 0.8, 0.75 } } },
-    { name = "Depth From Alpha", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.5, mode = 2, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.6, ring = 0.3, onion = 0.0, fringe = 0.0, blades = 0, boost = 1.0, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Rainbow Streak", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.5, streak = 1.1, sLen = 0.9, sThick = 1.6, sLines = 3, sGap = 5.0, sCore = 0.7, sRain = 0.9, coat = 2, ghost = 0.7, cghost = 0.8, glow = 0.2, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Headlight Lines", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.5, streak = 1.2, sLen = 0.8, sThick = 0.9, sLines = 7, sGap = 7.0, sCore = 0.6, sRain = 0.0, coat = 0, ghost = 0.5, cghost = 1.6, glow = 0.25, veil = 0.2, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
-    { name = "Off Frame Lamp", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.8, sLen = 0.8, sThick = 1.0, sLines = 3, sGap = 5.0, sCore = 0.4, sRain = 0.25, coat = 0, ghost = 1.6, cghost = 1.0, glow = 0.25, veil = 0.5, vig = 0.35, lamp = 1.6, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 1.06, 0.775 } } },
-    { name = "Curved Field", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.45, barY = 0.15, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.3, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.4, edge = 0.6, curv = 0.9, cat = 0.9, ring = 0.5, onion = 0.0, fringe = 0.5, blades = 0, boost = 1.3, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.4, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.196875, LampPos = { 0.8, 0.75 } } },
-    { name = "Textured Ovals", values = { squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.75, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.5, ring = 0.45, onion = 0.8, fringe = 0.7, blades = 0, boost = 1.6, caL = 0.15, caA = 0.35, thresh = 0.5, streak = 0.35, sLen = 0.35, sThick = 1.0, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Anamorphic 2x", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Clean 1.5x", values = { char = 0, squeeze = 1.5, group = 0, focusM = 3.0, barX = 0.1, barY = 0.04, bar4 = 0.0, cyl = 0.0, mumps = 0.0, breath = 0.25, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.05, edge = 0.12, curv = 0.0, cat = 0.25, ring = 0.0, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.05, caA = 0.08, thresh = 0.6, streak = 0.2, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.1, cghost = 0.0, glow = 0.0, veil = 0.0, vig = 0.1, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Vintage Blue", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.5, barY = 0.2, bar4 = -0.15, cyl = 0.0, mumps = 0.8, breath = 1.0, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.35, edge = 0.7, curv = 0.0, cat = 0.6, ring = 0.45, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.4, caA = 0.45, thresh = 0.6, streak = 0.9, sLen = 0.6, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.8, cghost = 0.0, glow = 0.3, veil = 0.35, vig = 0.45, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Vintage Amber", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.4, barY = 0.15, bar4 = 0.0, cyl = 0.0, mumps = 0.6, breath = 0.9, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.3, edge = 0.6, curv = 0.0, cat = 0.5, ring = 0.3, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.3, caA = 0.35, thresh = 0.6, streak = 0.8, sLen = 0.5, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 1, coatNm = 620.0, ghost = 0.7, cghost = 0.0, glow = 0.35, veil = 0.4, vig = 0.4, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Night Streak", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.45, streak = 1.8, sLen = 1.0, sThick = 1.4, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 1.2, cghost = 0.0, glow = 0.2, veil = 0.15, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Wide Barrel", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.8, barY = 0.35, bar4 = 0.1, cyl = 0.6, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.5, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.3, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.4, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Oval Bokeh Portrait", values = { char = 0, squeeze = 2.0, group = 0, focusM = 1.5, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.45, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.7, ring = 0.35, onion = 0.0, fringe = 0.0, blades = 0, boost = 1.2, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.35, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.25312500000000004, LampPos = { 0.8, 0.75 } } },
+    { name = "Full Defocus", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.6, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.6, ring = 0.3, onion = 0.0, fringe = 0.0, blades = 0, boost = 1.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.3, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Close Focus Mumps", values = { char = 0, squeeze = 2.0, group = 0, focusM = 0.7, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 1.4, breath = 1.2, rot = 0.0, fill = 1, defocus = 0.3, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.5, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.30937500000000007, LampPos = { 0.8, 0.75 } } },
+    { name = "Rear Zoom", values = { char = 0, squeeze = 2.0, group = 1, focusM = 3.0, barX = 0.1, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.1, breath = 0.2, rot = 0.0, fill = 1, defocus = 0.35, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.2, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.12, sLen = 0.15, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.4, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.55 }, FocusSize = 0.3375, LampPos = { 0.8, 0.75 } } },
+    { name = "Depth From Alpha", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.5, mode = 2, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.6, ring = 0.3, onion = 0.0, fringe = 0.0, blades = 0, boost = 1.0, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.5, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Rainbow Streak", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.5, streak = 1.1, sLen = 0.9, sThick = 1.6, sens = 0.35, sLines = 3, sGap = 5.0, sCore = 0.7, sRain = 0.9, coat = 2, coatNm = 620.0, ghost = 0.7, cghost = 0.8, glow = 0.2, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Headlight Lines", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.5, streak = 1.2, sLen = 0.8, sThick = 0.9, sens = 0.35, sLines = 7, sGap = 7.0, sCore = 0.6, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.5, cghost = 1.6, glow = 0.25, veil = 0.2, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Off Frame Lamp", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.4, ring = 0.2, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.8, sLen = 0.8, sThick = 1.0, sens = 0.35, sLines = 3, sGap = 5.0, sCore = 0.4, sRain = 0.25, coat = 0, coatNm = 620.0, ghost = 1.6, cghost = 1.0, glow = 0.25, veil = 0.5, vig = 0.35, lamp = 1.6, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 1.06, 0.775 } } },
+    { name = "Curved Field", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.45, barY = 0.15, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.3, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.4, edge = 0.6, curv = 0.9, cat = 0.9, ring = 0.5, onion = 0.0, fringe = 0.5, blades = 0, boost = 1.3, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.4, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.196875, LampPos = { 0.8, 0.75 } } },
+    { name = "Textured Ovals", values = { char = 0, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.25, barY = 0.1, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.75, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.35, curv = 0.0, cat = 0.5, ring = 0.45, onion = 0.8, fringe = 0.7, blades = 0, boost = 1.6, caL = 0.15, caA = 0.35, thresh = 0.5, streak = 0.35, sLen = 0.35, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 0, coatNm = 620.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Traced Night", values = { char = 1, squeeze = 2.0, group = 0, focusM = 5.0, barX = 0.27, barY = 0.17, bar4 = 0.0, cyl = 0.0, mumps = 1.0, breath = 1.0, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.4, curv = 0.25, cat = 0.6, ring = -0.45, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.55, streak = 1.1, sLen = 0.5, sThick = 1.0, sens = 0.35, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 4, coatNm = 690.0, ghost = 0.6, cghost = 0.5, glow = 0.2, veil = 0.2, vig = 0.4, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Traced Close Up", values = { char = 1, squeeze = 2.0, group = 0, focusM = 1.2, barX = 0.27, barY = 0.17, bar4 = 0.0, cyl = 0.0, mumps = 1.0, breath = 1.0, rot = 0.0, fill = 1, defocus = 0.45, mode = 1, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.6, curv = 0.35, cat = 0.7, ring = -0.45, onion = 0.0, fringe = 0.3, blades = 0, boost = 1.2, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.4, sLen = 0.35, sThick = 1.0, sens = 0.2, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 4, coatNm = 690.0, ghost = 0.3, cghost = 0.0, glow = 0.1, veil = 0.1, vig = 0.4, lamp = 0.0, FocusCenter = { 0.5, 0.575 }, FocusSize = 0.25312500000000004, LampPos = { 0.8, 0.75 } } },
+    { name = "Traced Clean Modern", values = { char = 1, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.36, barY = 0.3, bar4 = 0.0, cyl = 0.0, mumps = 0.0, breath = 0.0, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.05, edge = 0.15, curv = 0.1, cat = 0.5, ring = -0.25, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.05, caA = 0.1, thresh = 0.6, streak = 0.2, sLen = 0.4, sThick = 1.0, sens = 0.12, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 4, coatNm = 550.0, ghost = 0.15, cghost = 0.0, glow = 0.0, veil = 0.0, vig = 0.25, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
+    { name = "Traced Against Light", values = { char = 1, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.27, barY = 0.17, bar4 = 0.0, cyl = 0.0, mumps = 0.3, breath = 0.5, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.4, curv = 0.25, cat = 0.6, ring = -0.45, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 0.8, sLen = 0.5, sThick = 1.0, sens = 0.5, sLines = 1, sGap = 5.0, sCore = 0.3, sRain = 0.0, coat = 4, coatNm = 660.0, ghost = 1.6, cghost = 0.8, glow = 0.3, veil = 0.6, vig = 0.4, lamp = 1.4, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.875, 0.725 } } },
+    { name = "Traced Uncoated", values = { char = 1, squeeze = 2.0, group = 0, focusM = 3.0, barX = 0.27, barY = 0.17, bar4 = 0.0, cyl = 0.0, mumps = 1.0, breath = 1.0, rot = 0.0, fill = 1, defocus = 0.0, mode = 0, ff = 0.6, dFocus = 0.5, dRange = 0.5, dInv = 1, astig = 0.15, edge = 0.7, curv = 0.4, cat = 0.7, ring = -0.5, onion = 0.0, fringe = 0.0, blades = 0, boost = 0.5, caL = 0.15, caA = 0.2, thresh = 0.6, streak = 1.2, sLen = 0.6, sThick = 1.2, sens = 0.5, sLines = 1, sGap = 5.0, sCore = 0.0, sRain = 0.0, coat = 2, coatNm = 620.0, ghost = 1.3, cghost = 1.0, glow = 0.25, veil = 0.4, vig = 0.5, lamp = 0.0, FocusCenter = { 0.5, 0.5 }, FocusSize = 0.28125, LampPos = { 0.8, 0.75 } } },
 }
 
 I = {}
@@ -721,17 +824,19 @@ VISIBILITY = {
     { "dRange", function(n, x, t) return n"mode" == 2 end },
     { "dInv", function(n, x, t) return n"mode" == 2 end },
     { "coatC", function(n, x, t) return n"coat" == 3 end },
+    { "coatNm", function(n, x, t) return n"coat" == 4 end },
+    { "sens", function(n, x, t) return n"char" == 1 and x"streak" > 0 end },
     { "sLen", function(n, x, t) return x"streak" > 0 end },
     { "sThick", function(n, x, t) return x"streak" > 0 end },
     { "coat", function(n, x, t) return x"streak" > 0 end },
-    { "sLines", function(n, x, t) return x"streak" > 0 end },
     { "sCore", function(n, x, t) return x"streak" > 0 end },
-    { "sRain", function(n, x, t) return x"streak" > 0 end },
-    { "sGap", function(n, x, t) return x"streak" > 0 and n"sLines" > 1 end },
+    { "sLines", function(n, x, t) return x"streak" > 0 and n"char" == 0 end },
+    { "sRain", function(n, x, t) return x"streak" > 0 and n"char" == 0 end },
+    { "sGap", function(n, x, t) return x"streak" > 0 and n"sLines" > 1 and n"char" == 0 end },
     { "LampPos", function(n, x, t) return x"lamp" > 0 end },
     { "lampC", function(n, x, t) return x"lamp" > 0 end },
 }
-VIS_SOURCE_NAMES = { "coat", "lamp", "mode", "sLines", "streak" }
+VIS_SOURCE_NAMES = { "char", "coat", "lamp", "mode", "sLines", "streak" }
 
 local function vis_targets(name)
     if I[name] then return { I[name] } end
@@ -792,7 +897,10 @@ function SurpriseMe(time)
         streak = rnd(0.2, 1.5),
         sLen = rnd(0.2, 0.9),
         sThick = rnd(0.6, 2.0),
-        coat = pick{0, 0, 1, 2},
+        char = chance(0.4) and 1 or 0,
+        coat = pick{0, 0, 1, 2, 4, 4},
+        coatNm = rnd(450, 700),
+        sens = rnd(0.1, 0.6),
         ghost = rnd(0, 1.2),
         glow = rnd(0, 0.4),
         veil = rnd(0, 0.4),
@@ -822,7 +930,7 @@ function ResetPlacement(time)
 end
 
 function Create()
-    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#ffb454\"><b>ZOLAQ</b></font><br><font color=\"#9aa4ad\">anamorphic lens &middot; v4.0</font></center>", "PresetLabel", {
+    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#ffb454\"><b>ZOLAQ</b></font><br><font color=\"#9aa4ad\">anamorphic lens &middot; v5.0</font></center>", "PresetLabel", {
         LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
     })
     I.Preset = self:AddInput("Look", "Preset", { INPS_StatusText = "Hazır lens xarakteri. Seçib Load Look düyməsini basın.",
@@ -844,6 +952,11 @@ function Create()
         { CCS_AddString = "Off Frame Lamp", },
         { CCS_AddString = "Curved Field", },
         { CCS_AddString = "Textured Ovals", },
+        { CCS_AddString = "Traced Night", },
+        { CCS_AddString = "Traced Close Up", },
+        { CCS_AddString = "Traced Clean Modern", },
+        { CCS_AddString = "Traced Against Light", },
+        { CCS_AddString = "Traced Uncoated", },
     })
     I.Load = self:AddInput("Load Look", "Load", { INPS_StatusText = "Seçilmiş xarakteri bütün parametrlərə yükləyir.",
         LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
@@ -861,6 +974,12 @@ function Create()
         LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
     })
     self:BeginControlNest("Anamorphic", "AnamorphicNest", true)
+    I.char = self:AddInput("Lens Model", "char", { INPS_StatusText = "Original: köhnə model. Traced Lens: patentdəki şüşələrdən şüa-şüa hesablanmış lens.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Original", MBTNCD_ButtonWidth = 0.5, },
+        { MBTNC_AddButton = "Traced Lens", MBTNCD_ButtonWidth = 0.5, },
+    })
     I.squeeze = self:AddInput("Squeeze Ratio", "squeeze", { INPS_StatusText = "Sıxılma əmsalı: 1.33, 1.5, 1.8 və ya 2.0.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 2.0, INP_MinScale = 1.0, INP_MaxScale = 2.0,
@@ -1053,6 +1172,11 @@ function Create()
         INP_Default = 1.0, INP_MinScale = 0.1, INP_MaxScale = 4.0,
         INP_MinAllowed = 0.1, INP_MaxAllowed = 4.0,
     })
+    I.sens = self:AddInput("Sensor Reflection", "sens", { INPS_StatusText = "Sensordan qayıdan işıq kadrın əks hündürlüyündə ikinci streak verir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
     I.sLines = self:AddInput("Streak Lines", "sLines", { INPS_StatusText = "Neçə paralel streak xətti olsun: 1-dən 7-yə qədər.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
         INP_Default = 1, INP_MinScale = 1.0, INP_MaxScale = 7.0,
@@ -1076,10 +1200,16 @@ function Create()
     I.coat = self:AddInput("Coating", "coat", { INPS_StatusText = "Streak-in rəngi: lens örtüyü.", INP_DoNotifyChanged = true,
         LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
         INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
-        { MBTNC_AddButton = "Blue", MBTNCD_ButtonWidth = 0.25, },
-        { MBTNC_AddButton = "Amber", MBTNCD_ButtonWidth = 0.25, },
-        { MBTNC_AddButton = "Source", MBTNCD_ButtonWidth = 0.25, },
-        { MBTNC_AddButton = "Custom", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Blue", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Amber", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Source", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Custom", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Layer", MBTNCD_ButtonWidth = 0.2, },
+    })
+    I.coatNm = self:AddInput("Coating Layer nm", "coatNm", { INPS_StatusText = "Örtüyün hesablandığı dalğa: 450-500 narıncı, 550 bənövşəyi, 600-700 mavi streak.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 620.0, INP_MinScale = 400.0, INP_MaxScale = 750.0,
+        INP_MinAllowed = 400.0, INP_MaxAllowed = 750.0,
     })
     I.coatC_r = self:AddInput("Red", "coatCRed", { INPS_StatusText = "Öz streak rənginiz.",
         ICS_Name = "Custom Coating Color", CLRC_ShowWheel = false, LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
@@ -1261,6 +1391,7 @@ function Process(req)
     p.imgW = W
     p.imgH = H
     p.frame = math.floor(req.Time + 0.5)
+    p.ui_char = math.floor(I.char:GetValue(req).Value + 0.5)
     p.ui_squeeze = I.squeeze:GetValue(req).Value
     p.ui_group = math.floor(I.group:GetValue(req).Value + 0.5)
     p.ui_focusM = I.focusM:GetValue(req).Value
@@ -1293,11 +1424,13 @@ function Process(req)
     p.ui_streak = I.streak:GetValue(req).Value
     p.ui_sLen = I.sLen:GetValue(req).Value
     p.ui_sThick = I.sThick:GetValue(req).Value
+    p.ui_sens = I.sens:GetValue(req).Value
     p.ui_sLines = math.floor(I.sLines:GetValue(req).Value + 0.5)
     p.ui_sGap = I.sGap:GetValue(req).Value
     p.ui_sCore = I.sCore:GetValue(req).Value
     p.ui_sRain = I.sRain:GetValue(req).Value
     p.ui_coat = math.floor(I.coat:GetValue(req).Value + 0.5)
+    p.ui_coatNm = I.coatNm:GetValue(req).Value
     p.ui_coatC_r = I.coatC_r:GetValue(req).Value
     p.ui_coatC_g = I.coatC_g:GetValue(req).Value
     p.ui_coatC_b = I.coatC_b:GetValue(req).Value

@@ -38,6 +38,10 @@ DEFINE_UI_PARAMS(ui_amb, Ambient Haze Light, DCTLUI_SLIDER_FLOAT, @@amb@@, 0.0, 
 DEFINE_UI_PARAMS(ui_ambM, Ambient From Scene, DCTLUI_SLIDER_FLOAT, @@ambM@@, 0.0, 1.0, 0.01)
 DEFINE_UI_PARAMS(ui_fogC, Haze Color, DCTLUI_COLOR_PICKER, @@fogC@@)
 DEFINE_UI_PARAMS(ui_rayl, Blue Scatter, DCTLUI_SLIDER_FLOAT, @@rayl@@, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_air, Air Model, DCTLUI_COMBO_BOX, @@air@@, { AR_ORIGINAL, AR_REAL }, { Original, Real Droplets })
+DEFINE_UI_PARAMS(ui_dsz, Particle Size um, DCTLUI_SLIDER_FLOAT, @@dsz@@, 0.3, 50.0, 0.1)
+DEFINE_UI_PARAMS(ui_vis, Visibility m, DCTLUI_SLIDER_FLOAT, @@vis@@, 5.0, 3000.0, 1.0)
+DEFINE_UI_PARAMS(ui_ms, Multiple Scatter, DCTLUI_SLIDER_FLOAT, @@ms@@, 0.0, 1.0, 0.01)
 DEFINE_UI_PARAMS(ui_hgt, Layer Height m, DCTLUI_SLIDER_FLOAT, @@hgt@@, 0.1, 50.0, 0.1)
 DEFINE_UI_PARAMS(ui_nAmt, Smoke Contrast, DCTLUI_SLIDER_FLOAT, @@nAmt@@, 0.0, 1.0, 0.01)
 DEFINE_UI_PARAMS(ui_nSize, Smoke Size m, DCTLUI_SLIDER_FLOAT, @@nSize@@, 0.1, 10.0, 0.05)
@@ -102,6 +106,13 @@ __DEVICE__ float a_atan2(float y, float x)
     return y < 0.0f ? -r : r;
 }
 
+__DEVICE__ float a_corner(unsigned int h)                   // the second half of g_rand
+{
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
 // Smooth three-dimensional noise, 0..1.
 __DEVICE__ float a_noise(float3 p, int seed)
 {
@@ -110,9 +121,11 @@ __DEVICE__ float a_noise(float3 p, int seed)
     x = x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
     y = y * y * y * (y * (y * 6.0f - 15.0f) + 10.0f);
     z = z * z * z * (z * (z * 6.0f - 15.0f) + 10.0f);
-    const int ix = (int)fx, iy = (int)fy, iz = (int)fz;
-    const float a = _mix(_mix(g_rand(ix, iy, iz, seed), g_rand(ix + 1, iy, iz, seed), x), _mix(g_rand(ix, iy + 1, iz, seed), g_rand(ix + 1, iy + 1, iz, seed), x), y);
-    const float b = _mix(_mix(g_rand(ix, iy, iz + 1, seed), g_rand(ix + 1, iy, iz + 1, seed), x), _mix(g_rand(ix, iy + 1, iz + 1, seed), g_rand(ix + 1, iy + 1, iz + 1, seed), x), y);
+    // g_rand at the eight corners, with the parts of the hash they share worked out once
+    const unsigned int x0 = (unsigned int)(int)fx * 1597334677u, y0 = (unsigned int)(int)fy * 3812015801u, z0 = (unsigned int)(int)fz * 2798796415u ^ (unsigned int)seed * 1979697957u;
+    const unsigned int x1 = x0 + 1597334677u, y1 = y0 + 3812015801u, z1 = ((unsigned int)(int)fz + 1u) * 2798796415u ^ (unsigned int)seed * 1979697957u;
+    const float a = _mix(_mix(a_corner(x0 ^ y0 ^ z0), a_corner(x1 ^ y0 ^ z0), x), _mix(a_corner(x0 ^ y1 ^ z0), a_corner(x1 ^ y1 ^ z0), x), y);
+    const float b = _mix(_mix(a_corner(x0 ^ y0 ^ z1), a_corner(x1 ^ y0 ^ z1), x), _mix(a_corner(x0 ^ y1 ^ z1), a_corner(x1 ^ y1 ^ z1), x), y);
     return _mix(a, b, z);
 }
 
@@ -129,6 +142,7 @@ typedef struct
     float gs, gc, gScale, gSoft, gMove, gStep;   // gStep: width one march step sweeps across the openings
     float g, camH, hgt, nAmt, nSize, wind, turb, optA, drop, power;
     float3 sigma;                       // extinction per metre for red, green, blue
+    int real; float pg, pd, pa, pw;     // real droplets: narrow peak, wide lobe, its shape, its share
 } AScene;
 
 __DEVICE__ float3 a_ray(AScene S, float x, float y) { return make_float3(x * S.k, y * S.k, 1.0f); }
@@ -168,6 +182,33 @@ __DEVICE__ float a_phase(float c, float g)
     return p / (1.0f + 0.10f * p);                          // the peak right at the light is held to what a sensor keeps
 }
 
+// Real droplets. Henyey-Greenstein peak blended with Draine's lobe (Jendersie & d'Eon 2023), parameters fitted by
+// src/air_lab to Mie scattering of water droplets with a log-normal spread of 0.25, for 12 mean sizes.
+__DEVICE__ float a_drop(AScene S, float c, float k)          // k below 1: rounder, for light scattered again and again
+{
+    const float g = S.pg * k, d = S.pd * k, a = S.pa * k;
+    return (1.0f - S.pw) * a_hg(c, g) + S.pw * a_hg(c, d) * (1.0f + a * c * c) / (1.0f + a * (1.0f + 2.0f * d * d) / 3.0f);
+}
+__DEVICE__ AScene a_air(AScene S, float um, float metres, float source)
+{
+    const float D[12] = {0.3000f, 0.5000f, 0.8000f, 1.2000f, 1.8000f, 2.6000f, 3.6000f, 5.0000f, 8.0000f, 14.0000f, 25.0000f, 50.0000f};
+    const float G[12] = {0.6852f, 0.7849f, 0.8563f, 0.8803f, 0.9199f, 0.9410f, 0.9596f, 0.9719f, 0.9809f, 0.9881f, 0.9926f, 0.9952f};
+    const float E[12] = {0.6719f, 0.7330f, 0.6680f, 0.4621f, 0.4052f, 0.4069f, 0.4813f, 0.5142f, 0.5468f, 0.5750f, 0.6045f, 0.6312f};
+    const float A[12] = {10.3229f, 12.6211f, 11.2635f, 9.2927f, 7.7285f, 10.2776f, 12.0619f, 13.6819f, 17.8152f, 20.4206f, 24.3883f, 28.0136f};
+    const float W[12] = {0.2288f, 0.4902f, 0.3972f, 0.3296f, 0.4503f, 0.3817f, 0.4221f, 0.4509f, 0.4656f, 0.4797f, 0.4917f, 0.5012f};
+    const float R[12] = {0.7441f, 0.8221f, 0.9347f, 1.0809f, 1.0547f, 0.9881f, 1.0284f, 1.0074f, 1.0074f, 1.0057f, 0.9995f, 0.9994f};     // extinction of red and blue against green
+    const float B[12] = {1.4258f, 1.2399f, 1.0208f, 0.8704f, 0.9910f, 0.9903f, 0.9929f, 0.9917f, 0.9936f, 0.9943f, 0.9967f, 0.9968f};
+    int i = 0;
+    while (i < 10 && um > D[i + 1]) i++;
+    const float t = _clampf(_logf(um / D[i]) / _logf(D[i + 1] / D[i]), 0.0f, 1.0f);
+    const float g = _mix(G[i], G[i + 1], t);
+    const float q = ((1.0f - g) * (1.0f - g) + source * source) / g;     // the light is a disc, not a point: the peak is no sharper than it
+    S.pg = 1.0f + 0.5f * q - _sqrtf(q + 0.25f * q * q);
+    S.pd = _mix(E[i], E[i + 1], t); S.pa = _mix(A[i], A[i + 1], t); S.pw = _mix(W[i], W[i + 1], t);
+    const float s = 3.912f / metres;                        // Koschmieder: contrast falls to 2 percent at the visibility
+    S.sigma = make_float3(s * _mix(R[i], R[i + 1], t), s, s * _mix(B[i], B[i + 1], t));
+    return S;
+}
 // Bright rings that real skies show at fixed angles from the sun, by colour channel.
 // c: cosine of the angle to the sun (for the rainbow, to the point opposite the sun).
 __DEVICE__ float3 a_optics(AScene S, float c)
@@ -258,13 +299,13 @@ __DEVICE__ float a_open(AScene S, float u, float v, float w)
 }
 
 // Light arriving at p, without its colour: opening, beam edge and distance.
-typedef struct { float3 L; float vis, path; } ALit;         // L: direction to the light, path: way through the haze
+typedef struct { float3 L; float vis, path, open; } ALit;   // L: direction to the light, path: way through the haze, open: light without the pattern
 __DEVICE__ ALit a_light(AScene S, float3 p)
 {
     ALit r;
     if (S.type == LT_SUN)
     {
-        r.L = S.sun; r.path = 0.0f; r.vis = 1.0f;
+        r.L = S.sun; r.path = 0.0f; r.vis = 1.0f; r.open = S.gobo == GB_NONE ? 1.0f : 0.4f;
         if (S.gobo == GB_NONE) return r;
         const float u = a_dot(p, S.right), v = a_dot(p, S.over);
         r.vis = a_open(S, u / S.gScale, v / S.gScale, _fmaxf(S.gSoft * 0.25f, S.gStep));
@@ -274,6 +315,7 @@ __DEVICE__ ALit a_light(AScene S, float3 p)
     const float d2 = _fmaxf(a_dot(q, q), 1.0e-4f), d = _sqrtf(d2);
     r.L = a_scl(q, -1.0f / d); r.path = d; r.vis = 0.0f;
     float i = S.power / (d2 + 0.01f);
+    r.open = i * (S.type == LT_BEAM ? 0.5f * (1.0f - S.cosOut) : (S.gobo == GB_NONE ? 1.0f : 0.3f));
     const float c = a_dot(q, S.fwd) / d;
     if (S.type == LT_BEAM)
     {
@@ -315,12 +357,23 @@ __DEVICE__ float3 a_kelvin(float k)                         // light colour with
     return make_float3(_powf(_clampf(r, 0.0f, 1.0f), 2.2f), _powf(_clampf(g, 0.0f, 1.0f), 2.2f), _powf(_clampf(b, 0.0f, 1.0f), 2.2f));
 }
 
-__DEVICE__ float3 a_px(AScene S, G_TEXPARAMS, float x, float y)     // linear light, nearest pixel, frame units
+__DEVICE__ float3 a_raw(AScene S, G_TEXPARAMS, float x, float y)    // nearest pixel as it is stored, frame units
 {
     const int ix = max(0, min((int)_floorf(0.5f * (float)S.W + x * S.hh), S.W - 1));
     const int iy = max(0, min((int)_floorf(0.5f * (float)S.H - y * S.hh), S.H - 1));
-    const float3 c = g_toLin(G_PIX(ix, iy, S.H), S.space);
+    return G_PIX(ix, iy, S.H);
+}
+__DEVICE__ float3 a_lin(AScene S, float3 raw)                       // linear light
+{
+    const float3 c = g_toLin(raw, S.space);
     return make_float3(_fmaxf(c.x, 0.0f), _fmaxf(c.y, 0.0f), _fmaxf(c.z, 0.0f));
+}
+__DEVICE__ float3 a_px(AScene S, G_TEXPARAMS, float x, float y) { return a_lin(S, a_raw(S, G_TEXARGS, x, y)); }
+// Stored value that is safely below the light level th: pixels under it add nothing and need no conversion.
+__DEVICE__ float a_dark(float th, int space)
+{
+    const float e = g_fromLin1(th, space);
+    return e - 1.0e-4f * (1.0f + _fabs(e));
 }
 
 // Distance along the ray (in units of the ray's z) to whatever the camera filmed there.
@@ -366,6 +419,9 @@ __DEVICE__ float a_sceneDepth(AScene S, G_TEXPARAMS, float x, float y)
         const float s = 0.22f * ui_dens * ui_dens;
         S.sigma = make_float3(s * _mix(1.0f, 0.62f, ui_rayl), s, s * _mix(1.0f, 1.75f, ui_rayl));
     }
+    S.real = ui_air == AR_REAL;
+    if (S.real) S = a_air(S, ui_dsz, ui_vis, S.type == LT_SUN ? 0.03f : 0.06f);
+    const float dens = S.real ? 1.0f : ui_dens;
 
     const float x = ((float)p_X + 0.5f - 0.5f * (float)p_Width) / S.hh;
     const float y = (0.5f * (float)p_Height - (float)p_Y - 0.5f) / S.hh;
@@ -432,9 +488,10 @@ __DEVICE__ float a_sceneDepth(AScene S, G_TEXPARAMS, float x, float y)
     // --- march: light scattered towards the camera from every step of the ray
     const float3 amb = a_scl(make_float3(_mix(0.18f, avg.x, ui_ambM), _mix(0.18f, avg.y, ui_ambM), _mix(0.18f, avg.z, ui_ambM)), ui_amb);
     float3 scat = make_float3(0.0f, 0.0f, 0.0f), tr = make_float3(1.0f, 1.0f, 1.0f);
-    if (ui_dens > 0.0f)
+    if (dens > 0.0f)
     {
-        const int simple = S.nAmt <= 0.0f && S.gobo == GB_NONE;
+        float3 again = make_float3(0.0f, 0.0f, 0.0f);        // light that was scattered more than once
+        const int simple = S.nAmt <= 0.0f && S.gobo == GB_NONE && !S.real;
         const int fine = S.gobo != GB_NONE && S.type == LT_SUN;  // thin shafts crossing the view need closer steps
         const int N = ql == 0 ? (fine ? 32 : 16) : (ql == 1 ? (simple ? 24 : (fine ? 128 : 48)) : (ql == 2 ? (fine ? 192 : 96) : (fine ? 320 : 192)));
         // Lamps: steps are placed at equal angles seen from the lamp, dense where it is bright.
@@ -444,7 +501,7 @@ __DEVICE__ float a_sceneDepth(AScene S, G_TEXPARAMS, float x, float y)
         const float D = _sqrtf(a_dot(off, off)) + 0.05f;
         const float a0 = a_atan2(-tc, D), a1 = a_atan2(tmax - tc, D);
         const int local = S.type != LT_SUN;
-        const float sunPhase = a_phase(a_dot(dir, S.sun), S.g);
+        const float sunPhase = S.real ? a_drop(S, a_dot(dir, S.sun), 1.0f) : a_phase(a_dot(dir, S.sun), S.g);
         const float cs = a_dot(dir, S.sun), across = fine ? 0.45f * _sqrtf(_fmaxf(0.0f, 1.0f - cs * cs)) / S.gScale : 0.0f;
         float t0 = 0.0f;
         for (int i = 0; i < N; i++)
@@ -467,14 +524,23 @@ __DEVICE__ float a_sceneDepth(AScene S, G_TEXPARAMS, float x, float y)
             float3 lit = amb;
             if (li.vis > 0.0f)
             {
-                const float ph = local ? a_phase(a_dot(dir, li.L), S.g) : sunPhase;
+                const float ph = local ? (S.real ? a_drop(S, a_dot(dir, li.L), 1.0f) : a_phase(a_dot(dir, li.L), S.g)) : sunPhase;
                 lit = a_mad(lit, local ? a_mul(lamp, a_exp(S.sigma, li.path)) : lamp, li.vis * ph);
+            }
+            if (S.real && ui_ms > 0.0f)
+            {   // fitted to a Monte Carlo of all scattering orders (src/air_lab/octaves.py): light turned again and again
+                // comes from all sides, so it neither knows the pattern of the opening nor dies along the way
+                const float cl = a_dot(dir, li.L);
+                const float m = ui_ms * (0.187f * 0.5f * (li.vis + li.open) * a_drop(S, cl, 0.661f) + 0.035f * li.open * a_drop(S, cl, 0.437f));
+                if (local) again = a_mad(again, lamp, m * rho * dt);
+                else lit = a_mad(lit, lamp, m);
             }
             // energy conserving step: exact for constant density inside the step
             const float3 st = a_exp(S.sigma, rho * dt);
             scat = make_float3(scat.x + tr.x * lit.x * (1.0f - st.x), scat.y + tr.y * lit.y * (1.0f - st.y), scat.z + tr.z * lit.z * (1.0f - st.z));
             tr = a_mul(tr, st);
         }
+        if (S.real) scat = a_mad(scat, a_mul(again, S.sigma), 1.0f);
         scat = a_mul(scat, albedo);
     }
     const float thick = 1.0f - tr.y;
@@ -501,6 +567,7 @@ __DEVICE__ float a_sceneDepth(AScene S, G_TEXPARAMS, float x, float y)
         const int N = ql == 0 ? 24 : (ql == 1 ? 72 : (ql == 2 ? 160 : 320));
         const float vx = lx - x, vy = ly - y;
         const float wide = 0.10f * ui_shSoft * ui_shSoft + 0.002f;          // the light has a size: shafts blur away from the edge that cuts them
+        const float dark = a_dark(ui_thresh, S.space);
         float3 sum = make_float3(0.0f, 0.0f, 0.0f);
         float ws = 0.0f;
         for (int i = 0; i < N; i++)
@@ -512,25 +579,28 @@ __DEVICE__ float a_sceneDepth(AScene S, G_TEXPARAMS, float x, float y)
             const float q = g_frac(s2 + (float)i * 0.6180340f) - 0.5f, q2 = g_frac(s1 + (float)i * 0.7548777f) - 0.5f;
             const float px = x + vx * s + wide * s * 2.0f * q, py = y + vy * s + wide * s * 2.0f * q2;
             if (_fabs(px) > S.asp || _fabs(py) > 1.0f) continue;            // nothing is known outside the frame
-            const float3 c = a_px(S, G_TEXARGS, px, py);
+            const float3 raw = a_raw(S, G_TEXARGS, px, py);
+            if (raw.x < dark && raw.y < dark && raw.z < dark) continue;
+            const float3 c = a_lin(S, raw);
             float open = g_smooth(ui_thresh, ui_thresh + 0.25f, a_luma(c));
 @@SHAFT_DEPTH@@
             sum = a_mad(sum, a_mad(a_scl(c, 0.6f), lamp, 0.12f), w * open);
         }
         const float r2 = vx * vx + vy * vy;
         const float reach = 1.0f / (1.0f + 0.9f * r2 / (0.15f + ui_shLen * ui_shLen));
-        const float medium = _mix(1.0f, _fminf(1.0f, 3.0f * thick), ui_dens > 0.0f ? 0.7f : 0.0f);      // thicker air shows them better
+        const float medium = _mix(1.0f, _fminf(1.0f, 3.0f * thick), dens > 0.0f ? 0.7f : 0.0f);      // thicker air shows them better
         scat = a_mad(scat, a_mul(sum, a_mul(albedo, a_kelvin(ui_kelvin))), ui_shaft * reach * medium / ws);
     }
 
     // --- the scene behind the haze: dimmed, and softened by light that was scattered a little on its way
     float3 base = g_toLin(src, ui_space);
     const float3 lin0 = base;
-    if ((ui_diff > 0.0f || ui_halo > 0.0f) && (ui_dens > 0.0f))
+    if ((ui_diff > 0.0f || ui_halo > 0.0f) && (dens > 0.0f))
     {
         const int N = ql == 0 ? 24 : (ql == 1 ? 96 : (ql == 2 ? 200 : 420));
         float3 blur = make_float3(0.0f, 0.0f, 0.0f), halo = make_float3(0.0f, 0.0f, 0.0f);
         float hw = 0.0f;
+        const float dark = a_dark(0.15f, S.space);
         const float reach = 0.02f + 0.10f * _fminf(1.0f, 1.5f * thick);
         for (int i = 0; i < N; i++)
         {
@@ -540,9 +610,11 @@ __DEVICE__ float a_sceneDepth(AScene S, G_TEXPARAMS, float x, float y)
             if (ui_halo > 0.0f)
             {
                 const float r = 0.9f * u * u, w = u * u * u / (0.02f + r * r) * (1.0f - u);     // area of the ring times a 1/r glow
-                const float3 c = a_px(S, G_TEXARGS, x + r * ca, y + r * sa);
-                halo = a_mad(halo, c, w * g_smooth(0.15f, 0.7f, _fmaxf(c.x, _fmaxf(c.y, c.z))));
                 hw += w;
+                const float3 raw = a_raw(S, G_TEXARGS, x + r * ca, y + r * sa);
+                if (raw.x < dark && raw.y < dark && raw.z < dark) continue;
+                const float3 c = a_lin(S, raw);
+                halo = a_mad(halo, c, w * g_smooth(0.15f, 0.7f, _fmaxf(c.x, _fmaxf(c.y, c.z))));
             }
         }
         if (ui_diff > 0.0f)

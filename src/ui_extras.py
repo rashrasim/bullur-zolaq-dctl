@@ -84,6 +84,9 @@ HELP = {
         "ResetPos": "Fokus sahəsini kadrın mərkəzinə qaytarır.",
         "squeeze": "Sıxılma əmsalı: 1.33, 1.5, 1.8 və ya 2.0.",
         "group": "Ön silindr oval bokeh verir, arxa silindr dairəvi.",
+        "char": "Original: köhnə model. Traced Lens: patentdəki şüşələrdən şüa-şüa hesablanmış lens.",
+        "sens": "Sensordan qayıdan işıq kadrın əks hündürlüyündə ikinci streak verir.",
+        "coatNm": "Örtüyün hesablandığı dalğa: 450-500 narıncı, 550 bənövşəyi, 600-700 mavi streak.",
         "focusM": "Fokus məsafəsi (metr). Mumps və breathing buna bağlıdır.",
         "barX": "Üfüqi barrel distorsiyası.",
         "barY": "Şaquli barrel distorsiyası.",
@@ -169,6 +172,10 @@ HELP = {
         "ambM": "Ümumi işığın rəngi kadrın özündən götürülsün.",
         "fogC": "Dumanın və ya tüstünün öz rəngi.",
         "rayl": "Mavi işıq daha çox səpələnir: uzaqlar maviləşir, lampalar istiləşir.",
+        "air": "Original: sərbəst duman. Real: su damcılarının hesablanmış işıq səpməsi.",
+        "dsz": "Hissəciyin ölçüsü, mikron: 0.4 tüstü (mavimtil), 1-2 səhnə dumanı, 5-20 təbii duman.",
+        "vis": "Görünmə məsafəsi, metr: bu məsafədə əşya dumanda itir. 50 qalın duman, 200 səhnə, 1000 yüngül çən.",
+        "ms": "İşığın dumanda dəfələrlə səpilməsi: qalın dumanda lampanın ətrafındakı geniş parıltı.",
         "hgt": "Duman qatının hündürlüyü: kiçik dəyər yerə yaxın duman verir.",
         "nAmt": "0 bərabər duman, 1 topa-topa tüstü.",
         "nSize": "Tüstü topalarının ölçüsü (metr).",
@@ -234,19 +241,47 @@ HELP = {
         "space": "Klipin qamması.",
         "quality": "Auto: viewer-də sürətli, renderdə ən yaxşı keyfiyyət.",
     },
+    "Tikis": {
+        "Preset": "Hazır birləşmə. Seçib Load Look düyməsini basın.",
+        "Load": "Seçilmiş birləşməni bütün parametrlərə yükləyir.",
+        "Surprise": "Təsadüfi, amma işlək bir birləşmə qurur.",
+        "ResetPos": "Qren sahəsini yuxarı sol küncə qaytarır.",
+        "prem": "Əlavənin rəngi alfaya vurulubsa Premultiplied. Fusion-da adətən belədir.",
+        "inv": "Maskanı tərsinə çevirir.",
+        "choke": "Kənarı içəri çəkir. Mənfi dəyər genişləndirir. Kiçik addımlarla: 0.3-1 piksel.",
+        "soft": "Kənarın yumşaqlığı. Kadrdakı başqa əşyaların kənarı ilə eyni olsun.",
+        "fix": "Kənarda qalan köhnə fonun rəngini əlavənin öz rəngi ilə əvəz edir.",
+        "blur": "Əlavə kadrdan kəskindirsə, onu yumşaldır.",
+        "wrap": "Parlaq fonun işığı lensdə yayılıb əlavənin kənarına düşür.",
+        "reach": "İşığın yarısının düşdüyü məsafə, kadr hündürlüyünün payı.",
+        "back": "Əlavənin öz işığı fona düşür. Ekran, lampa və yeni səma üçün.",
+        "air": "Fonun üstündəki hava əlavənin də üstünə düşür. Uzaqdakı əşya üçün artırın.",
+        "shd": "Əlavənin fona saldığı yumşaq kölgə.",
+        "shX": "Kölgənin üfüqi sürüşməsi.",
+        "shY": "Kölgənin şaquli sürüşməsi.",
+        "shS": "Kölgənin yumşaqlığı.",
+        "grain": "Fonun öz qreni əlavəyə köçürülür. View: Grain x8 ilə yoxlayın.",
+        "GrainPos": "Qrenin götürüldüyü yer. Xaçı fonun hamar, naxışsız yerinə qoyun.",
+        "gSize": "Qren götürülən kvadratın tərəfi, piksellə.",
+        "space": "Klipin qamması. Birləşmə xətti işıqda hesablanır.",
+        "quality": "Auto: viewer-də sürətli, renderdə ən yaxşı keyfiyyət.",
+        "mix": "Adi birləşmə ilə düzəldilmiş birləşmənin arasında.",
+        "view": "Yoxlama rejimləri: adi birləşmə, maska, əlavə olunan işıq, qren və qaralar.",
+    },
 }
 
 # Short choices become a row of buttons instead of a drop-down: var -> button labels.
 MULTI = {
     "Bullur": {"mode": ["Lens Filter", "Glass Object"], "layout": ["Line", "Ring", "Scatter"], "edge": ["Mirror", "Repeat", "Stretch", "Black"],
                "view": ["Result", "Guide", "Mask"], "quality": ["Draft", "Std", "High", "Final", "Auto"]},
-    "Zolaq": {"group": ["Front", "Rear"], "coat": ["Blue", "Amber", "Source", "Custom"],
+    "Zolaq": {"char": ["Original", "Traced Lens"], "group": ["Front", "Rear"], "coat": ["Blue", "Amber", "Source", "Custom", "Layer"],
               "mode": ["Whole", "Oval", "Depth"], "view": ["Result", "Focus", "Flare", "Grid"],
               "quality": ["Draft", "Std", "High", "Final", "Auto"]},
-    "Duman": {"type": ["Sun", "Lamp", "Beam"], "depth": ["Estimate", "Flat", "Ground", "Map"], "optic": ["None", "Ice", "Corona", "Rainbow"],
+    "Duman": {"air": ["Original", "Real Droplets"], "type": ["Sun", "Lamp", "Beam"], "depth": ["Estimate", "Flat", "Ground", "Map"], "optic": ["None", "Ice", "Corona", "Rainbow"],
               "view": ["Result", "Light", "Depth", "Haze"], "quality": ["Draft", "Std", "High", "Final", "Auto"]},
     "Sinma": {"mode": ["Pull", "Glass", "Spectrum"], "curve": ["Hit", "Soft", "Burst"], "ret": ["Opposite", "Same"], "negP": ["On Cut", "Before", "After"],
               "quality": ["Draft", "Std", "High", "Final", "Auto"]},
+    "Tikis": {"prem": ["Straight", "Premultiplied"], "view": ["Result", "Plain", "Mask", "Light", "Grain", "Blacks"], "quality": ["Draft", "Std", "High", "Final", "Auto"]},
 }
 
 # (control, Lua rule): show the control only while the rule holds.
@@ -277,9 +312,10 @@ VISIBILITY = {
     "Zolaq": [
         *[(k, 'n"mode" == 1') for k in ("FocusCenter", "FocusSize", "ff")],
         *[(k, 'n"mode" == 2') for k in ("DepthFrom", "dFocus", "dRange", "dInv")],
-        ("coatC", 'n"coat" == 3'),
-        *[(k, 'x"streak" > 0') for k in ("sLen", "sThick", "coat", "sLines", "sCore", "sRain")],
-        ("sGap", 'x"streak" > 0 and n"sLines" > 1'),
+        ("coatC", 'n"coat" == 3'), ("coatNm", 'n"coat" == 4'), ("sens", 'n"char" == 1 and x"streak" > 0'),
+        *[(k, 'x"streak" > 0') for k in ("sLen", "sThick", "coat", "sCore")],
+        *[(k, 'x"streak" > 0 and n"char" == 0') for k in ("sLines", "sRain")],
+        ("sGap", 'x"streak" > 0 and n"sLines" > 1 and n"char" == 0'),
         ("LampPos", 'x"lamp" > 0'), ("lampC", 'x"lamp" > 0'),
     ],
     "Duman": [
@@ -290,6 +326,8 @@ VISIBILITY = {
         ("gMove", 'n"gobo" > 0'),
         *[(k, 'x"shaft" > 0') for k in ("shLen", "shSoft", "thresh")],
         ("ambM", 'x"amb" > 0'),
+        *[(k, 'n"air" == 1') for k in ("dsz", "vis", "ms")],
+        *[(k, 'n"air" == 0') for k in ("dens", "g")],
         *[(k, 'x"nAmt" > 0') for k in ("nSize", "turb")],
         ("wind", 'x"nAmt" > 0 or x"dust" > 0'),
         *[(k, 'x"dust" > 0') for k in ("dNum", "dSize", "dFocus")],
@@ -304,6 +342,11 @@ VISIBILITY = {
         *[(k, 'n"mode" ~= 1') for k in ("Before", "After")],
         *[(k, 'x"neg" > 0') for k in ("negP", "negM")],
         ("seed", 'n"mode" == 0'),
+    ],
+    "Tikis": [
+        ("reach", 'x"wrap" > 0 or x"back" > 0'),
+        *[(k, 'x"shd" > 0') for k in ("shX", "shY", "shS")],
+        *[(k, 'x"grain" > 0') for k in ("GrainPos", "gSize")],
     ],
 }
 
@@ -332,7 +375,7 @@ SURPRISE = {
         "mumps": "rnd(0, 1.0)", "breath": "rnd(0, 1.0)", "astig": "rnd(-0.3, 0.4)", "edge": "rnd(0, 0.7)",
         "cat": "rnd(0, 0.8)", "ring": "rnd(-0.2, 0.6)", "caL": "rnd(0, 0.5)", "caA": "rnd(0, 0.5)",
         "thresh": "rnd(0.4, 0.8)", "streak": "rnd(0.2, 1.5)", "sLen": "rnd(0.2, 0.9)", "sThick": "rnd(0.6, 2.0)",
-        "coat": "pick{0, 0, 1, 2}", "ghost": "rnd(0, 1.2)", "glow": "rnd(0, 0.4)", "veil": "rnd(0, 0.4)", "vig": "rnd(0, 0.5)",
+        "char": "chance(0.4) and 1 or 0", "coat": "pick{0, 0, 1, 2, 4, 4}", "coatNm": "rnd(450, 700)", "sens": "rnd(0.1, 0.6)", "ghost": "rnd(0, 1.2)", "glow": "rnd(0, 0.4)", "veil": "rnd(0, 0.4)", "vig": "rnd(0, 0.5)",
         "curv": "chance(0.3) and rnd(-0.5, 0.8) or 0", "onion": "chance(0.3) and rnd(0.2, 0.8) or 0", "fringe": "chance(0.4) and rnd(0.2, 0.8) or 0",
         "sLines": "pick{1, 1, 3, 5}", "sGap": "rnd(3, 9)", "sCore": "rnd(0, 0.8)", "sRain": "chance(0.35) and rnd(0.3, 1.0) or 0",
         "cghost": "chance(0.5) and rnd(0.3, 1.5) or 0", "lamp": "chance(0.25) and rnd(0.4, 1.5) or 0",
@@ -343,7 +386,7 @@ SURPRISE = {
         "int": "rnd(1.0, 3.0)", "kelvin": "pick{2300, 3000, 3800, 4600, 5600, 7000, 9500}",
         "AimPos": "{ rnd(0.2, 0.8), rnd(0.0, 0.4) }", "aimD": "rnd(3, 9)", "cone": "rnd(12, 40)", "coneS": "rnd(0.1, 0.6)",
         "gobo": "chance(0.65) and irnd(1, 7) or 0", "gScale": "rnd(0.8, 2.5)", "gSoft": "rnd(0.1, 0.5)", "gRot": "chance(0.3) and rnd(-30, 30) or 0", "gMove": "rnd(0, 0.8)",
-        "shaft": "chance(0.5) and rnd(0.2, 1.0) or 0", "shLen": "rnd(0.4, 1.0)", "dens": "rnd(0.25, 0.55)", "g": "rnd(0.25, 0.7)", "amb": "rnd(0.05, 0.5)",
+        "shaft": "chance(0.5) and rnd(0.2, 1.0) or 0", "shLen": "rnd(0.4, 1.0)", "air": "chance(0.4) and 1 or 0", "dsz": "pick{0.4, 1.2, 1.2, 2, 8, 12}", "vis": "rnd(60, 260)", "dens": "rnd(0.25, 0.55)", "g": "rnd(0.25, 0.7)", "amb": "rnd(0.05, 0.5)",
         "rayl": "rnd(0, 0.5)", "hgt": "chance(0.2) and rnd(0.4, 1.5) or 30", "nAmt": "rnd(0.1, 0.8)", "nSize": "rnd(0.8, 3.0)", "wind": "rnd(-0.5, 0.5)", "turb": "rnd(0.2, 0.8)",
         "diff": "rnd(0, 0.5)", "halo": "rnd(0, 1.0)", "dust": "chance(0.4) and rnd(0.4, 2.0) or 0", "dNum": "rnd(0.6, 1.8)",
         "optic": "chance(0.12) and irnd(1, 3) or 0", "optA": "rnd(1.5, 4)", "far": "rnd(10, 40)",
@@ -356,6 +399,10 @@ SURPRISE = {
         "sDelay": "rnd(0.5, 1.4)", "sSpread": "rnd(0.15, 0.5)", "sFace": "rnd(0.2, 0.6)",
         "neg": "chance(0.35) and 2 or 0", "negP": "pick{0, 0, 1, 2}", "flash": "0", "seed": "irnd(0, 99)",
     },
+    "Tikis": {
+        "choke": "rnd(0, 0.8)", "soft": "rnd(0.3, 1.2)", "fix": "rnd(0.4, 1)", "wrap": "rnd(0.3, 1.6)", "reach": "rnd(0.04, 0.16)", "back": "rnd(0, 0.9)",
+        "air": "chance(0.4) and rnd(0.05, 0.4) or 0",
+    },
 }
 
 HEADER = {
@@ -367,6 +414,8 @@ HEADER = {
              '<font color="#9aa4ad">atmospheric light &middot; v{v}</font></center>',
     "Sinma": '<center><font size="+2" color="#ff9d8a"><b>SINMA</b></font><br>'
              '<font color="#9aa4ad">prism transitions &middot; v{v}</font></center>',
+    "Tikis": '<center><font size="+2" color="#8fe0a8"><b>T&#304;K&#304;&#350;</b></font><br>'
+             '<font color="#9aa4ad">invisible join &middot; v{v}</font></center>',
 }
 
 # One line under each page title.
@@ -395,5 +444,11 @@ INTRO = {
         "Prism": "Keçidin növünü seçin, dairəni və xaçı viewer-də üzlərin üstünə qoyun.",
         "Hit": "Neqativ hər keçiddə yalnız bir dəfə gəlir.",
         "Output": "Zolaqların düzülüşü, qamma və keyfiyyət.",
+    },
+    "Tikis": {
+        "Edge": "Fonu Input-a, kəsilmiş əlavəni Insert-ə qoşun. Tək şəkildə maska alfadan oxunur.",
+        "Light": "Lensdə yayılan işıq, hava və kölgə: əlavə kadrın içində dayanır.",
+        "Grain": "Fonun öz qreni əlavəyə köçürülür.",
+        "Output": "Qamma, keyfiyyət və yoxlama rejimləri.",
     },
 }

@@ -1,5 +1,5 @@
 """Checks the Zolaq lens model on the GPU by measuring what it does to point
-lights, grids and flat fields. Parts: lens, flare, stress, presets, timing."""
+lights, grids and flat fields. Parts: lens, traced, flare, extras, stress, presets, timing."""
 import ctypes as C
 import math
 import sys
@@ -172,6 +172,62 @@ def extras(t):
     check("field curvature blurs the edge, not the centre", m1[3] > 5 * m0[3], f"{m0[3]:.1f} -> {m1[3]:.1f}px")
 
 
+def traced(t):
+    """Traced Lens against the ray traced prescription itself (src/lens_lab)."""
+    import numpy as np
+    sys.path.insert(0, str(Path(__file__).parent / "lens_lab"))
+    from optics import lens_b
+    from measure import chief_at
+    np.seterr(all="ignore")
+    T = {**OFF, "ui_space": 2, "ui_char": 1, "ui_squeeze": 1.921, "ui_quality": 3}
+    R = lambda src, **ov: H.render(t, src, W, HH, **{**T, **ov})[0]
+    four = dots([(860, 540), (1060, 540), (960, 440), (960, 640)])
+    real = {10.0: (.61, 1.59), 3.0: (2.00, 5.06), 1.5: (3.95, 9.50), 1.0: (5.86, 13.44)}
+    out = []
+    for m, (height, face) in real.items():
+        r = R(four, ui_fill=0, ui_mumps=1.0, ui_breath=1.0, ui_focusM=m)
+        w = (moments(r, 1000, 1130, 500, 580)[0] - moments(r, 790, 920, 500, 580)[0]) / 200
+        h = (moments(r, 920, 1000, 590, 700)[1] - moments(r, 920, 1000, 380, 490)[1]) / 200
+        out.append((100 * (h - 1) - height, 100 * (w / h - 1) - face))
+    check("breathing and mumps follow the traced lens", max(abs(v) for p in out for v in p) < .3, "difference in % " + " ".join(f"{a:+.2f}/{b:+.2f}" for a, b in out))
+    # lights at known places of the scene: where the plugin shows them against where the real lens images them
+    L = lens_b(71.11, 43.35); h = 850
+    pts = [(1300, 425), (1700, 425), (960, 700), (1300, 700), (1700, 700), (1820, 780)]
+    r = H.render(t, dots(pts, W, h), W, h, **{**T, "ui_fill": 0, "ui_barX": .268, "ui_barY": .168})[0]
+    err = []
+    _, _, f0 = chief_at(L, np.array([.02, 0]), np.array([0, .02])); sx, sy = f0[0, 0] / f0[0, 2] / .02, f0[1, 1] / f0[1, 2] / .02
+    for x, y in pts:
+        m = moments(r, x - 95, min(x + 30, W), y - 60, min(y + 30, h))
+        u, v = (m[0] + .5 - W / 2) / (W / 2), (m[1] + .5 - h / 2) / (h / 2)
+        _, _, f = chief_at(L, np.array([u]), np.array([v]))
+        err.append(max(abs(f[0, 0] / f[0, 2] / sx * W / 2 - (x + .5 - W / 2)), abs(f[0, 1] / f[0, 2] / sy * h / 2 - (y + .5 - h / 2))))
+    check("distortion follows the traced lens", max(err) < 5, "off by " + " ".join(f"{e:.1f}" for e in err) + " px of 1920")
+    F = dict(ui_view=2, ui_thresh=.5)
+    one = dots([(1344, 324)], r=6)                             # 0.4 to the right, 0.4 above the middle
+    s = R(one, ui_streak=1.0, ui_sens=.35, ui_coat=2, **F)
+    a, b, c = (grab(s, 0, W, y, y + 1)[0][1::4] for y in (324, HH - 1 - 324, 440))
+    check("streak has a second line on the mirrored row", sum(b) > .1 * sum(a) and max(c) < 1e-6, f"second line {sum(b) / sum(a):.2f} of the first")
+    left, right = max(range(0, 1200), key=lambda i: a[i]), sum(a[1344 + 300:1344 + 304]) / max(sum(a[1344 - 304:1344 - 300]), 1e-9)
+    check("streak pieces are not symmetric about the light", abs(right - 1) > .1, f"right/left at 300 px {right:.2f}, brightest piece on the other side at x {(left - 960) / 960:+.2f}")
+    none = R(one, ui_streak=1.0, ui_sens=0.0, ui_coat=2, **F)
+    check("no sensor reflection, no second line", max(grab(none, 0, W, HH - 1 - 324, HH - 324)[0][1::4]) < 1e-6)
+    k = {nm: H.pixel(R(one, ui_streak=1.0, ui_coat=4, ui_coatNm=float(nm), **F), W, 1500, 324) for nm in (475, 550, 650)}
+    check("coating layer sets the streak colour", k[475][0] > 1.5 * k[475][2] and k[550][1] < min(k[550][0], k[550][2]) and k[650][2] > 1.5 * k[650][0], " ".join(f"{n}: {v[0]:.4f} {v[1]:.4f} {v[2]:.4f}" for n, v in k.items()))
+    g = R(dots([(700, 400)], r=6), ui_ghost=3.0, **F)
+    _, _, wx, wy, _ = moments(g, 1090, 1215, 590, 700)
+    check("round-surface ghost is wide", 1.3 < wx / wy < 2.2, f"{wx / wy:.2f} times wider (traced 1.6-1.8)")
+    lp = [H.pixel(R(dots([]), ui_lamp=1.0, ui_lx=.4, ui_ly=.4, ui_streak=1.0, ui_sens=.35, **F), W, 960, y)[2] for y in (324, HH - 1 - 324, 440)]
+    check("lamp outside the footage gives both lines too", lp[0] > 5 * lp[2] and lp[1] > 2 * lp[2], " ".join(f"{v:.4f}" for v in lp))
+    mid = dots([(960, 540)])
+    _, _, wx, wy, _ = moments(R(mid, ui_defocus=.8), 840, 1080, 420, 660)
+    check("defocus stays tall in the middle", abs(wy / wx - 1.921) < .1, f"{wy / wx:.2f}")
+    white = H.make(b"white", W, HH)
+    full = R(white, ui_defocus=.8, ui_cat=1.0, ui_edge=1.0, ui_curv=1.0, ui_ring=-.5, ui_caA=1.0, ui_glow=1.0, ui_barX=1.0, ui_barY=.6, ui_mumps=2.0, ui_breath=2.0, ui_focusM=.5)
+    check("white stays white", H.compare(full, white, W, HH)["max"] < 2e-3)
+    q = [sum(sum(row[2::4]) for row in grab(R(one, ui_streak=1.0, ui_quality=k, ui_coat=2, **F), 0, W, 320, 328)) for k in (1, 3)]
+    check("standard streak carries the same light as final", abs(q[0] / q[1] - 1) < .1, f"{q[0] / q[1]:.3f}")
+
+
 def stress(texts):
     w, h = 480, 270
     small = H.make(b"scene", w, h)
@@ -185,11 +241,11 @@ def stress(texts):
     bad = []
     for i, ov in enumerate([fix(hi), fix(lo), {**fix(hi), "ui_fill": 0, "ui_rot": -5.0}, {**fix(lo), "ui_focusM": .4, "ui_defocus": 1.0, "ui_mix": 1.0}]):
         for sp in (0, 2, 3, 7):
-            for mode in (0, 1):
-                r, _ = H.render(t, small, w, h, **{**ov, "ui_space": sp, "ui_mode": mode})
+            for mode in (0, 1, 3):
+                r, _ = H.render(t, small, w, h, **{**ov, "ui_space": sp, "ui_mode": mode % 2, "ui_char": mode // 2})
                 if H.compare(r, small, w, h)["bad"]:
                     bad.append((i, sp, mode))
-    check("32 extreme settings stay finite", not bad, str(bad[:3]) if bad else "")
+    check("48 extreme settings stay finite", not bad, str(bad[:3]) if bad else "")
     for k, name in enumerate(("focus map", "flare only", "grid"), 1):
         r, _ = H.render(t, small, w, h, ui_view=k, ui_defocus=.5, ui_mode=1)
         check(f"view: {name}", H.compare(r, small, w, h)["mean"] > .01)
@@ -242,7 +298,7 @@ if __name__ == "__main__":
     part = sys.argv[1] if len(sys.argv) > 1 else "all"
     texts = {n: (ROOT / "Zolaq" / f"{n}.dctl").read_text() for n in build.PRESETS}
     base = texts["Zolaq 00 Anamorphic 2x"]
-    jobs = dict(lens=lambda: lens(base), flare=lambda: flare(base), extras=lambda: extras(base), stress=lambda: stress(texts), presets=lambda: presets(texts), timing=lambda: timing(texts))
+    jobs = dict(lens=lambda: lens(base), traced=lambda: traced(base), flare=lambda: flare(base), extras=lambda: extras(base), stress=lambda: stress(texts), presets=lambda: presets(texts), timing=lambda: timing(texts))
     for k, f in jobs.items():
         if part in ("all", k):
             f()

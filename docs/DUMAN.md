@@ -8,6 +8,20 @@ Sol yuxarıda orijinal test kadrı, sonra soldan sağa 00-dan 19-a qədər prese
 
 ![Gecə presetləri](images/duman_night.png)
 
+## Real Droplets: real damcılar
+
+![Real Droplets presetləri](images/duman2.jpg)
+
+Sol yuxarıda orijinal kadr, sonra 20-dən 24-ə qədər presetlər.
+
+**Air Model → Real Droplets** seçiləndə havanın sıxlığını yox, iki aydın kəmiyyəti verirsiniz:
+
+- **Visibility m:** nə qədər uzağı görmək olar. 60 m qalın duman, 200 m duman, 1000 m və yuxarı yüngül çən.
+- **Particle Size um:** damcının ölçüsü. 0.4 tüstü (rəngli, mavi çalarlı), 1.2 hazer, 10 duman (neytral, işığın ətrafında sıx parıltı).
+- **Multiple Scatter:** işığın dumanda dəfələrlə səpələnməsi. 1 fiziki qiymətdir, 0 söndürür.
+
+İşığın bucaq üzrə səpələnməsi su damcısının dəqiq hesabına (Mie) uyğunlaşdırılıb. Köhnə 20 preset **Original**-da qalıb və dəyişməyib.
+
 ## Tez başlanğıc
 
 1. **Edit:** Effects → Fusion Effects → **DUMAN Atmosphere** effektini klipə atın.
@@ -42,6 +56,11 @@ Color səhifəsində eyni presetlər DCTL siyahısının `Duman` qovluğundadır
 | 17 Turning Fan | Fırlanan ventilyatorun arxasında işıq |
 | 18 Old Barn | Köhnə damın deşiklərindən şüalar |
 | 19 Depth From Alpha | Dərinliyi alfa kanalından oxuyur |
+| 20 Real Hazer Windows | Hazer işləyən otaq, pəncərədən işıq |
+| 21 Real Street Fog | Dumanda küçə lampası, 60 m görünüş |
+| 22 Real Smoke Beam | Tüstüdə projektor |
+| 23 Real Morning Mist | Səhər çəni, 260 m görünüş |
+| 24 Real Backlight Haze | Arxadan işıq, yarpaqların arasından |
 
 ## Vacib parametrlər
 
@@ -58,7 +77,7 @@ Color səhifəsində eyni presetlər DCTL siyahısının `Duman` qovluğundadır
 
 | Draft | Standard | Final Render |
 |---|---|---|
-| 55-75 ms | 95-160 ms | 0.35-0.45 s |
+| 50-70 ms | 85-150 ms | 0.32-0.41 s |
 
 Resolve-dan kənarda ölçülüb.
 

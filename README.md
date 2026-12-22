@@ -1,6 +1,6 @@
-# BÜLLUR, ZOLAQ, DUMAN və SINMA
+# BÜLLUR, ZOLAQ, DUMAN, SINMA və TİKİŞ
 
-DaVinci Resolve Studio üçün dörd orijinal plugin. Hər biri iki formada gəlir:
+DaVinci Resolve Studio üçün beş orijinal plugin. Hər biri iki formada gəlir:
 
 - **DCTL:** Color səhifəsi üçün. SINMA-da isə Edit səhifəsində keçid.
 - **Fuse:** Fusion və Edit səhifələri üçün. Tablı panel, viewer-də siçanla sürükləmə, bir düymə ilə yüklənən presetlər və ikinci giriş var. Təfərrüat: [docs/FUSE.md](docs/FUSE.md).
@@ -10,13 +10,29 @@ Hər iki forma eyni GPU kodunu işlədir və eyni nəticəni verir. Əlavə proq
 | Plugin | Nə edir | Təlimat |
 |---|---|---|
 | **BÜLLUR** | Kameranın qarşısındakı şüşəni raytracing ilə simulyasiya edir: lens filtri və ya 3D obyekt kimi prizma, kaleydoskop, yivli şüşə, brilyant, yağış damlası, çat. 41 preset | [docs/BULLUR.md](docs/BULLUR.md) |
-| **ZOLAQ** | Anamorfik lensi simulyasiya edir: oval bokeh, streak, ghost, barrel, mumps, breathing, kadrdan kənar lampa. 16 preset | [docs/ZOLAQ.md](docs/ZOLAQ.md) |
-| **DUMAN** | Atmosferik işıq: çən, tüstü, günəş şüaları, projektor, toz, buz halqası, göy qurşağı. 20 preset | [docs/DUMAN.md](docs/DUMAN.md) |
+| **ZOLAQ** | Anamorfik lensi simulyasiya edir: oval bokeh, streak, ghost, barrel, mumps, breathing, kadrdan kənar lampa. Yeni: patentdən hesablanmış lens. 21 preset | [docs/ZOLAQ.md](docs/ZOLAQ.md) |
+| **DUMAN** | Atmosferik işıq: çən, tüstü, günəş şüaları, projektor, toz, buz halqası, göy qurşağı. Yeni: real damcılar və metrlə görünüş məsafəsi. 25 preset | [docs/DUMAN.md](docs/DUMAN.md) |
 | **SINMA** | Prizma keçidləri: bir tərəfi kəskin qalan çəkilmə, kadrdan keçən şüşə, rəng-rəng kəsim. 12 preset | [docs/SINMA.md](docs/SINMA.md) |
+| **TİKİŞ** | Görünməyən birləşmə: kadra əlavə olunan obyektin kənarını, işığını, havasını və qrenini səhnəyə uyğunlaşdırır. 12 preset | [docs/TIKIS.md](docs/TIKIS.md) |
 
-**Araşdırma məqaləsi:** [Şüşə, silindr və duman: üç kino effektinin fizikası](docs/ARASDIRMA.md). Düsturlar, ölçmələr və mənbələr.
+**Araşdırma məqaləsi:** [Şüşə, silindr, duman, prizma və tikiş: beş kino effektinin fizikası](docs/ARASDIRMA.md). Düsturlar, hesablama sistemi, ölçmələr, mənbələr və kodu davam etdirmək üçün yol.
 
 ## Yeniliklər (dekabr 2026)
+
+### TİKİŞ: görünməyən birləşmə
+
+Ekran, lövhə, səma və ya adam dəyişəndə tikişi gizlədir. Fonun işığını obyektin kənarına yayır, köhnə fonun haşiyəsini silir, fonun öz qrenini obyektə köçürür. Eyni şəkildən kəsilmiş parça yerinə qoyulanda heç nə dəyişmir, yəni plugin artıq iş görmür.
+
+### ZOLAQ 2 və DUMAN 2: hesablanmış fizika
+
+- **ZOLAQ → Traced Lens:** iki real lensin patentdəki şüşələrindən şüa-şüa hesablanıb. Streak parçalıdır, sensorun əksi ikinci xətt verir, rəngi örtük təyin edir.
+- **DUMAN → Real Droplets:** sıxlıq əvəzinə görünüş məsafəsi (metr) və damcı ölçüsü. Tüstü, hazer və duman bir-birindən fərqlənir.
+
+Köhnə presetlərin görünüşü dəyişməyib.
+
+### Sürət
+
+Şəkil dəyişmədən: ZOLAQ 1.9–3 dəfə, BÜLLUR təxminən 1.3 dəfə sürətlidir. DUMAN eyni qalıb.
 
 ### SINMA: prizma keçidləri
 
@@ -48,7 +64,7 @@ Plugin insanı özü tanımır, ona görə duman onun üstünə də düşür. Bu
 - Əyri fokus sahəsi, bokeh-də halqalar və rəngli haşiyə.
 - 5 yeni preset: Rainbow Streak, Headlight Lines, Off Frame Lamp, Curved Field, Textured Ovals. Köhnə 11 presetin görünüşü dəyişməyib.
 
-Çoxxətli streak presetləri yavaşdır: RTX 3050-də, HD-də Final keyfiyyətdə bir kadr 0.9–1.5 saniyə çəkir.
+Ən ağır streak preseti RTX 3050-də, HD-də Final keyfiyyətdə bir kadra 0.5 saniyə çəkir.
 
 ## Araşdırma qısaca
 
@@ -65,7 +81,7 @@ Plugin insanı özü tanımır, ona görə duman onun üstünə də düşür. Bu
 | Dumandakı lampanın parıltısı, məsafə 2 dəfə artanda | 1.99 dəfə zəif | təxminən 2 |
 | Göy qurşağının qırmızı və mavi zolağı | 42.30° və 40.59° | təxminən 42° və 40° |
 
-**Nəyə güvənmək olar.** Oxuduğumuz mənbələr streak və ghost üçün rəqəm vermirdi, ona görə effektlərin gücü bədii seçimdir, real lensdən ölçülməyib. Məqalədə hər iddianın yanında onun haradan gəldiyi yazılıb: oxunmuş mənbə, yalnız axtarış xülasəsi, öz hesablamamız və ya bədii seçim.
+**Nəyə güvənmək olar.** Köhnə rejimlərdə effektlərin gücü bədii seçimdir. ZOLAQ-ın Traced Lens və DUMAN-ın Real Droplets rejimlərində həndəsə və səpələnmə hesablanıb, ümumi parlaqlıq isə yenə seçimdir. Məqalədə hər iddianın yanında onun haradan gəldiyi yazılıb: oxunmuş mənbə, yalnız axtarış xülasəsi, öz hesablamamız və ya bədii seçim.
 
 **Əsas mənbələr:** [ASC: Practical Optics 3](https://theasc.com/blog/the-film-book/practical-optics-3-introduction-to-anamorphic), [RED: Anamorphic Lenses](https://www.red.com/red-101/anamorphic-lenses), [No Film School: Anamorphic Bokeh](https://nofilmschool.com/anamorphic-bokeh-balls), [Wikipedia: Anamorphic format](https://en.wikipedia.org/wiki/Anamorphic_format), [NVIDIA GPU Gems 3, fəsil 13](https://developer.nvidia.com/gpugems/gpugems3/part-ii-light-and-shadows/chapter-13-volumetric-light-scattering-post-process). Tam siyahı və düsturlar: [docs/ARASDIRMA.md](docs/ARASDIRMA.md).
 
@@ -79,7 +95,7 @@ Quraşdırma faylı üç yerə köçürür: `Support\LUT` (DCTL), `Support\Fusio
 
 **macOS və ya əl ilə:**
 
-- `Bullur`, `Zolaq`, `Duman` və `Sinma` qovluqlarını LUT qovluğuna kopyalayın (Project Settings → Color Management → **Open LUT Folder**).
+- `Bullur`, `Zolaq`, `Duman`, `Sinma` və `Tikis` qovluqlarını LUT qovluğuna kopyalayın (Project Settings → Color Management → **Open LUT Folder**).
 - `Fuses/*.fuse` fayllarını Fusion-un `Fuses` qovluğuna kopyalayın.
 - `Templates/Edit` içindəki `Effects` və `Transitions` fayllarını Fusion-un eyni adlı qovluqlarına kopyalayın.
 
@@ -89,10 +105,12 @@ Quraşdırma faylı üç yerə köçürür: `Support\LUT` (DCTL), `Support\Fusio
 
 **SINMA keçidi:** Edit səhifəsində Effects → Video Transitions → Fusion Transitions → **SINMA Prism**. Bax: [docs/SINMA.md](docs/SINMA.md).
 
+**TİKİŞ:** Fusion səhifəsində Shift+Space → **TIKIS Join**. Əsas girişə fonu, ikinci girişə kəsilmiş obyekti qoşun. Bax: [docs/TIKIS.md](docs/TIKIS.md).
+
 **Color səhifəsi:**
 
 1. **Color** səhifəsində **Effects → ResolveFX Color → DCTL** effektini node-a atın.
-2. **DCTL List**-dən `Bullur`, `Zolaq` və ya `Duman` presetini seçin.
+2. **DCTL List**-dən `Bullur`, `Zolaq`, `Duman` və ya `Tikis` presetini seçin.
 3. **Input Gamma**-nı görüntüyə uyğun qoyun.
 4. İşləyərkən **Quality → Draft** və ya **Standard**, renderdən əvvəl **Final Render** seçin.
 
@@ -100,26 +118,28 @@ Quraşdırma faylı üç yerə köçürür: `Support\LUT` (DCTL), `Support\Fusio
 
 - DaVinci Resolve **Studio** (DCTL effekti pulsuz versiyada yoxdur).
 - NVIDIA CUDA ilə RTX 3050-də yoxlanılıb. AMD, Intel və Mac-da sınaqdan keçməyib.
-- SINMA, DUMAN və ZOLAQ-ın yeni hissələri Resolve-dan kənar testlərdən keçib, Resolve-un içində hələ yoxlanmayıb.
+- SINMA, DUMAN, TİKİŞ və ZOLAQ-ın yeni hissələri Resolve-dan kənar testlərdən keçib, Resolve-un içində hələ yoxlanmayıb.
 
 ## Tərtibatçılar üçün
 
-`src/*.template.dctl` optik modeldir. `src/build.py`, `src/build_zolaq.py`, `src/build_duman.py` və `src/build_sinma.py` DCTL presetlərini, `src/build_fuse.py` isə Fuse-ları və Edit şablonlarını yaradır. Testlər Python 3 və quraşdırılmış Resolve tələb edir:
+`src/*.template.dctl` optik modeldir. `src/build.py`, `src/build_zolaq.py`, `src/build_duman.py`, `src/build_sinma.py` və `src/build_tikis.py` DCTL presetlərini, `src/build_fuse.py` isə Fuse-ları və Edit şablonlarını yaradır. Testlər Python 3 və quraşdırılmış Resolve tələb edir:
 
 ```
 python src/build.py
 python src/build_zolaq.py
 python src/build_duman.py
 python src/build_sinma.py
+python src/build_tikis.py
 python src/build_fuse.py
 python src/test_bullur.py optics
 python src/test_zolaq.py lens
 python src/test_duman.py physics
 python src/test_sinma.py ends neutral motion
+python src/test_tikis.py join
 python src/test_fuse.py gpu Bullur
 python src/test_fuse.py lua Zolaq
 ```
 
 ## Silmək
 
-LUT qovluğundakı `Bullur`, `Zolaq`, `Duman` və `Sinma` qovluqlarını, `Fusion\Fuses` içindəki `Bullur.fuse`, `Zolaq.fuse`, `Duman.fuse` və `Sinma.fuse` fayllarını və `Fusion\Templates\Edit\Effects` içindəki `BULLUR Glass.setting`, `ZOLAQ Anamorphic.setting`, `DUMAN Atmosphere.setting` və `SINMA Prism.setting` fayllarını silin. `Fusion\Templates\Edit\Transitions` içindəki `SINMA Prism.setting` faylını da silin.
+LUT qovluğundakı `Bullur`, `Zolaq`, `Duman`, `Sinma` və `Tikis` qovluqlarını, `Fusion\Fuses` içindəki `Bullur.fuse`, `Zolaq.fuse`, `Duman.fuse`, `Sinma.fuse` və `Tikis.fuse` fayllarını və `Fusion\Templates\Edit\Effects` içindəki `BULLUR Glass.setting`, `ZOLAQ Anamorphic.setting`, `DUMAN Atmosphere.setting` və `SINMA Prism.setting` fayllarını silin. `Fusion\Templates\Edit\Transitions` içindəki `SINMA Prism.setting` faylını da silin.

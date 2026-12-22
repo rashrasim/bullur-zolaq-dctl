@@ -209,6 +209,13 @@ elseif S.I.Progress then
         S.I.Progress.GetValue, S.I.Progress.GetSource = nil, nil
     end
     req.Time = 7
+elseif S.I.GrainPos then
+    set("grain", 0); check(not shown("GrainPos") and not shown("gSize"), "no grain hides the patch")
+    set("grain", 1); check(shown("GrainPos") and shown("gSize"), "grain shows the patch")
+    set("shd", 0); check(not shown("shX"), "no shadow hides its place")
+    set("shd", 0.5); check(shown("shX") and shown("shS"), "a shadow shows its place")
+    set("wrap", 0); set("back", 0); check(not shown("reach"), "no light hides the reach")
+    set("back", 1); check(shown("reach"), "light on the background shows the reach")
 elseif S.I.LightPos then
     set("type", 0); check(not shown("cone") and not shown("ldist"), "a sun hides beam controls")
     set("type", 2); check(shown("cone") and shown("AimPos") and shown("ldist"), "a beam shows its controls")
@@ -219,13 +226,18 @@ elseif S.I.LightPos then
     set("depth", 1); check(not shown("DepthFrom"), "flat backdrop hides the depth map")
     set("depth", 3); check(shown("DepthFrom") and shown("dInv"), "depth map shows its controls")
     set("dust", 0); check(not shown("dSize"), "no dust hides its size")
+    set("air", 0); check(shown("dens") and not shown("vis"), "original air shows density")
+    set("air", 1); check(shown("vis") and shown("dsz") and not shown("dens"), "real droplets show visibility")
 else
     set("lamp", 0); check(not shown("LampPos"), "no extra lamp hides its position")
     set("lamp", 1); check(shown("LampPos") and shown("lampC"), "extra lamp shows its position and colour")
     set("mode", 0); check(not shown("FocusCenter") and not shown("dFocus"), "whole frame hides focus and depth controls")
     set("mode", 1); check(shown("FocusCenter") and not shown("dFocus"), "focus oval shows its controls")
     set("mode", 2); check(shown("dFocus") and not shown("FocusCenter"), "depth map shows its controls")
-    set("coat", 3); check(shown("coatC"), "custom coating shows the colour")
+    set("coat", 3); check(shown("coatC") and not shown("coatNm"), "custom coating shows the colour")
+    set("coat", 4); check(shown("coatNm") and not shown("coatC"), "a coating layer shows its wavelength")
+    set("char", 0); check(shown("sLines") and not shown("sens"), "the original lens shows streak lines")
+    set("char", 1); check(shown("sens") and not shown("sLines"), "the traced lens shows the sensor reflection")
 end
 
 -- Surprise Me: forty looks, every value inside its control, every look renders
@@ -245,8 +257,10 @@ for n = 1, 40 do
 end
 print("surprise looks 40")
 S.NotifyChanged(S.I.ResetPos, Number(1), 0)
-local c = S.I.Center or S.I.FocusCenter or S.I.LightPos or S.I.Before
-check(c.x == 0.5 and c.y == 0.5, "Reset Placement centres the glass")
+local c = S.I.Center or S.I.FocusCenter or S.I.LightPos or S.I.Before or S.I.GrainPos
+local rx, ry = 0.5, 0.5
+if S.I.GrainPos then rx, ry = 0.1, 0.875 end
+check(c.x == rx and c.y == ry, "Reset Placement centres the glass")
 
 req.IsQuick = function() return true end
 S.Process(req)

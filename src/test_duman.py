@@ -179,6 +179,44 @@ def physics():
     check("light follows the brightest area", abs(top[1] - 1400) <= 60 and abs(top[2] - 225) <= 60, f"found at {top[1:]}")
 
 
+def real():
+    """Real Droplets against an independent integral of the same physics, and against the Monte Carlo of all scattering orders."""
+    import json, numpy as np
+    sys.path.insert(0, str(Path(__file__).parent / "air_lab"))
+    from mie import droplets, hgd, norm, error, MU, TH
+    K = json.loads((Path(__file__).parent / "air_lab" / "knots.json").read_text())
+    par = lambda d: [float(np.interp(math.log(d), np.log(K["d"]), np.array(K["p"])[:, i])) for i in range(4)]
+    def blunt(q, s):
+        a = ((1 - q[0]) ** 2 + s * s) / q[0]
+        return [1 + a / 2 - math.sqrt(a + a * a / 4)] + q[1:]
+    for d in (0.4, 1.2, 10.0):
+        b = droplets(d, n=21)
+        e = error(hgd(MU, par(d)), norm(sum(b[k][1] for k in "rgb") / 3))
+        check(f"phase function of {d} um droplets", e < 0.45, f"typical miss {100 * e:.0f}% (the original formula misses by 200-500%)")
+    t = build.render("Duman 00 Morning Haze")
+    white, black, px = flat(1.0), flat(0.0), lambda b, x, y: H.pixel(b, W, x, y)
+    w = px(run(t, white, ui_air=1, ui_vis=50, ui_far=50, ui_dsz=5.0), 960, 540)
+    check("contrast falls to 2% at the visibility", abs(w[1] - 0.02) < 5e-4, f"{100 * w[1]:.2f}%")
+    c = [px(run(t, white, ui_air=1, ui_vis=80, ui_far=40, ui_dsz=d), 960, 540) for d in (0.3, 1.2, 20.0)]
+    check("fine smoke reddens the scene behind, fog leaves it neutral", c[0][0] > 1.3 * c[0][2] and abs(c[2][0] / c[2][2] - 1) < 0.03, " ".join(f"r/b {v[0] / v[2]:.2f}" for v in c))
+    far, L, power = 60.0, 8.0, 0.25 * 64 * 0.35 + 0.5
+    z = np.concatenate([np.linspace(0, 16, 8001), np.linspace(16.01, far, 1000)])
+    for d, vis in ((1.2, 120.0), (10.0, 40.0)):
+        s = 3.912 / vis; q = blunt(par(d), 0.06); out = []
+        for x in (1000, 1100, 1400, 1800):
+            th = math.atan((x + 0.5 - 960) / 960 * 18 / 35); zz = z / math.cos(th) * 1.0
+            u = np.array([math.sin(th), math.cos(th)]); l = np.array([0, L]) - zz[:, None] * u; r = np.sqrt((l * l).sum(1)); mu = l @ u / r
+            f = lambda k: hgd(mu, (q[0] * k, q[1] * k, q[2] * k, q[3])) / (r * r + 0.01)
+            one = power * np.trapezoid(s * np.exp(-s * (zz + r)) * f(1), zz); more = power * np.trapezoid(s * (0.187 * f(0.661) + 0.035 * f(0.437)), zz)
+            a, b = (px(run(t, black, ui_air=1, ui_vis=vis, ui_dsz=d, ui_type=1, ui_ldist=L, ui_int=1, ui_ms=m, ui_far=far, ui_quality=3), x, 540)[1] for m in (0, 1))
+            out.append((a / one, b / (one + more)))
+        check(f"lamp in {d} um haze, visibility {vis:.0f} m: kernel against the integral", all(0.93 < v < 1.07 for p in out for v in p), " ".join(f"{p[0]:.3f}/{p[1]:.3f}" for p in out))
+    # The same haze must not change the exposure when only the steps change
+    a, b = (run(t, black, ui_air=1, ui_vis=80, ui_type=1, ui_ldist=8, ui_int=1, ui_lx=0.3, ui_ly=0.3, ui_quality=q) for q in (1, 3))
+    cc = H.compare(a, b, W, HH)
+    check("real droplets: standard matches final", cc["mean"] < 0.03 * sum(px(b, 960, 540)) / 3, f"mean difference {cc['mean']:.1e} of {sum(px(b, 960, 540)) / 3:.3f}")
+
+
 def motion():
     """Smoke and openings must move smoothly: close frames alike, distant frames different, no flicker with nothing moving."""
     t = build.render("Duman 02 Forest Rays")
@@ -198,7 +236,7 @@ def motion():
 def noise():
     """Grain left in smooth haze, measured on a black picture."""
     black = flat(0.0)
-    for n in ("00", "02", "05", "06", "11", "17", "18"):
+    for n in ("00", "02", "05", "06", "11", "17", "18", "20", "21", "22", "24"):
         name = next(k for k in build.PRESETS if k.split()[1] == n)
         t = build.render(name)
         v = []
@@ -220,7 +258,7 @@ def stress():
     bad, n = [], 0
     for i, base in enumerate((hi, lo, {**hi, "ui_lx": 0.0, "ui_ly": 0.0, "ui_mm": 10.0, "ui_g": -0.5}, {**lo, "ui_dens": 1.0, "ui_int": 10.0, "ui_lx": 0.0, "ui_ly": 0.0})):
         for k in range(12):
-            ov = {**base, "ui_type": k % 3, "ui_gobo": k % 8, "ui_optic": k % 4, "ui_depth": k % 4, "ui_space": (0, 2, 3, 7)[k // 3], "ui_auto": k % 2, "ui_quality": 0}
+            ov = {**base, "ui_type": k % 3, "ui_gobo": k % 8, "ui_optic": k % 4, "ui_depth": k % 4, "ui_air": k // 2 % 2, "ui_space": (0, 2, 3, 7)[k // 3], "ui_auto": k % 2, "ui_quality": 0}
             r, _ = H.render(t, img, w, h, frame=100000 if k % 5 == 0 else k, **ov)
             n += 1
             c = H.compare(r, img, w, h)
@@ -245,7 +283,7 @@ if __name__ == "__main__":
     part = sys.argv[1] if len(sys.argv) > 1 else "all"
     if part == "sheet":
         sheet(*sys.argv[2:])
-    for k, f in dict(physics=physics, motion=motion, noise=noise, stress=stress, timing=timing).items():
+    for k, f in dict(physics=physics, real=real, motion=motion, noise=noise, stress=stress, timing=timing).items():
         if part in ("all", k):
             f()
     print(f"\n{part}: " + ("ALL PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))

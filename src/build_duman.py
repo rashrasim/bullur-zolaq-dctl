@@ -16,7 +16,7 @@ BASE = dict(type=SUN, lx=0.55, ly=0.75, auto=0, ldist=12.0, int=1.0, kelvin=5200
             aimX=0.0, aimY=-0.6, aimD=8.0, cone=30.0, coneS=0.35,
             gobo=0, gScale=1.0, gSoft=0.3, gRot=0.0, gMove=0.3,
             shaft=0.6, shLen=0.7, shSoft=0.35, thresh=0.35,
-            dens=0.35, g=0.6, ext=0.7, amb=0.4, ambM=0.8, fogC=WHITE, rayl=0.25, hgt=30.0,
+            dens=0.35, g=0.6, ext=0.7, amb=0.4, ambM=0.8, fogC=WHITE, rayl=0.25, air=0, dsz=1.2, vis=200.0, ms=1.0, hgt=30.0,
             nAmt=0.35, nSize=2.0, wind=0.25, turb=0.4, diff=0.2, halo=0.3,
             optic=0, optA=1.0, drop=12.0,
             dust=0.0, dNum=1.0, dSize=1.0, dFocus=2.5,
@@ -53,8 +53,17 @@ PRESETS = {
     "Duman 18 Old Barn": dict(depth=1, lx=1.2, ly=1.3, gobo="holes", gScale=1.1, gSoft=0.15, gMove=0.0, int=7.0, kelvin=4000.0, dens=0.45, g=0.45, shaft=0.0, nAmt=0.55, nSize=0.8, amb=0.2,
                               dust=1.6, far=14.0),
     "Duman 19 Depth From Alpha": dict(alpha=True, depth=3, dens=0.5, amb=0.8, shaft=0.8),
+    # Real Droplets: density is set as visibility in metres, colour and direction follow from the particle size
+    "Duman 20 Real Hazer Windows": dict(air=1, dsz=1.2, vis=110.0, depth=1, lx=-1.2, ly=0.95, gobo="window", gScale=1.0, gSoft=0.12, gMove=0.0, int=4.5, kelvin=4300.0, shaft=0.0,
+                                        nAmt=0.4, nSize=1.2, wind=0.1, far=9.0, near=2.5, dust=0.6, amb=0.1, rayl=0.0, halo=0.3),
+    "Duman 21 Real Street Fog": dict(air=1, dsz=10.0, vis=60.0, depth=1, type=LAMP, lx=0.45, ly=0.62, ldist=7.0, int=1.6, kelvin=2300.0, shaft=0.0, nAmt=0.35, nSize=2.5, wind=0.3,
+                                     amb=0.3, halo=0.8, diff=0.45, rayl=0.0, far=30.0),
+    "Duman 22 Real Smoke Beam": dict(air=1, dsz=0.4, vis=60.0, depth=1, type=BEAM, lx=-0.65, ly=1.25, ldist=9.0, aimX=0.25, aimY=-0.7, aimD=7.0, cone=17.0, coneS=0.25, int=9.0, kelvin=6200.0,
+                                     shaft=0.0, nAmt=0.75, nSize=1.1, wind=0.2, turb=0.7, amb=0.08, rayl=0.0, far=16.0, dust=0.3),
+    "Duman 23 Real Morning Mist": dict(air=1, dsz=8.0, vis=260.0, lx=0.45, ly=0.7, int=0.32, kelvin=4300.0, shaft=0.35, nAmt=0.3, nSize=4.0, amb=0.5, rayl=0.0, far=60.0, diff=0.25, halo=0.3),
+    "Duman 24 Real Backlight Haze": dict(air=1, dsz=1.2, vis=160.0, depth=1, lx=0.15, ly=0.85, gobo="leaves", gScale=1.0, gSoft=0.25, int=0.8, kelvin=4800.0, shaft=0.2, nAmt=0.35, amb=0.1, rayl=0.0, far=25.0),
 }
-INT_KEYS = {"type", "auto", "gobo", "optic", "depth"}
+INT_KEYS = {"air", "type", "auto", "gobo", "optic", "depth"}
 
 DEPTH_UI = "DEFINE_UI_PARAMS(ui_dInv, White Is Near, DCTLUI_CHECK_BOX, 1)"
 DEPTH_READ = """    if (ui_depth == DP_MAP)                                 // depth maps hold 1 / distance

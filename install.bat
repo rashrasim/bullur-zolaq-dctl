@@ -1,5 +1,5 @@
 @echo off
-rem Installs Bullur, Zolaq, Duman and Sinma: DCTL files (Color and Edit page), Fuses (Fusion page)
+rem Installs Bullur, Zolaq, Duman, Sinma and Tikis: DCTL files (Color and Edit page), Fuses (Fusion page)
 rem and Edit page effect templates.
 rem Optional argument: a test folder; LUT and Fusion folders are made inside it.
 setlocal
@@ -16,7 +16,7 @@ if not exist "%LUT%\" (
   echo Is DaVinci Resolve installed?
   goto fail
 )
-for %%P in (Bullur Zolaq Duman Sinma) do (
+for %%P in (Bullur Zolaq Duman Sinma Tikis) do (
   if not exist "%LUT%\%%P\" mkdir "%LUT%\%%P"
   copy /y "%~dp0%%P\*.dctl" "%LUT%\%%P\" >nul || goto copyfail
   echo Installed %%P DCTL
@@ -31,7 +31,7 @@ echo Installed Fuses, Edit page effects and transitions
 echo.
 echo Restart DaVinci Resolve. Then:
 echo   Color page  - Effects - ResolveFX Color - DCTL
-echo   Fusion page - Add Tool - Fuses - BULLUR / ZOLAQ / DUMAN / SINMA
+echo   Fusion page - Add Tool - Fuses - BULLUR / ZOLAQ / DUMAN / SINMA / TIKIS
 echo   Edit page   - Effects - Fusion Effects - BULLUR Glass / ZOLAQ Anamorphic / DUMAN Atmosphere / SINMA Prism
 echo   Edit page   - Effects - Video Transitions - Fusion Transitions - SINMA Prism
 echo   Edit page   - Effects - Video Transitions - ResolveFX Color - DCTL, then choose Sinma

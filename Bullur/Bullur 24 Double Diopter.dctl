@@ -183,13 +183,14 @@ __DEVICE__ float3 g_fromLin(float3 c, int s) { return make_float3(g_fromLin1(c.x
 // A glass solid is the intersection of up to 20 quadrics
 //     f(p) = a x^2 + b y^2 + c z^2 + g x + h y + k z + d  <= 0
 // which covers planes, convex and concave spheres, cylinders and cones.
-typedef struct { float a, b, c, g, h, k, d; int front; } GQuad;
+typedef struct { float a, b, c, g, h, k, d; int front, flat; } GQuad;
 typedef struct { GQuad q[G_MAXQ]; int n; int convex; float bound; } GSolid;
 
 __DEVICE__ GQuad g_quad(float a, float b, float c, float g, float h, float k, float d, int front)
 {
     GQuad q;
     q.a = a; q.b = b; q.c = c; q.g = g; q.h = h; q.k = k; q.d = d; q.front = front;
+    q.flat = a == 0.0f && b == 0.0f && c == 0.0f ? 1 : 0;
     return q;
 }
 __DEVICE__ float g_f(GPTR const GQuad* q, float3 p)
@@ -402,6 +403,14 @@ __DEVICE__ GHit g_exit(GPTR const GSolid* s, float3 o, float3 d)
     h.t = G_FAR; h.id = -1;
     for (int i = 0; i < s->n; i++)
     {
+        if (s->q[i].flat)                       // plane: one crossing, a way out only when the ray runs along its normal
+        {
+            const float B = s->q[i].g * d.x + s->q[i].h * d.y + s->q[i].k * d.z;
+            if (B < 1.0e-9f) continue;
+            const float t = -(o.x * s->q[i].g + o.y * s->q[i].h + o.z * s->q[i].k + s->q[i].d) / B;
+            if (t > 1.0e-4f && t < h.t) { h.t = t; h.id = i; }
+            continue;
+        }
         float2 r = g_roots(&s->q[i], o, d);
         if (r.x > 1.0e-4f && r.x < h.t && g_slope(&s->q[i], g_mad(o, d, r.x), d) > 0.0f) { h.t = r.x; h.id = i; }
         if (r.y > 1.0e-4f && r.y < h.t && g_slope(&s->q[i], g_mad(o, d, r.y), d) > 0.0f) { h.t = r.y; h.id = i; }
@@ -420,6 +429,17 @@ __DEVICE__ GHit g_enter(GPTR const GSolid* s, float3 o, float3 d)
         int id = -1;
         for (int i = 0; i < s->n; i++)
         {
+            if (s->q[i].flat)
+            {
+                const float B = s->q[i].g * d.x + s->q[i].h * d.y + s->q[i].k * d.z;
+                const float C = o.x * s->q[i].g + o.y * s->q[i].h + o.z * s->q[i].k + s->q[i].d;
+                if (_fabs(B) < 1.0e-9f) { if (C > 0.0f) return h; continue; }
+                const float t = -C / B;
+                if (B > 0.0f) tout = _fminf(tout, t);
+                else if (t > tin) { tin = t; id = i; }
+                if (tin >= tout) return h;
+                continue;
+            }
             float2 r = g_roots(&s->q[i], o, d);
             if (r.x >= G_FAR && r.y >= G_FAR)
             {
@@ -686,10 +706,28 @@ __DEVICE__ float3 g_reflectance(GEnv e, float F, float cosi)
     return make_float3(F + (1.0f - F) * k * c.x, F + (1.0f - F) * k * c.y, F + (1.0f - F) * k * c.z);
 }
 
+// The first surface is the same for every wavelength, so it is worked out once per sample.
+typedef struct { float3 o, n, rd, mirror; float cosi; } GFirst;
+__DEVICE__ GFirst g_first(GEnv e, GPTR const GSolid* s, GPTR const GArr* a, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB,
+                          float3 o, float3 d, GHit h, int copy, float r1, float r2, float j1, float j2)
+{
+    GFirst f;
+    f.o = g_mad(o, d, h.t);
+    const float3 gn = g_grad(&s->q[h.id], f.o);
+    f.n = g_surface(e, &s->q[h.id], f.o, gn, r1, r2);
+    f.cosi = -g_dot(d, f.n);
+    if (f.cosi < 0.001f) { f.n = gn; f.cosi = _fmaxf(-g_dot(d, f.n), 0.0f); }
+    f.rd = g_norm(g_mad(d, f.n, 2.0f * f.cosi));
+    f.mirror = make_float3(0.0f, 0.0f, 0.0f);
+    if (e.refl > 0.0f || e.light > 0.0f)
+        f.mirror = g_world(e, p_TexR, p_TexG, p_TexB, g_mad(a->pos[copy], g_toWorld(a->bas[copy], f.o), e.size), g_toWorld(a->bas[copy], f.rd), j1, j2);
+    return f;
+}
+
 // Follows one wavelength through the glass. o, d are local; first hit is known.
 // A second pass follows the light reflected at the first exit (internal ghost).
 __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, GPTR const GArr* a, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB,
-                          float3 o, float3 d, GHit h, int copy, float ior, float r1, float r2, float j1, float j2)
+                          float3 o, float3 d, GHit h, int copy, float ior, GPTR const GFirst* f0, float r1, float r2, float j1, float j2)
 {
     float3 sum = make_float3(0.0f, 0.0f, 0.0f);
     float3 thru = make_float3(1.0f, 1.0f, 1.0f);
@@ -721,25 +759,31 @@ __DEVICE__ float3 g_trace(GEnv e, GPTR const GSolid* s, GPTR const GArr* a, __TE
                 }
                 if (h.id < 0) break;
             }
-            o = g_mad(o, d, h.t);
-            if (inside) path += h.t;
-            float3 gn = g_grad(&s->q[h.id], o);      // true outward normal
-            float3 n = gn;
-            if (inside == 0 || s->q[h.id].front) n = g_surface(e, &s->q[h.id], o, gn, r1, r2);
-            if (inside) { n = g_scl(n, -1.0f); gn = g_scl(gn, -1.0f); }
-            float cosi = -g_dot(d, n);
-            if (cosi < 0.001f) { n = gn; cosi = _fmaxf(-g_dot(d, n), 0.0f); }
+            float3 n;
+            float cosi;
+            if (b == 0) { o = f0->o; n = f0->n; cosi = f0->cosi; }
+            else
+            {
+                o = g_mad(o, d, h.t);
+                if (inside) path += h.t;
+                float3 gn = g_grad(&s->q[h.id], o);  // true outward normal
+                n = gn;
+                if (inside == 0 || s->q[h.id].front) n = g_surface(e, &s->q[h.id], o, gn, r1, r2);
+                if (inside) { n = g_scl(n, -1.0f); gn = g_scl(gn, -1.0f); }
+                cosi = -g_dot(d, n);
+                if (cosi < 0.001f) { n = gn; cosi = _fmaxf(-g_dot(d, n), 0.0f); }
+            }
 
             float n1 = inside ? ior : 1.0f, n2 = inside ? 1.0f : ior;
             float F = g_fresnel(cosi, n1, n2);
-            float3 rd = g_norm(g_mad(d, n, 2.0f * cosi));
+            const float3 rd = b == 0 ? f0->rd : g_norm(g_mad(d, n, 2.0f * cosi));
 
             if (inside && F >= 1.0f) d = rd;
             else
             {
                 float3 R = g_reflectance(e, F, inside ? _sqrtf(_fmaxf(1.0f - ior * ior * (1.0f - cosi * cosi), 0.0f)) : cosi);
                 if (b == 0 && (e.refl > 0.0f || e.light > 0.0f))
-                    sum = g_mul(g_world(e, p_TexR, p_TexG, p_TexB, g_mad(a->pos[copy], g_toWorld(a->bas[copy], o), e.size), g_toWorld(a->bas[copy], rd), j1, j2), R);
+                    sum = g_mul(f0->mirror, R);
                 if (inside && pass == 0 && !ghost && e.ghost > 0.0f)
                 {
                     ghost = 1;
@@ -1231,6 +1275,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
         cover += 1.0f;
         if (ui_view != VW_RESULT) continue;
         const float r1 = g_frac(s4 + fi * 0.6180340f), r2 = g_frac(s5 + fi * 0.7320508f);
+        const GFirst f0 = g_first(e, &solid, &arr, p_TexR, p_TexG, p_TexB, lo, ld, first, copy, r1, r2, j1, j2);
         for (int k = 0; k < waves; k++)
         {
             float3 w = make_float3(1.0f, 1.0f, 1.0f);
@@ -1242,7 +1287,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTU
                 w = make_float3(_fmaxf(0.0f, 1.0f - 2.0f * lam), 1.0f - _fabs(2.0f * lam - 1.0f), _fmaxf(0.0f, 2.0f * lam - 1.0f));
                 w = g_mul(w, make_float3(4.0f / 3.0f, 2.0f / 3.0f, 4.0f / 3.0f));      // unit mean per channel
             }
-            acc = g_add(acc, g_mul(w, g_trace(e, &solid, &arr, p_TexR, p_TexG, p_TexB, lo, ld, first, copy, ior, r1, r2, j1, j2)));
+            acc = g_add(acc, g_mul(w, g_trace(e, &solid, &arr, p_TexR, p_TexG, p_TexB, lo, ld, first, copy, ior, &f0, r1, r2, j1, j2)));
             wgt = g_add(wgt, w);
         }
         }

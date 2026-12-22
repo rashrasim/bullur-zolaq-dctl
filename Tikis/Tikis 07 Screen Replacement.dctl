@@ -1,0 +1,341 @@
+// ============================================================================
+//  TIKIS - Invisible Join for DaVinci Resolve Studio          [Tikis 07 Screen Replacement]
+//  Makes an inserted element sit in its shot: light of the background on its
+//  edges, clean edge colour, the same softness, the same air, the same grain.
+//  Color page: the alpha is the mask of the insert (Magic Mask, key, matte).
+//  Fusion page: Input is the background, the second input is the cut out insert.
+//  GENERATED FILE: edit src/tikis.template.dctl and run src/build_tikis.py
+// ============================================================================
+DEFINE_DCTL_ALPHA_MODE_STRAIGHT
+
+DEFINE_UI_PARAMS(ui_inv, Invert Mask, DCTLUI_CHECK_BOX, 0)
+
+DEFINE_UI_PARAMS(ui_choke, Edge Shrink px, DCTLUI_SLIDER_FLOAT, 0.2, -6.0, 6.0, 0.05)
+DEFINE_UI_PARAMS(ui_soft, Edge Softness px, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 10.0, 0.05)
+DEFINE_UI_PARAMS(ui_fix, Edge Color Fix, DCTLUI_SLIDER_FLOAT, 0.3, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_blur, Match Softness px, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 12.0, 0.05)
+
+DEFINE_UI_PARAMS(ui_wrap, Light Wrap, DCTLUI_SLIDER_FLOAT, 0.15, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_reach, Light Reach, DCTLUI_SLIDER_FLOAT, 0.1, 0.005, 0.5, 0.005)
+DEFINE_UI_PARAMS(ui_back, Light On Background, DCTLUI_SLIDER_FLOAT, 1.2, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_air, Air In Front, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_shd, Shadow, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_shX, Shadow X, DCTLUI_SLIDER_FLOAT, 0.03, -0.5, 0.5, 0.005)
+DEFINE_UI_PARAMS(ui_shY, Shadow Y, DCTLUI_SLIDER_FLOAT, -0.03, -0.5, 0.5, 0.005)
+DEFINE_UI_PARAMS(ui_shS, Shadow Softness, DCTLUI_SLIDER_FLOAT, 0.05, 0.0, 0.3, 0.005)
+
+DEFINE_UI_PARAMS(ui_grain, Grain Match, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_gx, Grain Patch X, DCTLUI_SLIDER_FLOAT, -0.8, -1.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_gy, Grain Patch Y, DCTLUI_SLIDER_FLOAT, 0.75, -1.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_gSize, Grain Patch Size px, DCTLUI_SLIDER_FLOAT, 96.0, 24.0, 300.0, 1.0)
+
+DEFINE_UI_PARAMS(ui_space, Input Gamma, DCTLUI_COMBO_BOX, 0, { CS_REC709, CS_SRGB, CS_LINEAR, CS_DI, CS_ACESCCT, CS_LOGC3, CS_LOGC4, CS_SLOG3, CS_VLOG, CS_LOG3G10 }, { Rec709 Gamma 2.4, sRGB, Linear, DaVinci Intermediate, ACEScct, ARRI LogC3, ARRI LogC4, Sony SLog3, Panasonic VLog, RED Log3G10 })
+DEFINE_UI_PARAMS(ui_quality, Quality, DCTLUI_COMBO_BOX, 1, { QL_DRAFT, QL_STANDARD, QL_HIGH, QL_FINAL }, { Draft, Standard, High, Final Render })
+DEFINE_UI_PARAMS(ui_mix, Mix, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_view, View, DCTLUI_COMBO_BOX, 0, { VW_RESULT, VW_PLAIN, VW_MASK, VW_LIGHT, VW_GRAIN, VW_BLACKS }, { Result, Plain Join, Mask And Grain Patch, Added Light, Grain x8, Blacks x16 })
+
+#ifndef G_HOST_DEFINED
+#define G_PIX(x, y, h) make_float3(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y))
+#define G_CUT(x, y, h) make_float4(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y), _tex2D(p_TexA, x, y))
+#define G_USE_ENV 0
+#define ui_prem 0
+#endif
+
+#define G_PI 3.14159265f
+
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return make_float3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return make_float3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+
+
+__DEVICE__ float3 g_mad(float3 a, float3 b, float s) { return make_float3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s); }
+__DEVICE__ float3 g_scl(float3 a, float s) { return make_float3(a.x * s, a.y * s, a.z * s); }
+__DEVICE__ float3 t_mix(float3 a, float3 b, float t) { return make_float3(_mix(a.x, b.x, t), _mix(a.y, b.y, t), _mix(a.z, b.z, t)); }
+
+// two: background and insert are separate pictures; otherwise both are in one picture and the mask tells them apart
+typedef struct { int W, H, space, two, prem, inv; } TJoin;
+
+__DEVICE__ int t_clamp(int v, int n) { return v < 0 ? 0 : (v >= n ? n - 1 : v); }
+
+// The insert: straight linear colour and coverage.
+__DEVICE__ float4 t_cut(TJoin J, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA, int x, int y)
+{
+    const int cx = t_clamp(x, J.W), cy = t_clamp(y, J.H);
+    const float4 c = G_CUT(cx, cy, J.H);
+    float a = _clampf(c.w, 0.0f, 1.0f);
+    float k = 1.0f;
+    if (J.two && J.prem) k = a > 1.0e-6f ? 1.0f / a : 0.0f;
+    if (J.inv) a = 1.0f - a;
+    const float3 l = g_toLin(make_float3(c.x * k, c.y * k, c.z * k), J.space);
+    return make_float4(l.x, l.y, l.z, a);
+}
+
+__DEVICE__ float3 t_bg(TJoin J, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA, int x, int y)
+{
+    const int cx = t_clamp(x, J.W), cy = t_clamp(y, J.H);
+    return g_toLin(G_PIX(cx, cy, J.H), J.space);
+}
+
+// Grain lives in the picture as it was recorded; only linear pictures need a curve first.
+__DEVICE__ float t_enc1(float v, int s) { return s == CS_LINEAR ? g_fromLin1(v, CS_REC709) : v; }
+__DEVICE__ float3 t_enc(float3 c, int s) { return make_float3(t_enc1(c.x, s), t_enc1(c.y, s), t_enc1(c.z, s)); }
+__DEVICE__ float3 t_dec(float3 c, int s) { return s == CS_LINEAR ? g_toLin(c, CS_REC709) : c; }
+
+// Fine structure of a picture at one pixel: the pixel against a ring of twelve around it.
+typedef struct { float3 fine, mean; } TFine;
+__DEVICE__ TFine t_fine(TJoin J, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA, int x, int y)
+{
+    float3 m = make_float3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 12; i++)
+    {
+        const float r = 2.0f + 0.32f * (float)i, th = 2.39996323f * (float)i;
+        const int ax = t_clamp(x + (int)_floorf(r * _cosf(th) + 0.5f), J.W), ay = t_clamp(y + (int)_floorf(r * _sinf(th) + 0.5f), J.H);
+        m = g_mad(m, t_enc(G_PIX(ax, ay, J.H), J.space), 1.0f / 12.0f);
+    }
+    const int cx = t_clamp(x, J.W), cy = t_clamp(y, J.H);
+    const float3 c = t_enc(G_PIX(cx, cy, J.H), J.space);
+    const float k = 0.96077f, lim = 0.09f;                  // sqrt(12 / 13): the ring has noise of its own
+    TFine f;
+    f.mean = m;
+    f.fine = make_float3(_clampf((c.x - m.x) * k, -lim, lim), _clampf((c.y - m.y) * k, -lim, lim), _clampf((c.z - m.z) * k, -lim, lim));
+    return f;
+}
+
+__DEVICE__ float t_lum(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+// Grain is strongest in the middle tones and weak near black and white.
+__DEVICE__ float t_grainAt(float e) { const float v = _clampf(e, 0.0f, 1.0f); return 0.3f + 2.8f * v * (1.0f - v); }
+
+// Real grain of the background, cut from a flat patch the user points at and laid out in shuffled tiles.
+__DEVICE__ float3 t_grain(TJoin J, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA, int x, int y, int frame, float gx, float gy, float size, float level)
+{
+    const int P = (int)size;
+    const int px = (int)((0.5f + 0.5f * gx) * (float)J.W) - P / 2, py = (int)((0.5f - 0.5f * gy) * (float)J.H) - P / 2;
+    float3 sum = make_float3(0.0f, 0.0f, 0.0f);
+    float ww = 0.0f;
+    for (int k = 0; k < 2; k++)                             // two layouts, half a tile apart, crossfaded without losing strength
+    {
+        const int ox = x + k * P / 2, oy = y + k * P / 2;
+        const int tx = ox / P, ty = oy / P;
+        int ix = ox - tx * P, iy = oy - ty * P;
+        const float ex = 2.0f * _fminf((float)ix + 0.5f, (float)P - (float)ix - 0.5f) / (float)P, ey = 2.0f * _fminf((float)iy + 0.5f, (float)P - (float)iy - 0.5f) / (float)P;
+        const float w = _sinf(0.5f * G_PI * ex) * _sinf(0.5f * G_PI * ey);
+        ww += w * w;
+        if (g_rand(tx, ty, frame, 61 + k) > 0.5f) ix = P - 1 - ix;
+        if (g_rand(tx, ty, frame, 71 + k) > 0.5f) iy = P - 1 - iy;
+        ix = (ix + (int)(g_rand(tx, ty, frame, 81 + k) * (float)P)) % P;
+        iy = (iy + (int)(g_rand(tx, ty, frame, 91 + k) * (float)P)) % P;
+        const TFine f = t_fine(J, p_TexR, p_TexG, p_TexB, p_TexA, px + ix, py + iy);
+        sum = g_mad(sum, f.fine, w * t_grainAt(level) / t_grainAt(t_lum(f.mean)));
+    }
+    // the squares of the two weights do not add up to one everywhere: put the strength back
+    return g_scl(sum, 1.0f / _sqrtf(_fmaxf(ww, 1.0e-9f)));
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float4 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA)
+{
+    const float3 src = G_PIX(p_X, p_Y, p_Height);
+    TJoin J;
+    J.W = p_Width; J.H = p_Height; J.space = ui_space; J.two = G_USE_ENV; J.prem = ui_prem; J.inv = ui_inv;
+    const float px = (float)min(p_Width, p_Height) / 1080.0f;           // lengths given in pixels mean pixels of an HD frame
+    const int ql = ui_quality;
+    const int T = ql == 0 ? 12 : (ql == 1 ? 24 : (ql == 2 ? 48 : 96));
+    const float s1 = 2.0f * G_PI * g_rand(p_X, p_Y, TIMELINE_FRAME_INDEX, 1), s2 = g_rand(p_X, p_Y, TIMELINE_FRAME_INDEX, 2);
+
+    const float4 own = t_cut(J, p_TexR, p_TexG, p_TexB, p_TexA, p_X, p_Y);
+    const float3 bg0 = t_bg(J, p_TexR, p_TexG, p_TexB, p_TexA, p_X, p_Y);
+    const float3 own3 = make_float3(own.x, own.y, own.z);
+    const float3 plain = t_mix(bg0, own3, own.w);
+
+    // --- edge: where it is, how soft it is, and which colours belong to which side
+    float3 F = own3, B = bg0;
+    float A = own.w;
+    const float soft = _fmaxf(ui_soft, ui_blur) * px, choke = ui_choke * px;
+    const float rs = soft + _fabs(choke);
+    if (rs > 0.05f || ui_fix > 0.0f)
+    {
+        const float ra = rs > 0.05f ? rs + 0.7f : 0.0f, rc = rs + 2.5f * px;
+        float am = 0.0f, solid = 0.0f, wf = 0.0f, wb = 0.0f;
+        float3 fs = make_float3(0.0f, 0.0f, 0.0f), bs = make_float3(0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < T; i++)
+        {
+            const float u = _sqrtf(((float)i + s2) / (float)T), th = 2.39996323f * (float)i + s1;
+            const float c = _cosf(th) * u, s = _sinf(th) * u;
+            const int qx = (int)_floorf((float)p_X + 0.5f + c * rc), qy = (int)_floorf((float)p_Y + 0.5f + s * rc);
+            const float4 q = t_cut(J, p_TexR, p_TexG, p_TexB, p_TexA, qx, qy);
+            const float kf = q.w * q.w * q.w, kb = (1.0f - q.w) * (1.0f - q.w) * (1.0f - q.w);     // solid pixels speak, mixed ones hardly
+            solid += q.w / (float)T;
+            fs = g_mad(fs, make_float3(q.x, q.y, q.z), kf); wf += kf;
+            if (!J.two) { bs = g_mad(bs, make_float3(q.x, q.y, q.z), kb); wb += kb; }
+            if (ra > 0.0f)
+            {
+                const float4 e = t_cut(J, p_TexR, p_TexG, p_TexB, p_TexA, (int)_floorf((float)p_X + 0.5f + c * ra), (int)_floorf((float)p_Y + 0.5f + s * ra));
+                am += e.w / (float)T;
+            }
+        }
+        if (ra > 0.0f)
+        {   // share of the disc that is covered -> distance to the edge -> edge moved by the shrink
+            const float h = 2.0f * am - 1.0f;
+            A = choke == 0.0f ? am : _clampf(0.5f + (h * (0.785f + 0.215f * h * h) * ra - choke) / _fmaxf(2.0f * soft, 1.0f), 0.0f, 1.0f);
+        }
+        if (wf > 0.0f)
+        {
+            const float t = _fmaxf(ui_fix * _clampf(2.0f * (1.0f - solid), 0.0f, 1.0f), 1.0f - g_smooth(0.0f, 0.5f, own.w));
+            F = t_mix(F, g_scl(fs, 1.0f / wf), t);
+        }
+        if (!J.two && wb > 0.0f) B = t_mix(B, g_scl(bs, 1.0f / wb), g_smooth(0.0f, 0.5f, own.w));
+    }
+
+    if (ui_blur > 0.0f && A > 0.0f)                                      // the insert is sharper than the lens of the shot
+    {
+        float3 s = make_float3(0.0f, 0.0f, 0.0f);
+        float w = 0.0f;
+        for (int i = 0; i < T; i++)
+        {
+            const float u = _sqrtf(((float)i + s2) / (float)T) * ui_blur * px, th = 2.39996323f * (float)i + s1;
+            const float4 q = t_cut(J, p_TexR, p_TexG, p_TexB, p_TexA, (int)_floorf((float)p_X + 0.5f + u * _cosf(th)), (int)_floorf((float)p_Y + 0.5f + u * _sinf(th)));
+            s = g_mad(s, make_float3(q.x, q.y, q.z), q.w); w += q.w;
+        }
+        if (w > 0.0f) F = t_mix(F, g_scl(s, 1.0f / w), g_smooth(0.0f, 0.5f, own.w));
+    }
+
+    // --- light that the lens spreads from one side to the other. Spread function 1 / (1 + r^2/s^2)^1.5, taps drawn from
+    //     it, so each carries the same light; half of the light lands within the reach.
+    float3 wrap = make_float3(0.0f, 0.0f, 0.0f), back = make_float3(0.0f, 0.0f, 0.0f);
+    if ((ui_wrap > 0.0f && A > 0.0f) || (ui_back > 0.0f && A < 1.0f))
+    {
+        const int N = 6 * T;
+        const float s = ui_reach * (float)min(p_Width, p_Height) / 1.7320508f;
+        float3 gb = make_float3(0.0f, 0.0f, 0.0f), gf = make_float3(0.0f, 0.0f, 0.0f);
+        float ab = 0.0f;
+        for (int i = 0; i < N; i++)
+        {
+            const float v = 1.0f - 0.917f * ((float)i + s2) / (float)N, th = 2.39996323f * (float)i + s1;
+            const float r = s * _sqrtf(_fmaxf(1.0f / (v * v) - 1.0f, 0.0f));
+            const int qx = (int)_floorf((float)p_X + 0.5f + r * _cosf(th)), qy = (int)_floorf((float)p_Y + 0.5f + r * _sinf(th));
+            const float4 q = t_cut(J, p_TexR, p_TexG, p_TexB, p_TexA, qx, qy);
+            const float3 b = J.two ? t_bg(J, p_TexR, p_TexG, p_TexB, p_TexA, qx, qy) : make_float3(q.x, q.y, q.z);
+            gb = g_mad(gb, b, (1.0f - q.w) / (float)N);
+            gf = g_mad(gf, make_float3(q.x, q.y, q.z), q.w / (float)N);
+            ab += (1.0f - q.w) / (float)N;
+        }
+        // only what is brighter than the place it falls on is seen; equal neighbours change nothing
+        const float kw = 0.3f * ui_wrap * A, kb = 0.3f * ui_back * (1.0f - A);
+        wrap = make_float3(kw * _fmaxf(gb.x - F.x * ab, 0.0f), kw * _fmaxf(gb.y - F.y * ab, 0.0f), kw * _fmaxf(gb.z - F.z * ab, 0.0f));
+        back = make_float3(kb * _fmaxf(gf.x - B.x * (1.0f - ab), 0.0f), kb * _fmaxf(gf.y - B.y * (1.0f - ab), 0.0f), kb * _fmaxf(gf.z - B.z * (1.0f - ab), 0.0f));
+    }
+
+    if (ui_air > 0.0f && A > 0.0f)                                       // the haze that already lies over the background
+    {
+        float3 s = make_float3(0.0f, 0.0f, 0.0f);
+        float w = 0.0f;
+        for (int j = 0; j < 12; j++)
+            for (int i = 0; i < 20; i++)
+            {
+                const int qx = (2 * i + 1) * p_Width / 40, qy = (2 * j + 1) * p_Height / 24;
+                const float k = J.two ? 1.0f : 1.0f - t_cut(J, p_TexR, p_TexG, p_TexB, p_TexA, qx, qy).w;
+                s = g_mad(s, t_bg(J, p_TexR, p_TexG, p_TexB, p_TexA, qx, qy), k); w += k;
+            }
+        if (w > 0.0f) F = t_mix(F, g_scl(s, 1.0f / w), 0.6f * ui_air);
+    }
+
+    if (ui_shd > 0.0f && A < 1.0f)
+    {
+        float sh = 0.0f;
+        const float r = ui_shS * (float)p_Height;
+        for (int i = 0; i < T; i++)
+        {
+            const float u = _sqrtf(((float)i + s2) / (float)T) * r, th = 2.39996323f * (float)i + s1;
+            sh += t_cut(J, p_TexR, p_TexG, p_TexB, p_TexA, (int)_floorf((float)p_X + 0.5f - ui_shX * (float)p_Height + u * _cosf(th)), (int)_floorf((float)p_Y + 0.5f + ui_shY * (float)p_Height + u * _sinf(th))).w / (float)T;
+        }
+        B = g_scl(B, 1.0f - ui_shd * sh);
+    }
+
+    // --- join in linear light, then the grain on top
+    const float3 light = g_mad(wrap, back, 1.0f);
+    float3 lin = g_mad(t_mix(B, F, A), light, 1.0f);
+    if (ui_view == VW_PLAIN) lin = plain;
+    if (ui_view == VW_LIGHT) lin = g_scl(light, 4.0f);
+    if (ui_view == VW_BLACKS) lin = g_scl(lin, 16.0f);
+    float3 res = g_fromLin(lin, ui_space);
+    if (ui_grain > 0.0f && A > 0.0f && (ui_view == VW_RESULT || ui_view == VW_BLACKS || ui_view == VW_GRAIN))
+    {
+        const float3 e = t_enc(res, ui_space);
+        const float3 g = t_grain(J, p_TexR, p_TexG, p_TexB, p_TexA, p_X, p_Y, TIMELINE_FRAME_INDEX, ui_gx, ui_gy, ui_gSize, t_lum(e));
+        res = t_dec(g_mad(e, g, ui_grain * A), ui_space);
+    }
+    if (ui_view == VW_GRAIN)
+    {   // fine structure of the result: the background as it is, the insert with its new grain
+        const TFine f = t_fine(J, p_TexR, p_TexG, p_TexB, p_TexA, p_X, p_Y);
+        float3 g = f.fine;
+        if (A > 0.0f)
+        {
+            float3 m = make_float3(0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < 12; i++)
+            {
+                const float r = 2.0f + 0.32f * (float)i, th = 2.39996323f * (float)i;
+                const float4 q = t_cut(J, p_TexR, p_TexG, p_TexB, p_TexA, p_X + (int)_floorf(r * _cosf(th) + 0.5f), p_Y + (int)_floorf(r * _sinf(th) + 0.5f));
+                m = g_mad(m, t_enc(g_fromLin(make_float3(q.x, q.y, q.z), ui_space), ui_space), 1.0f / 12.0f);
+            }
+            g = t_mix(g, g_mad(t_enc(g_fromLin(own3, ui_space), ui_space), m, -1.0f), A);
+            if (ui_grain > 0.0f) g = g_mad(g, t_grain(J, p_TexR, p_TexG, p_TexB, p_TexA, p_X, p_Y, TIMELINE_FRAME_INDEX, ui_gx, ui_gy, ui_gSize, t_lum(m)), ui_grain * A);
+        }
+        return make_float4(0.5f + 8.0f * g.x, 0.5f + 8.0f * g.y, 0.5f + 8.0f * g.z, _tex2D(p_TexA, p_X, p_Y));
+    }
+    if (ui_view == VW_MASK)
+    {
+        const float qx = _fabs((float)p_X - (0.5f + 0.5f * ui_gx) * (float)p_Width), qy = _fabs((float)p_Y - (0.5f - 0.5f * ui_gy) * (float)p_Height), h = 0.5f * ui_gSize;
+        const int box = qx < h && qy < h && (qx > h - 3.0f || qy > h - 3.0f);
+        return make_float4(box ? 1.0f : 0.9f * A, box ? 0.4f : 0.9f * A, box ? 0.1f : 0.9f * A, _tex2D(p_TexA, p_X, p_Y));
+    }
+
+    if (ui_mix < 1.0f && ui_view == VW_RESULT) res = t_mix(g_fromLin(plain, ui_space), res, ui_mix);
+    const int broken = isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z);
+    const float3 fin = broken ? src : res;
+    return make_float4(fin.x, fin.y, fin.z, _tex2D(p_TexA, p_X, p_Y));
+}

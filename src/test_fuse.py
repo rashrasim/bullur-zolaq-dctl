@@ -247,11 +247,16 @@ def run_gpu(plugin):
         if plugin == "Zolaq":
             for k, d in (("ui_dFocus", 0.5), ("ui_dRange", 0.5), ("ui_dInv", 1)):
                 vals.setdefault(k, d)
+        if plugin == "Tikis":
+            vals["ui_prem"] = 0
         a = fuse_render(plugin, decl, mod, vals, img, img, w, h)
         b, _ = H.render(texts[n], img, w, h, ui_quality=1)
         c = H.compare(a, b, w, h)
         tol = float(__import__("os").environ.get("FUSE_TOL", "2e-5"))
         check(f"{plugin} Fuse = DCTL: {n}", c["max"] < tol and not c["bad"], f"max difference {c['max']:.1e}")
+
+    if plugin == "Tikis":
+        return tikis_two(decl, mod, texts, w, h)
 
     # second input: Bullur sees it beyond the frame, Zolaq reads it as depth
     white = H.make(b"white", w, h)
@@ -284,6 +289,31 @@ def run_gpu(plugin):
         far = fuse_render(plugin, decl, mod, {**vals, "useEnv": 1, "ui_dFocus": 0.0}, img, white, w, h)
         dn, df = H.compare(near, img, w, h)["mean"], H.compare(far, img, w, h)["mean"]
         check("Zolaq depth input: in focus stays, out of focus blurs", dn < 0.25 * df, f"{dn:.4f} vs {df:.4f}")
+
+
+def tikis_two(decl, mod, texts, w, h):
+    """Background and cut out insert as two pictures."""
+    import numpy as np
+    def pic(a):
+        a = np.ascontiguousarray(a, np.float32)
+        return H.Buf(w * h * 16).put((C.c_float * (w * h * 4)).from_buffer(a))
+    def back(b):
+        out = np.empty((h, w, 4), np.float32); H._ck(H.cu.cuMemcpyDtoH_v2((C.c_float * (w * h * 4)).from_buffer(out), b.p, C.c_size_t(w * h * 16)), "download"); return out
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    m = np.clip((180.5 - np.hypot(x - 700, y - 300)) / 20, 0, 1)[..., None]
+    bg = np.concatenate([np.stack([.2 + .5 * x / w, .3 + .2 * y / h, .6 - .3 * x / w], -1), np.ones((h, w, 1), np.float32)], -1)
+    fg = np.concatenate([np.broadcast_to(np.float32([.6, .25, .1]), (h, w, 3)) * m, m], -1)
+    ui = BF.parse_ui(BF.first_dctl("Tikis")); vals = {c["var"]: c["default"] for c in ui}
+    off = {f"ui_{k}": 0 for k in ("choke", "soft", "fix", "blur", "wrap", "back", "air", "shd", "grain")}
+    vals.update(ui_quality=1, imgW=w, imgH=h, frame=0, useEnv=1, depthChan=0, ui_space=2, ui_prem=1)
+    r = back(fuse_render("Tikis", decl, mod, {**vals, **off}, pic(bg), pic(fg), w, h))
+    check("Tikis with two pictures and everything off is the ordinary over", np.abs(r[..., :3] - (fg[..., :3] + bg[..., :3] * (1 - m))).max() < 1e-5)
+    straight = np.concatenate([np.broadcast_to(np.float32([.6, .25, .1]), (h, w, 3)), m], -1)
+    s = back(fuse_render("Tikis", decl, mod, {**vals, **off, "ui_prem": 0}, pic(bg), pic(straight), w, h))
+    check("Tikis straight and premultiplied inserts agree", np.abs(r - s).max() < 1e-5)
+    dark = np.concatenate([np.zeros((h, w, 3), np.float32), m], -1)
+    q = back(fuse_render("Tikis", decl, mod, {**vals, **off, "ui_wrap": 1.0, "ui_reach": .1}, pic(bg), pic(dark), w, h))
+    check("Tikis background light reaches the insert", q[300, 700 - 150, 2] > q[300, 700, 2] > 0 and np.abs(q[600:, :, :3] - bg[600:, :, :3]).max() < 1e-5, f"{q[300, 550, 2]:.4f} at the edge, {q[300, 700, 2]:.4f} in the middle")
 
 
 if __name__ == "__main__":

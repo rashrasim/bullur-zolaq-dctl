@@ -1,4 +1,4 @@
-"""Builds Fusion Fuse versions of Bullur, Zolaq, Duman and Sinma.
+"""Builds Fusion Fuse versions of Bullur, Zolaq, Duman, Sinma and Tikis.
 
 The optical code is the very same template the DCTLs are made from; this file
 only adds a Fusion host layer: an Inspector with tabs and nests, viewer
@@ -9,12 +9,13 @@ from pathlib import Path
 import build
 import build_duman
 import build_sinma
+import build_tikis
 import build_zolaq
 import motion
 import ui_extras as UX
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "4.0"
+VERSION = "5.0"
 ASPECT = 16.0 / 9.0      # frame aspect assumed when presets are converted to screen units
 
 UI_RE = re.compile(r"^DEFINE_UI_PARAMS\((\w+), ([^,]+), (\w+), (.*)\)$", re.M)
@@ -84,13 +85,13 @@ SPECS = {
         desc="Anamorphic lens: oval bokeh, streaks, mumps and breathing",
         kernel="ZolaqKernel", params="ZolaqParams",
         pages=[
-            ("Lens", [("Anamorphic", ["squeeze", "group", "focusM"]),
+            ("Lens", [("Anamorphic", ["char", "squeeze", "group", "focusM"]),
                       ("Geometry", ["barX", "barY", "bar4", "cyl", "mumps", "breath", "rot", "fill"])]),
             ("Focus", [("Defocus", ["defocus", "mode", "FocusCenter", "FocusSize", "ff"]),
                        ("Depth Map", ["DepthFrom", "dFocus", "dRange", "dInv"]),
                        ("Bokeh", ["astig", "edge", "curv", "cat", "ring", "onion", "fringe", "blades", "boost"]),
                        ("Color Fringing", ["caL", "caA"])]),
-            ("Flare", [("Streak", ["thresh", "streak", "sLen", "sThick", "sLines", "sGap", "sCore", "sRain", "coat", "coatC"]),
+            ("Flare", [("Streak", ["thresh", "streak", "sLen", "sThick", "sens", "sLines", "sGap", "sCore", "sRain", "coat", "coatNm", "coatC"]),
                        ("Ghosts and Glow", ["ghost", "cghost", "glow", "veil", "vig"]),
                        ("Extra Lamp", ["lamp", "LampPos", "lampC"])]),
             ("Output", [("Output", ["bars", "space", "quality", "mix", "view"])]),
@@ -106,7 +107,7 @@ SPECS = {
                        ("Beam", ["AimPos", "aimD", "cone", "coneS"]),
                        ("Shaped Light", ["gobo", "gScale", "gSoft", "gRot", "gMove"]),
                        ("Shafts From Picture", ["shaft", "shLen", "shSoft", "thresh"])]),
-            ("Air", [("Haze", ["dens", "g", "ext", "amb", "ambM", "fogC", "rayl", "hgt"]),
+            ("Air", [("Haze", ["air", "dens", "g", "dsz", "vis", "ms", "ext", "amb", "ambM", "fogC", "rayl", "hgt"]),
                      ("Smoke", ["nAmt", "nSize", "wind", "turb"]),
                      ("Diffusion", ["diff", "halo"])]),
             ("Particles", [("Dust", ["dust", "dNum", "dSize", "dFocus"]),
@@ -133,8 +134,23 @@ SPECS = {
         ],
         env_label="NextShot",
     ),
+    "Tikis": dict(
+        cls="TikisJoin", name="TIKIS Join", icon="TKS", category="Fuses\\TIKIS",
+        desc="Invisible join: light, edge, air and grain of an insert follow the shot",
+        kernel="TikisKernel", params="TikisParams",
+        pages=[
+            ("Edge", [("Insert", ["prem", "inv"]),
+                      ("Border", ["choke", "soft", "fix", "blur"])]),
+            ("Light", [("Lens Light", ["wrap", "reach", "back"]),
+                       ("Haze", ["air"]),
+                       ("Contact Shadow", ["shd", "shX", "shY", "shS"])]),
+            ("Grain", [("Grain", ["grain", "GrainPos", "gSize"])]),
+            ("Output", [("Output", ["space", "quality", "mix", "view"])]),
+        ],
+        env_label="Insert", template=False,             # needs two pictures: Fusion page only
+    ),
 }
-BUILDERS = {"Bullur": build, "Zolaq": build_zolaq, "Duman": build_duman, "Sinma": build_sinma}
+BUILDERS = {"Bullur": build, "Zolaq": build_zolaq, "Duman": build_duman, "Sinma": build_sinma, "Tikis": build_tikis}
 
 
 def first_dctl(plugin):
@@ -179,6 +195,8 @@ def screen_values(plugin, v):
         return dict(LightPos=pt("lx", "ly"), AimPos=pt("aimX", "aimY"))
     if plugin == "Sinma":
         return dict(Before=(v["ax"], v["ay"]), After=(v["bx"], v["by"]))
+    if plugin == "Tikis":
+        return dict(GrainPos=pt("gx", "gy"))
     return dict(FocusCenter=pt("fx", "fy"), FocusSize=v["fs"] / ASPECT, LampPos=pt("lx", "ly"))
 
 
@@ -205,6 +223,9 @@ def kernel_source(plugin, dctl, ui, spec):
             "}",
             "typedef struct { float r, g, b; } GUiColor;",
             "__DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }"]
+    if plugin == "Tikis":
+        head += ["#define G_CUT(x, y, h) (J.two ? _tex2DVec4(p_Env, x, (h) - 1 - (y)) : _tex2DVec4(p_Src, x, (h) - 1 - (y)))",
+                 "__DEVICE__ float4 g_f4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }"]
     if plugin == "Sinma":
         head += ["#define G_FROM(x, y, h) _tex2DVec4(p_Src, x, (h) - 1 - (y))",
                  "#define G_TO(x, y, h) _tex2DVec4(p_Env, x, (h) - 1 - (y))",
@@ -220,7 +241,7 @@ def kernel_source(plugin, dctl, ui, spec):
             head.append(f"#define {c['var']} (params->{c['var']})")
     body = body.replace("make_float3(", "g_f3(").replace("make_float2(", "g_f2(")
     rgba = plugin == "Sinma"                # a transition moves the alpha too
-    if rgba:
+    if rgba or plugin == "Tikis":
         body = body.replace("make_float4(", "g_f4(")
     sig = re.search(r"__DEVICE__ float[34] trans(form|ition)\(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS\)", body)
     assert sig, "entry point not found"
@@ -335,9 +356,9 @@ def lua_special(plugin, name, base, sv):
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
         INP_Default = 0.45, INP_MinScale = 0.0, INP_MaxScale = 1.0, INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })"""
-    if name in ("LightPos", "AimPos", "LampPos"):
+    if name in ("LightPos", "AimPos", "LampPos", "GrainPos"):
         x, y = sv[name]
-        label, style = {"LightPos": ("Light Position", "Circle"), "AimPos": ("Beam Aims At", "NormalCross"), "LampPos": ("Lamp Position", "Circle")}[name]
+        label, style = {"LightPos": ("Light Position", "Circle"), "AimPos": ("Beam Aims At", "NormalCross"), "LampPos": ("Lamp Position", "Circle"), "GrainPos": ("Grain Patch", "NormalCross")}[name]
         return f"""    I.{name} = self:AddInput("{label}", "{name}", {{
         LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
         INP_DefaultX = {x!r}, INP_DefaultY = {y!r}, CHC_Style = "{style}", PC_GrabPriority = 3,
@@ -380,10 +401,10 @@ def lua_special(plugin, name, base, sv):
     raise KeyError(name)
 
 
-SPECIAL = {"Before", "After", "Progress", "Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom", "LightPos", "AimPos", "LampPos",
+SPECIAL = {"Before", "After", "Progress", "Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom", "LightPos", "AimPos", "LampPos", "GrainPos",
            "MotionFile", "MotionKind", "MotionAmount", "MotionOffset", "MotionLoop"}
 REPLACED = {"Bullur": {"posX", "posY", "size"}, "Zolaq": {"fx", "fy", "fs", "lx", "ly"}, "Duman": {"lx", "ly", "aimX", "aimY"},
-            "Sinma": {"ax", "ay", "bx", "by"}}
+            "Sinma": {"ax", "ay", "bx", "by"}, "Tikis": {"gx", "gy"}}
 
 
 def lua_process_lines(plugin, ui):
@@ -415,6 +436,9 @@ def lua_process_lines(plugin, ui):
         L += ["    local ba, bb = I.Before:GetValue(req), I.After:GetValue(req)",
               "    p.ui_ax, p.ui_ay, p.ui_bx, p.ui_by = ba.X, ba.Y, bb.X, bb.Y",
               "    p.prog, p.ui_len = ProgressAt(req)"]
+    elif plugin == "Tikis":
+        L += ["    local gp = I.GrainPos:GetValue(req)",
+              "    p.ui_gx, p.ui_gy = (gp.X - 0.5) * 2.0, (gp.Y - 0.5) * 2.0"]
     elif plugin == "Duman":
         L += ["    local lp, ap = I.LightPos:GetValue(req), I.AimPos:GetValue(req)",
               "    p.ui_lx, p.ui_ly = (lp.X - 0.5) * 2.0, (lp.Y - 0.5) * 2.0",
@@ -556,7 +580,8 @@ def build_fuse(plugin):
              '    I.tiltY:SetSource(Number(0), time)\n    I.roll:SetSource(Number(0), time)') if plugin == "Bullur" else \
             ('    I.FocusCenter:SetSource(Point(0.5, 0.5), time)\n    I.LampPos:SetSource(Point(0.8, 0.75), time)' if plugin == "Zolaq" else
              ('    I.Before:SetSource(Point(0.5, 0.5), time)\n    I.After:SetSource(Point(0.5, 0.5), time)' if plugin == "Sinma" else
-              '    I.LightPos:SetSource(Point(0.5, 0.5), time)\n    I.AimPos:SetSource(Point(0.5, 0.2), time)'))
+              ('    I.GrainPos:SetSource(Point(0.1, 0.875), time)' if plugin == "Tikis" else
+               '    I.LightPos:SetSource(Point(0.5, 0.5), time)\n    I.AimPos:SetSource(Point(0.5, 0.2), time)')))
     ui_lua = f"""
 -- Controls that only matter for some settings hide themselves: (control, rule).
 -- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.
@@ -726,7 +751,7 @@ function Process(req)
     p.frame = math.floor(req.Time + 0.5)
 {lua_process_lines(plugin, ui)}
 {"    p.useEnv = useEnv * I.UseEnv:GetValue(req).Value" if plugin == "Bullur" else "    p.useEnv = useEnv"}
-{"    p.depthChan = 0" if plugin in ("Bullur", "Sinma") else "    p.depthChan = (useEnv == 0 or I.DepthFrom:GetValue(req).Value > 0.5) and 3 or 0"}
+{"    p.depthChan = 0" if plugin in ("Bullur", "Sinma", "Tikis") else "    p.depthChan = (useEnv == 0 or I.DepthFrom:GetValue(req).Value > 0.5) and 3 or 0"}
     node:SetParamBlock(p)
 
     local out = Image({{ IMG_Like = img }})
@@ -825,6 +850,9 @@ if __name__ == "__main__":
         lua = build_fuse(plugin)
         path = out / f"{plugin}.fuse"
         path.write_text(lua, encoding="utf-8", newline="\n")
+        if not SPECS[plugin].get("template", True):
+            print(path.name, path.stat().st_size // 1024, "KB, Fusion page only")
+            continue
         setting = tpl / f"{SPECS[plugin]['name']}.setting"
         setting.write_text(build_setting(plugin, lua, "Duration" if plugin == "Sinma" else None), encoding="ascii", newline="\n")
         if plugin == "Sinma":

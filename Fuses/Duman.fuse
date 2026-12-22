@@ -1,5 +1,5 @@
 --[[
-  DUMAN Atmosphere v4.0
+  DUMAN Atmosphere v5.0
   Atmospheric light: haze, shafts, beams, dust and sky optics.
   GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
   The optical model is the same code as the DCTL version of this plugin.
@@ -58,6 +58,10 @@ float ui_fogC_r;
 float ui_fogC_g;
 float ui_fogC_b;
 float ui_rayl;
+int ui_air;
+float ui_dsz;
+float ui_vis;
+float ui_ms;
 float ui_hgt;
 float ui_nAmt;
 float ui_nSize;
@@ -146,6 +150,12 @@ __DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g 
 #define ui_ambM (params->ui_ambM)
 #define ui_fogC g_uic(params->ui_fogC_r, params->ui_fogC_g, params->ui_fogC_b)
 #define ui_rayl (params->ui_rayl)
+#define AR_ORIGINAL 0
+#define AR_REAL 1
+#define ui_air (params->ui_air)
+#define ui_dsz (params->ui_dsz)
+#define ui_vis (params->ui_vis)
+#define ui_ms (params->ui_ms)
 #define ui_hgt (params->ui_hgt)
 #define ui_nAmt (params->ui_nAmt)
 #define ui_nSize (params->ui_nSize)
@@ -294,6 +304,13 @@ __DEVICE__ float a_atan2(float y, float x)
     return y < 0.0f ? -r : r;
 }
 
+__DEVICE__ float a_corner(unsigned int h)                   // the second half of g_rand
+{
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
 // Smooth three-dimensional noise, 0..1.
 __DEVICE__ float a_noise(float3 p, int seed)
 {
@@ -302,9 +319,11 @@ __DEVICE__ float a_noise(float3 p, int seed)
     x = x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
     y = y * y * y * (y * (y * 6.0f - 15.0f) + 10.0f);
     z = z * z * z * (z * (z * 6.0f - 15.0f) + 10.0f);
-    const int ix = (int)fx, iy = (int)fy, iz = (int)fz;
-    const float a = _mix(_mix(g_rand(ix, iy, iz, seed), g_rand(ix + 1, iy, iz, seed), x), _mix(g_rand(ix, iy + 1, iz, seed), g_rand(ix + 1, iy + 1, iz, seed), x), y);
-    const float b = _mix(_mix(g_rand(ix, iy, iz + 1, seed), g_rand(ix + 1, iy, iz + 1, seed), x), _mix(g_rand(ix, iy + 1, iz + 1, seed), g_rand(ix + 1, iy + 1, iz + 1, seed), x), y);
+    // g_rand at the eight corners, with the parts of the hash they share worked out once
+    const unsigned int x0 = (unsigned int)(int)fx * 1597334677u, y0 = (unsigned int)(int)fy * 3812015801u, z0 = (unsigned int)(int)fz * 2798796415u ^ (unsigned int)seed * 1979697957u;
+    const unsigned int x1 = x0 + 1597334677u, y1 = y0 + 3812015801u, z1 = ((unsigned int)(int)fz + 1u) * 2798796415u ^ (unsigned int)seed * 1979697957u;
+    const float a = _mix(_mix(a_corner(x0 ^ y0 ^ z0), a_corner(x1 ^ y0 ^ z0), x), _mix(a_corner(x0 ^ y1 ^ z0), a_corner(x1 ^ y1 ^ z0), x), y);
+    const float b = _mix(_mix(a_corner(x0 ^ y0 ^ z1), a_corner(x1 ^ y0 ^ z1), x), _mix(a_corner(x0 ^ y1 ^ z1), a_corner(x1 ^ y1 ^ z1), x), y);
     return _mix(a, b, z);
 }
 
@@ -321,6 +340,7 @@ typedef struct
     float gs, gc, gScale, gSoft, gMove, gStep;   // gStep: width one march step sweeps across the openings
     float g, camH, hgt, nAmt, nSize, wind, turb, optA, drop, power;
     float3 sigma;                       // extinction per metre for red, green, blue
+    int real; float pg, pd, pa, pw;     // real droplets: narrow peak, wide lobe, its shape, its share
 } AScene;
 
 __DEVICE__ float3 a_ray(AScene S, float x, float y) { return g_f3(x * S.k, y * S.k, 1.0f); }
@@ -360,6 +380,33 @@ __DEVICE__ float a_phase(float c, float g)
     return p / (1.0f + 0.10f * p);                          // the peak right at the light is held to what a sensor keeps
 }
 
+// Real droplets. Henyey-Greenstein peak blended with Draine's lobe (Jendersie & d'Eon 2023), parameters fitted by
+// src/air_lab to Mie scattering of water droplets with a log-normal spread of 0.25, for 12 mean sizes.
+__DEVICE__ float a_drop(AScene S, float c, float k)          // k below 1: rounder, for light scattered again and again
+{
+    const float g = S.pg * k, d = S.pd * k, a = S.pa * k;
+    return (1.0f - S.pw) * a_hg(c, g) + S.pw * a_hg(c, d) * (1.0f + a * c * c) / (1.0f + a * (1.0f + 2.0f * d * d) / 3.0f);
+}
+__DEVICE__ AScene a_air(AScene S, float um, float metres, float source)
+{
+    const float D[12] = {0.3000f, 0.5000f, 0.8000f, 1.2000f, 1.8000f, 2.6000f, 3.6000f, 5.0000f, 8.0000f, 14.0000f, 25.0000f, 50.0000f};
+    const float G[12] = {0.6852f, 0.7849f, 0.8563f, 0.8803f, 0.9199f, 0.9410f, 0.9596f, 0.9719f, 0.9809f, 0.9881f, 0.9926f, 0.9952f};
+    const float E[12] = {0.6719f, 0.7330f, 0.6680f, 0.4621f, 0.4052f, 0.4069f, 0.4813f, 0.5142f, 0.5468f, 0.5750f, 0.6045f, 0.6312f};
+    const float A[12] = {10.3229f, 12.6211f, 11.2635f, 9.2927f, 7.7285f, 10.2776f, 12.0619f, 13.6819f, 17.8152f, 20.4206f, 24.3883f, 28.0136f};
+    const float W[12] = {0.2288f, 0.4902f, 0.3972f, 0.3296f, 0.4503f, 0.3817f, 0.4221f, 0.4509f, 0.4656f, 0.4797f, 0.4917f, 0.5012f};
+    const float R[12] = {0.7441f, 0.8221f, 0.9347f, 1.0809f, 1.0547f, 0.9881f, 1.0284f, 1.0074f, 1.0074f, 1.0057f, 0.9995f, 0.9994f};     // extinction of red and blue against green
+    const float B[12] = {1.4258f, 1.2399f, 1.0208f, 0.8704f, 0.9910f, 0.9903f, 0.9929f, 0.9917f, 0.9936f, 0.9943f, 0.9967f, 0.9968f};
+    int i = 0;
+    while (i < 10 && um > D[i + 1]) i++;
+    const float t = _clampf(_logf(um / D[i]) / _logf(D[i + 1] / D[i]), 0.0f, 1.0f);
+    const float g = _mix(G[i], G[i + 1], t);
+    const float q = ((1.0f - g) * (1.0f - g) + source * source) / g;     // the light is a disc, not a point: the peak is no sharper than it
+    S.pg = 1.0f + 0.5f * q - _sqrtf(q + 0.25f * q * q);
+    S.pd = _mix(E[i], E[i + 1], t); S.pa = _mix(A[i], A[i + 1], t); S.pw = _mix(W[i], W[i + 1], t);
+    const float s = 3.912f / metres;                        // Koschmieder: contrast falls to 2 percent at the visibility
+    S.sigma = g_f3(s * _mix(R[i], R[i + 1], t), s, s * _mix(B[i], B[i + 1], t));
+    return S;
+}
 // Bright rings that real skies show at fixed angles from the sun, by colour channel.
 // c: cosine of the angle to the sun (for the rainbow, to the point opposite the sun).
 __DEVICE__ float3 a_optics(AScene S, float c)
@@ -450,13 +497,13 @@ __DEVICE__ float a_open(AScene S, float u, float v, float w)
 }
 
 // Light arriving at p, without its colour: opening, beam edge and distance.
-typedef struct { float3 L; float vis, path; } ALit;         // L: direction to the light, path: way through the haze
+typedef struct { float3 L; float vis, path, open; } ALit;   // L: direction to the light, path: way through the haze, open: light without the pattern
 __DEVICE__ ALit a_light(AScene S, float3 p)
 {
     ALit r;
     if (S.type == LT_SUN)
     {
-        r.L = S.sun; r.path = 0.0f; r.vis = 1.0f;
+        r.L = S.sun; r.path = 0.0f; r.vis = 1.0f; r.open = S.gobo == GB_NONE ? 1.0f : 0.4f;
         if (S.gobo == GB_NONE) return r;
         const float u = a_dot(p, S.right), v = a_dot(p, S.over);
         r.vis = a_open(S, u / S.gScale, v / S.gScale, _fmaxf(S.gSoft * 0.25f, S.gStep));
@@ -466,6 +513,7 @@ __DEVICE__ ALit a_light(AScene S, float3 p)
     const float d2 = _fmaxf(a_dot(q, q), 1.0e-4f), d = _sqrtf(d2);
     r.L = a_scl(q, -1.0f / d); r.path = d; r.vis = 0.0f;
     float i = S.power / (d2 + 0.01f);
+    r.open = i * (S.type == LT_BEAM ? 0.5f * (1.0f - S.cosOut) : (S.gobo == GB_NONE ? 1.0f : 0.3f));
     const float c = a_dot(q, S.fwd) / d;
     if (S.type == LT_BEAM)
     {
@@ -507,12 +555,23 @@ __DEVICE__ float3 a_kelvin(float k)                         // light colour with
     return g_f3(_powf(_clampf(r, 0.0f, 1.0f), 2.2f), _powf(_clampf(g, 0.0f, 1.0f), 2.2f), _powf(_clampf(b, 0.0f, 1.0f), 2.2f));
 }
 
-__DEVICE__ float3 a_px(AScene S, G_TEXPARAMS, float x, float y)     // linear light, nearest pixel, frame units
+__DEVICE__ float3 a_raw(AScene S, G_TEXPARAMS, float x, float y)    // nearest pixel as it is stored, frame units
 {
     const int ix = max(0, min((int)_floorf(0.5f * (float)S.W + x * S.hh), S.W - 1));
     const int iy = max(0, min((int)_floorf(0.5f * (float)S.H - y * S.hh), S.H - 1));
-    const float3 c = g_toLin(G_PIX(ix, iy, S.H), S.space);
+    return G_PIX(ix, iy, S.H);
+}
+__DEVICE__ float3 a_lin(AScene S, float3 raw)                       // linear light
+{
+    const float3 c = g_toLin(raw, S.space);
     return g_f3(_fmaxf(c.x, 0.0f), _fmaxf(c.y, 0.0f), _fmaxf(c.z, 0.0f));
+}
+__DEVICE__ float3 a_px(AScene S, G_TEXPARAMS, float x, float y) { return a_lin(S, a_raw(S, G_TEXARGS, x, y)); }
+// Stored value that is safely below the light level th: pixels under it add nothing and need no conversion.
+__DEVICE__ float a_dark(float th, int space)
+{
+    const float e = g_fromLin1(th, space);
+    return e - 1.0e-4f * (1.0f + _fabs(e));
 }
 
 // Distance along the ray (in units of the ray's z) to whatever the camera filmed there.
@@ -558,6 +617,9 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
         const float s = 0.22f * ui_dens * ui_dens;
         S.sigma = g_f3(s * _mix(1.0f, 0.62f, ui_rayl), s, s * _mix(1.0f, 1.75f, ui_rayl));
     }
+    S.real = ui_air == AR_REAL;
+    if (S.real) S = a_air(S, ui_dsz, ui_vis, S.type == LT_SUN ? 0.03f : 0.06f);
+    const float dens = S.real ? 1.0f : ui_dens;
 
     const float x = ((float)p_X + 0.5f - 0.5f * (float)p_Width) / S.hh;
     const float y = (0.5f * (float)p_Height - (float)p_Y - 0.5f) / S.hh;
@@ -629,9 +691,10 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
     // --- march: light scattered towards the camera from every step of the ray
     const float3 amb = a_scl(g_f3(_mix(0.18f, avg.x, ui_ambM), _mix(0.18f, avg.y, ui_ambM), _mix(0.18f, avg.z, ui_ambM)), ui_amb);
     float3 scat = g_f3(0.0f, 0.0f, 0.0f), tr = g_f3(1.0f, 1.0f, 1.0f);
-    if (ui_dens > 0.0f)
+    if (dens > 0.0f)
     {
-        const int simple = S.nAmt <= 0.0f && S.gobo == GB_NONE;
+        float3 again = g_f3(0.0f, 0.0f, 0.0f);        // light that was scattered more than once
+        const int simple = S.nAmt <= 0.0f && S.gobo == GB_NONE && !S.real;
         const int fine = S.gobo != GB_NONE && S.type == LT_SUN;  // thin shafts crossing the view need closer steps
         const int N = ql == 0 ? (fine ? 32 : 16) : (ql == 1 ? (simple ? 24 : (fine ? 128 : 48)) : (ql == 2 ? (fine ? 192 : 96) : (fine ? 320 : 192)));
         // Lamps: steps are placed at equal angles seen from the lamp, dense where it is bright.
@@ -641,7 +704,7 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
         const float D = _sqrtf(a_dot(off, off)) + 0.05f;
         const float a0 = a_atan2(-tc, D), a1 = a_atan2(tmax - tc, D);
         const int local = S.type != LT_SUN;
-        const float sunPhase = a_phase(a_dot(dir, S.sun), S.g);
+        const float sunPhase = S.real ? a_drop(S, a_dot(dir, S.sun), 1.0f) : a_phase(a_dot(dir, S.sun), S.g);
         const float cs = a_dot(dir, S.sun), across = fine ? 0.45f * _sqrtf(_fmaxf(0.0f, 1.0f - cs * cs)) / S.gScale : 0.0f;
         float t0 = 0.0f;
         for (int i = 0; i < N; i++)
@@ -664,14 +727,23 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
             float3 lit = amb;
             if (li.vis > 0.0f)
             {
-                const float ph = local ? a_phase(a_dot(dir, li.L), S.g) : sunPhase;
+                const float ph = local ? (S.real ? a_drop(S, a_dot(dir, li.L), 1.0f) : a_phase(a_dot(dir, li.L), S.g)) : sunPhase;
                 lit = a_mad(lit, local ? a_mul(lamp, a_exp(S.sigma, li.path)) : lamp, li.vis * ph);
+            }
+            if (S.real && ui_ms > 0.0f)
+            {   // fitted to a Monte Carlo of all scattering orders (src/air_lab/octaves.py): light turned again and again
+                // comes from all sides, so it neither knows the pattern of the opening nor dies along the way
+                const float cl = a_dot(dir, li.L);
+                const float m = ui_ms * (0.187f * 0.5f * (li.vis + li.open) * a_drop(S, cl, 0.661f) + 0.035f * li.open * a_drop(S, cl, 0.437f));
+                if (local) again = a_mad(again, lamp, m * rho * dt);
+                else lit = a_mad(lit, lamp, m);
             }
             // energy conserving step: exact for constant density inside the step
             const float3 st = a_exp(S.sigma, rho * dt);
             scat = g_f3(scat.x + tr.x * lit.x * (1.0f - st.x), scat.y + tr.y * lit.y * (1.0f - st.y), scat.z + tr.z * lit.z * (1.0f - st.z));
             tr = a_mul(tr, st);
         }
+        if (S.real) scat = a_mad(scat, a_mul(again, S.sigma), 1.0f);
         scat = a_mul(scat, albedo);
     }
     const float thick = 1.0f - tr.y;
@@ -698,6 +770,7 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
         const int N = ql == 0 ? 24 : (ql == 1 ? 72 : (ql == 2 ? 160 : 320));
         const float vx = lx - x, vy = ly - y;
         const float wide = 0.10f * ui_shSoft * ui_shSoft + 0.002f;          // the light has a size: shafts blur away from the edge that cuts them
+        const float dark = a_dark(ui_thresh, S.space);
         float3 sum = g_f3(0.0f, 0.0f, 0.0f);
         float ws = 0.0f;
         for (int i = 0; i < N; i++)
@@ -709,7 +782,9 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
             const float q = g_frac(s2 + (float)i * 0.6180340f) - 0.5f, q2 = g_frac(s1 + (float)i * 0.7548777f) - 0.5f;
             const float px = x + vx * s + wide * s * 2.0f * q, py = y + vy * s + wide * s * 2.0f * q2;
             if (_fabs(px) > S.asp || _fabs(py) > 1.0f) continue;            // nothing is known outside the frame
-            const float3 c = a_px(S, G_TEXARGS, px, py);
+            const float3 raw = a_raw(S, G_TEXARGS, px, py);
+            if (raw.x < dark && raw.y < dark && raw.z < dark) continue;
+            const float3 c = a_lin(S, raw);
             float open = g_smooth(ui_thresh, ui_thresh + 0.25f, a_luma(c));
             if (ui_depth == DP_MAP)                         // with a depth map only the far distance lets the light in
             {
@@ -720,18 +795,19 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
         }
         const float r2 = vx * vx + vy * vy;
         const float reach = 1.0f / (1.0f + 0.9f * r2 / (0.15f + ui_shLen * ui_shLen));
-        const float medium = _mix(1.0f, _fminf(1.0f, 3.0f * thick), ui_dens > 0.0f ? 0.7f : 0.0f);      // thicker air shows them better
+        const float medium = _mix(1.0f, _fminf(1.0f, 3.0f * thick), dens > 0.0f ? 0.7f : 0.0f);      // thicker air shows them better
         scat = a_mad(scat, a_mul(sum, a_mul(albedo, a_kelvin(ui_kelvin))), ui_shaft * reach * medium / ws);
     }
 
     // --- the scene behind the haze: dimmed, and softened by light that was scattered a little on its way
     float3 base = g_toLin(src, ui_space);
     const float3 lin0 = base;
-    if ((ui_diff > 0.0f || ui_halo > 0.0f) && (ui_dens > 0.0f))
+    if ((ui_diff > 0.0f || ui_halo > 0.0f) && (dens > 0.0f))
     {
         const int N = ql == 0 ? 24 : (ql == 1 ? 96 : (ql == 2 ? 200 : 420));
         float3 blur = g_f3(0.0f, 0.0f, 0.0f), halo = g_f3(0.0f, 0.0f, 0.0f);
         float hw = 0.0f;
+        const float dark = a_dark(0.15f, S.space);
         const float reach = 0.02f + 0.10f * _fminf(1.0f, 1.5f * thick);
         for (int i = 0; i < N; i++)
         {
@@ -741,9 +817,11 @@ __DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEX
             if (ui_halo > 0.0f)
             {
                 const float r = 0.9f * u * u, w = u * u * u / (0.02f + r * r) * (1.0f - u);     // area of the ring times a 1/r glow
-                const float3 c = a_px(S, G_TEXARGS, x + r * ca, y + r * sa);
-                halo = a_mad(halo, c, w * g_smooth(0.15f, 0.7f, _fmaxf(c.x, _fmaxf(c.y, c.z))));
                 hw += w;
+                const float3 raw = a_raw(S, G_TEXARGS, x + r * ca, y + r * sa);
+                if (raw.x < dark && raw.y < dark && raw.z < dark) continue;
+                const float3 c = a_lin(S, raw);
+                halo = a_mad(halo, c, w * g_smooth(0.15f, 0.7f, _fmaxf(c.x, _fmaxf(c.y, c.z))));
             }
         }
         if (ui_diff > 0.0f)
@@ -832,26 +910,31 @@ __KERNEL__ void DumanKernel(__CONSTANTREF__ DumanParams *params, __TEXTURE2D__ p
 ]==]
 
 PRESETS = {
-    { name = "Morning Haze", values = { type = 0, auto = 0, ldist = 12.0, int = 1.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.6, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.35, g = 0.6, ext = 0.7, amb = 0.4, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.35, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Tall Windows", values = { type = 0, auto = 0, ldist = 12.0, int = 6.5, kelvin = 4100.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 1, gScale = 1.0, gSoft = 0.1, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.45, ext = 0.8, amb = 0.12, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.45, nSize = 1.2, wind = 0.12, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.8, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.5, far = 9.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { -0.17500000000000004, 1.075 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Forest Rays", values = { type = 0, auto = 0, ldist = 12.0, int = 2.6, kelvin = 4700.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 3, gScale = 1.3, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.35, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.4, g = 0.5, ext = 0.7, amb = 0.12, ambM = 0.8, fogC_r = 0.96, fogC_g = 1.0, fogC_b = 0.9, rayl = 0.25, hgt = 30.0, nAmt = 0.4, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.5, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.625, 1.075 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Broken Clouds", values = { type = 0, auto = 0, ldist = 12.0, int = 1.6, kelvin = 5000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 5.0, gSoft = 0.45, gRot = 0.0, gMove = 0.3, shaft = 0.3, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.17, g = 0.45, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.2, nSize = 8.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 90.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 6.0, roll = 0.65, LightPos = { 0.325, 1.125 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Noir Blinds", values = { type = 0, auto = 0, ldist = 12.0, int = 8.0, kelvin = 5600.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 2, gScale = 1.6, gSoft = 0.08, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.7, g = 0.35, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.1, hgt = 30.0, nAmt = 0.75, nSize = 0.9, wind = 0.08, turb = 0.6, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 4.5, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 1.225, 0.9 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Street Lamp Fog", values = { type = 1, auto = 0, ldist = 7.0, int = 2.2, kelvin = 2300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.56, g = 0.55, ext = 0.7, amb = 0.35, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.35, hgt = 30.0, nAmt = 0.45, nSize = 1.8, wind = 0.35, turb = 0.4, diff = 0.45, halo = 0.8, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.725, 0.81 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Stage Beam", values = { type = 2, auto = 0, ldist = 9.0, int = 5.5, kelvin = 6200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 7.0, cone = 17.0, coneS = 0.25, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.42, g = 0.3, ext = 0.7, amb = 0.12, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.7, nSize = 1.1, wind = 0.2, turb = 0.7, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.5, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 16.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.175, 1.125 }, AimPos = { 0.625, 0.15000000000000002 } } },
-    { name = "Film Projector", values = { type = 2, auto = 0, ldist = 11.0, int = 2.4, kelvin = 5800.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 1.2, cone = 30.0, coneS = 0.15, gobo = 6, gScale = 0.42, gSoft = 0.25, gRot = 0.0, gMove = 1.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.46, g = 0.6, ext = 0.7, amb = 0.08, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.7, nSize = 0.8, wind = 0.25, turb = 0.8, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 1.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 24.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.71, 0.75 }, AimPos = { 0.6, 0.55 } } },
-    { name = "Ground Mist", values = { type = 0, auto = 0, ldist = 12.0, int = 0.9, kelvin = 6500.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.15, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.85, g = 0.35, ext = 0.7, amb = 0.8, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 0.45, nAmt = 0.9, nSize = 1.6, wind = 0.45, turb = 0.6, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = 0.0, camH = 1.5, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Golden Dust", values = { type = 0, auto = 0, ldist = 12.0, int = 1.9, kelvin = 3000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.6, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.3, g = 0.6, ext = 0.7, amb = 0.3, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.3, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 2.6, dNum = 1.4, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.875, 0.85 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Moonlight", values = { type = 0, auto = 0, ldist = 12.0, int = 0.9, kelvin = 9500.0, lightC_r = 0.72, lightC_g = 0.86, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 3.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.4, shLen = 0.7, shSoft = 0.35, thresh = 0.2, dens = 0.36, g = 0.6, ext = 0.8, amb = 0.25, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.6, hgt = 30.0, nAmt = 0.5, nSize = 3.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.2, 0.975 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Thick Fog", values = { type = 0, auto = 0, ldist = 12.0, int = 0.25, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.3, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.78, g = 0.4, ext = 0.7, amb = 1.5, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.15, hgt = 30.0, nAmt = 0.3, nSize = 5.0, wind = 0.25, turb = 0.4, diff = 0.9, halo = 1.4, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 35.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Neon Haze", values = { type = 0, auto = 0, ldist = 12.0, int = 0.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.6, ext = 0.7, amb = 0.7, ambM = 1.0, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.3, hgt = 30.0, nAmt = 0.6, nSize = 1.5, wind = 0.25, turb = 0.4, diff = 0.5, halo = 2.6, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Deep Water", values = { type = 0, auto = 0, ldist = 12.0, int = 2.2, kelvin = 7500.0, lightC_r = 0.35, lightC_g = 0.8, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 0.8, gSoft = 0.3, gRot = 0.0, gMove = 1.5, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.55, g = 0.4, ext = 0.9, amb = 0.22, ambM = 0.3, fogC_r = 0.18, fogC_g = 0.62, fogC_b = 0.9, rayl = 0.0, hgt = 30.0, nAmt = 0.25, nSize = 2.0, wind = 0.1, turb = 0.4, diff = 0.45, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.9, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 22.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.55, 1.2 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Ice Halo", values = { type = 0, auto = 0, ldist = 12.0, int = 0.45, kelvin = 5800.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.1, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.14, g = 0.85, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.15, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 1, optA = 7.0, drop = 12.0, dust = 0.4, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 80.0, dInv = 1, mm = 22.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.5, 0.625 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Rainbow Mist", values = { type = 0, auto = 0, ldist = 12.0, int = 0.8, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.2, g = 0.1, ext = 0.7, amb = 0.5, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.3, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 3, optA = 3.2, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 80.0, dInv = 1, mm = 20.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.5, 0.04999999999999999 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Lamp Corona", values = { type = 0, auto = 0, ldist = 12.0, int = 0.5, kelvin = 6500.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.14, g = 0.85, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.2, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 2, optA = 7.0, drop = 9.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 60.0, dInv = 1, mm = 50.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.675, 0.675 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Turning Fan", values = { type = 1, auto = 0, ldist = 9.0, int = 2.4, kelvin = 4300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 1.0, cone = 55.0, coneS = 0.35, gobo = 7, gScale = 1.0, gSoft = 0.2, gRot = 0.0, gMove = 0.6, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.52, g = 0.5, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.5, nSize = 1.2, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 14.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.55, 0.675 }, AimPos = { 0.5, 0.45 } } },
-    { name = "Old Barn", values = { type = 0, auto = 0, ldist = 12.0, int = 7.0, kelvin = 4000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 6, gScale = 1.1, gSoft = 0.15, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.45, g = 0.45, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.55, nSize = 0.8, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 1.6, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 14.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 1.1, 1.15 }, AimPos = { 0.5, 0.2 } } },
-    { name = "Depth From Alpha", values = { type = 0, auto = 0, ldist = 12.0, int = 1.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.8, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.6, ext = 0.7, amb = 0.8, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.35, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 3, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Morning Haze", values = { type = 0, auto = 0, ldist = 12.0, int = 1.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.6, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.35, g = 0.6, ext = 0.7, amb = 0.4, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.35, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Tall Windows", values = { type = 0, auto = 0, ldist = 12.0, int = 6.5, kelvin = 4100.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 1, gScale = 1.0, gSoft = 0.1, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.45, ext = 0.8, amb = 0.12, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.45, nSize = 1.2, wind = 0.12, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.8, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.5, far = 9.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { -0.17500000000000004, 1.075 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Forest Rays", values = { type = 0, auto = 0, ldist = 12.0, int = 2.6, kelvin = 4700.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 3, gScale = 1.3, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.35, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.4, g = 0.5, ext = 0.7, amb = 0.12, ambM = 0.8, fogC_r = 0.96, fogC_g = 1.0, fogC_b = 0.9, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.4, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.5, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.625, 1.075 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Broken Clouds", values = { type = 0, auto = 0, ldist = 12.0, int = 1.6, kelvin = 5000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 5.0, gSoft = 0.45, gRot = 0.0, gMove = 0.3, shaft = 0.3, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.17, g = 0.45, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.2, nSize = 8.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 90.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 6.0, roll = 0.65, LightPos = { 0.325, 1.125 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Noir Blinds", values = { type = 0, auto = 0, ldist = 12.0, int = 8.0, kelvin = 5600.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 2, gScale = 1.6, gSoft = 0.08, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.7, g = 0.35, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.1, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.75, nSize = 0.9, wind = 0.08, turb = 0.6, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 4.5, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 1.225, 0.9 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Street Lamp Fog", values = { type = 1, auto = 0, ldist = 7.0, int = 2.2, kelvin = 2300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.56, g = 0.55, ext = 0.7, amb = 0.35, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.35, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.45, nSize = 1.8, wind = 0.35, turb = 0.4, diff = 0.45, halo = 0.8, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.725, 0.81 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Stage Beam", values = { type = 2, auto = 0, ldist = 9.0, int = 5.5, kelvin = 6200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 7.0, cone = 17.0, coneS = 0.25, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.42, g = 0.3, ext = 0.7, amb = 0.12, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.7, nSize = 1.1, wind = 0.2, turb = 0.7, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.5, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 16.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.175, 1.125 }, AimPos = { 0.625, 0.15000000000000002 } } },
+    { name = "Film Projector", values = { type = 2, auto = 0, ldist = 11.0, int = 2.4, kelvin = 5800.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 1.2, cone = 30.0, coneS = 0.15, gobo = 6, gScale = 0.42, gSoft = 0.25, gRot = 0.0, gMove = 1.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.46, g = 0.6, ext = 0.7, amb = 0.08, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.7, nSize = 0.8, wind = 0.25, turb = 0.8, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 1.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 24.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.71, 0.75 }, AimPos = { 0.6, 0.55 } } },
+    { name = "Ground Mist", values = { type = 0, auto = 0, ldist = 12.0, int = 0.9, kelvin = 6500.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.15, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.85, g = 0.35, ext = 0.7, amb = 0.8, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 0.45, nAmt = 0.9, nSize = 1.6, wind = 0.45, turb = 0.6, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = 0.0, camH = 1.5, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Golden Dust", values = { type = 0, auto = 0, ldist = 12.0, int = 1.9, kelvin = 3000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.6, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.3, g = 0.6, ext = 0.7, amb = 0.3, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.3, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 2.6, dNum = 1.4, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.875, 0.85 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Moonlight", values = { type = 0, auto = 0, ldist = 12.0, int = 0.9, kelvin = 9500.0, lightC_r = 0.72, lightC_g = 0.86, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 3.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.4, shLen = 0.7, shSoft = 0.35, thresh = 0.2, dens = 0.36, g = 0.6, ext = 0.8, amb = 0.25, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.6, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.5, nSize = 3.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.2, 0.975 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Thick Fog", values = { type = 0, auto = 0, ldist = 12.0, int = 0.25, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.3, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.78, g = 0.4, ext = 0.7, amb = 1.5, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.15, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.3, nSize = 5.0, wind = 0.25, turb = 0.4, diff = 0.9, halo = 1.4, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 35.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Neon Haze", values = { type = 0, auto = 0, ldist = 12.0, int = 0.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.6, ext = 0.7, amb = 0.7, ambM = 1.0, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.3, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.6, nSize = 1.5, wind = 0.25, turb = 0.4, diff = 0.5, halo = 2.6, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Deep Water", values = { type = 0, auto = 0, ldist = 12.0, int = 2.2, kelvin = 7500.0, lightC_r = 0.35, lightC_g = 0.8, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 0.8, gSoft = 0.3, gRot = 0.0, gMove = 1.5, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.55, g = 0.4, ext = 0.9, amb = 0.22, ambM = 0.3, fogC_r = 0.18, fogC_g = 0.62, fogC_b = 0.9, rayl = 0.0, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.25, nSize = 2.0, wind = 0.1, turb = 0.4, diff = 0.45, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.9, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 22.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.55, 1.2 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Ice Halo", values = { type = 0, auto = 0, ldist = 12.0, int = 0.45, kelvin = 5800.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.1, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.14, g = 0.85, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.15, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 1, optA = 7.0, drop = 12.0, dust = 0.4, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 80.0, dInv = 1, mm = 22.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.5, 0.625 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Rainbow Mist", values = { type = 0, auto = 0, ldist = 12.0, int = 0.8, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.2, g = 0.1, ext = 0.7, amb = 0.5, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.3, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 3, optA = 3.2, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 80.0, dInv = 1, mm = 20.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.5, 0.04999999999999999 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Lamp Corona", values = { type = 0, auto = 0, ldist = 12.0, int = 0.5, kelvin = 6500.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.14, g = 0.85, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.2, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 2, optA = 7.0, drop = 9.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 60.0, dInv = 1, mm = 50.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.675, 0.675 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Turning Fan", values = { type = 1, auto = 0, ldist = 9.0, int = 2.4, kelvin = 4300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 1.0, cone = 55.0, coneS = 0.35, gobo = 7, gScale = 1.0, gSoft = 0.2, gRot = 0.0, gMove = 0.6, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.52, g = 0.5, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.5, nSize = 1.2, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 14.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.55, 0.675 }, AimPos = { 0.5, 0.45 } } },
+    { name = "Old Barn", values = { type = 0, auto = 0, ldist = 12.0, int = 7.0, kelvin = 4000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 6, gScale = 1.1, gSoft = 0.15, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.45, g = 0.45, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.55, nSize = 0.8, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 1.6, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 14.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 1.1, 1.15 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Depth From Alpha", values = { type = 0, auto = 0, ldist = 12.0, int = 1.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.8, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.6, ext = 0.7, amb = 0.8, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, air = 0, dsz = 1.2, vis = 200.0, ms = 1.0, hgt = 30.0, nAmt = 0.35, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 3, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Real Hazer Windows", values = { type = 0, auto = 0, ldist = 12.0, int = 4.5, kelvin = 4300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 1, gScale = 1.0, gSoft = 0.12, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.35, g = 0.6, ext = 0.7, amb = 0.1, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.0, air = 1, dsz = 1.2, vis = 110.0, ms = 1.0, hgt = 30.0, nAmt = 0.4, nSize = 1.2, wind = 0.1, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.6, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.5, far = 9.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { -0.09999999999999998, 0.975 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Real Street Fog", values = { type = 1, auto = 0, ldist = 7.0, int = 1.6, kelvin = 2300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.35, g = 0.6, ext = 0.7, amb = 0.3, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.0, air = 1, dsz = 10.0, vis = 60.0, ms = 1.0, hgt = 30.0, nAmt = 0.35, nSize = 2.5, wind = 0.3, turb = 0.4, diff = 0.45, halo = 0.8, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.725, 0.81 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Real Smoke Beam", values = { type = 2, auto = 0, ldist = 9.0, int = 9.0, kelvin = 6200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 7.0, cone = 17.0, coneS = 0.25, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.35, g = 0.6, ext = 0.7, amb = 0.08, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.0, air = 1, dsz = 0.4, vis = 60.0, ms = 1.0, hgt = 30.0, nAmt = 0.75, nSize = 1.1, wind = 0.2, turb = 0.7, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.3, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 16.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.175, 1.125 }, AimPos = { 0.625, 0.15000000000000002 } } },
+    { name = "Real Morning Mist", values = { type = 0, auto = 0, ldist = 12.0, int = 0.32, kelvin = 4300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.35, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.35, g = 0.6, ext = 0.7, amb = 0.5, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.0, air = 1, dsz = 8.0, vis = 260.0, ms = 1.0, hgt = 30.0, nAmt = 0.3, nSize = 4.0, wind = 0.25, turb = 0.4, diff = 0.25, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 60.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.725, 0.85 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Real Backlight Haze", values = { type = 0, auto = 0, ldist = 12.0, int = 0.8, kelvin = 4800.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 3, gScale = 1.0, gSoft = 0.25, gRot = 0.0, gMove = 0.3, shaft = 0.2, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.35, g = 0.6, ext = 0.7, amb = 0.1, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.0, air = 1, dsz = 1.2, vis = 160.0, ms = 1.0, hgt = 30.0, nAmt = 0.35, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 25.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.575, 0.925 }, AimPos = { 0.5, 0.2 } } },
 }
 
 I = {}
@@ -874,6 +957,11 @@ VISIBILITY = {
     { "shSoft", function(n, x, t) return x"shaft" > 0 end },
     { "thresh", function(n, x, t) return x"shaft" > 0 end },
     { "ambM", function(n, x, t) return x"amb" > 0 end },
+    { "dsz", function(n, x, t) return n"air" == 1 end },
+    { "vis", function(n, x, t) return n"air" == 1 end },
+    { "ms", function(n, x, t) return n"air" == 1 end },
+    { "dens", function(n, x, t) return n"air" == 0 end },
+    { "g", function(n, x, t) return n"air" == 0 end },
     { "nSize", function(n, x, t) return x"nAmt" > 0 end },
     { "turb", function(n, x, t) return x"nAmt" > 0 end },
     { "wind", function(n, x, t) return x"nAmt" > 0 or x"dust" > 0 end },
@@ -886,7 +974,7 @@ VISIBILITY = {
     { "dInv", function(n, x, t) return n"depth" == 3 end },
     { "near", function(n, x, t) return n"depth" ~= 1 end },
 }
-VIS_SOURCE_NAMES = { "amb", "auto", "depth", "dust", "gobo", "nAmt", "optic", "shaft", "type" }
+VIS_SOURCE_NAMES = { "air", "amb", "auto", "depth", "dust", "gobo", "nAmt", "optic", "shaft", "type" }
 
 local function vis_targets(name)
     if I[name] then return { I[name] } end
@@ -946,6 +1034,9 @@ function SurpriseMe(time)
         gMove = rnd(0, 0.8),
         shaft = chance(0.5) and rnd(0.2, 1.0) or 0,
         shLen = rnd(0.4, 1.0),
+        air = chance(0.4) and 1 or 0,
+        dsz = pick{0.4, 1.2, 1.2, 2, 8, 12},
+        vis = rnd(60, 260),
         dens = rnd(0.25, 0.55),
         g = rnd(0.25, 0.7),
         amb = rnd(0.05, 0.5),
@@ -977,7 +1068,7 @@ function ResetPlacement(time)
 end
 
 function Create()
-    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#c9b8ff\"><b>DUMAN</b></font><br><font color=\"#9aa4ad\">atmospheric light &middot; v4.0</font></center>", "PresetLabel", {
+    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#c9b8ff\"><b>DUMAN</b></font><br><font color=\"#9aa4ad\">atmospheric light &middot; v5.0</font></center>", "PresetLabel", {
         LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
     })
     I.Preset = self:AddInput("Look", "Preset", { INPS_StatusText = "Hazır atmosfer. Seçib Load Look düyməsini basın.",
@@ -1003,6 +1094,11 @@ function Create()
         { CCS_AddString = "Turning Fan", },
         { CCS_AddString = "Old Barn", },
         { CCS_AddString = "Depth From Alpha", },
+        { CCS_AddString = "Real Hazer Windows", },
+        { CCS_AddString = "Real Street Fog", },
+        { CCS_AddString = "Real Smoke Beam", },
+        { CCS_AddString = "Real Morning Mist", },
+        { CCS_AddString = "Real Backlight Haze", },
     })
     I.Load = self:AddInput("Load Look", "Load", { INPS_StatusText = "Seçilmiş atmosferi bütün parametrlərə yükləyir.",
         LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
@@ -1144,6 +1240,12 @@ function Create()
         LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
     })
     self:BeginControlNest("Haze", "HazeNest", true)
+    I.air = self:AddInput("Air Model", "air", { INPS_StatusText = "Original: sərbəst duman. Real: su damcılarının hesablanmış işıq səpməsi.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Original", MBTNCD_ButtonWidth = 0.5, },
+        { MBTNC_AddButton = "Real Droplets", MBTNCD_ButtonWidth = 0.5, },
+    })
     I.dens = self:AddInput("Haze Density", "dens", { INPS_StatusText = "Havadakı dumanın sıxlığı: 0.2 yüngül çən, 0.5 aydın şüalar, 0.8 qalın duman.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
@@ -1153,6 +1255,21 @@ function Create()
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
         INP_Default = 0.6, INP_MinScale = -0.5, INP_MaxScale = 0.95,
         INP_MinAllowed = -0.5, INP_MaxAllowed = 0.95,
+    })
+    I.dsz = self:AddInput("Particle Size um", "dsz", { INPS_StatusText = "Hissəciyin ölçüsü, mikron: 0.4 tüstü (mavimtil), 1-2 səhnə dumanı, 5-20 təbii duman.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.2, INP_MinScale = 0.3, INP_MaxScale = 50.0,
+        INP_MinAllowed = 0.3, INP_MaxAllowed = 50.0,
+    })
+    I.vis = self:AddInput("Visibility m", "vis", { INPS_StatusText = "Görünmə məsafəsi, metr: bu məsafədə əşya dumanda itir. 50 qalın duman, 200 səhnə, 1000 yüngül çən.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 200.0, INP_MinScale = 5.0, INP_MaxScale = 3000.0,
+        INP_MinAllowed = 5.0, INP_MaxAllowed = 3000.0,
+    })
+    I.ms = self:AddInput("Multiple Scatter", "ms", { INPS_StatusText = "İşığın dumanda dəfələrlə səpilməsi: qalın dumanda lampanın ətrafındakı geniş parıltı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
     })
     I.ext = self:AddInput("Scene Dimming", "ext", { INPS_StatusText = "Dumanın arxasındakı səhnə nə qədər tündləşsin. 1 fiziki miqdardır.",
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
@@ -1461,6 +1578,10 @@ function Process(req)
     p.ui_fogC_g = I.fogC_g:GetValue(req).Value
     p.ui_fogC_b = I.fogC_b:GetValue(req).Value
     p.ui_rayl = I.rayl:GetValue(req).Value
+    p.ui_air = math.floor(I.air:GetValue(req).Value + 0.5)
+    p.ui_dsz = I.dsz:GetValue(req).Value
+    p.ui_vis = I.vis:GetValue(req).Value
+    p.ui_ms = I.ms:GetValue(req).Value
     p.ui_hgt = I.hgt:GetValue(req).Value
     p.ui_nAmt = I.nAmt:GetValue(req).Value
     p.ui_nSize = I.nSize:GetValue(req).Value

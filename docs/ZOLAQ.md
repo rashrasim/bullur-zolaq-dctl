@@ -1,12 +1,30 @@
 # ZOLAQ: anamorfik lens simulyasiyası
 
-Anamorfik lensin optikasını modelləşdirən orijinal DCTL plugin. Presetlər ümumi lens xarakterləridir, konkret marka və ya modelin ölçülmüş profili deyil.
+Anamorfik lensin optikasını modelləşdirən orijinal DCTL plugin. İki model var: **Original** (presetlər 00–15) ümumi lens xarakterləridir, **Traced Lens** (16–20) iki patent lensinin şüa-şüa hesabından çıxıb. Heç biri konkret markanın ölçülmüş profili deyil.
 
 ![Presetlər](images/zolaq.png)
 
 Sol yuxarıda orijinal kadr, sonra soldan sağa 00-dan 15-ə qədər presetlər.
 
-## Lens necə modelləşdirilib
+## Traced Lens: hesablanmış lens
+
+![Traced Lens presetləri](images/zolaq2.jpg)
+
+Sol yuxarıda orijinal kadr, sonra 16-dan 20-yə qədər presetlər.
+
+**Lens Model → Traced Lens** seçiləndə nə dəyişir:
+
+- **Streak** bir xətt deyil, altı parçadır. Lampa sağa gedəndə bəzi parçalar sola gedir.
+- **Sensor Reflection:** kadrın əks hündürlüyündə ikinci, zəif xətt.
+- **Coating → Real Coating Layer** və **Coating nm:** streak-in rəngini örtük verir. 450–500 nm narıncı-qırmızı, 550 nm bənövşəyi, 600 və yuxarısı mavi.
+- **Breathing:** fokus yaxınlaşanda en hündürlükdən çox dəyişir. Original rejimdə tərsinədir.
+- **Mumps:** 1 m-də üz 13% enlənir.
+- **Ghost və künc yumşaqlığı** enlidir. Fokusdan kənar bokeh isə hündür qalır.
+- **Barrel X / Y:** klassik lens üçün 0.27 / 0.17, müasir üçün 0.36 / 0.30.
+
+Köhnə 16 preset bu yenilikdən dəyişməyib, bit-bit eynidir.
+
+## Original model necə qurulub
 
 | Real lensdə | Pluginda |
 |---|---|
@@ -45,6 +63,11 @@ Sol yuxarıda orijinal kadr, sonra soldan sağa 00-dan 15-ə qədər presetlər.
 | 13 Off Frame Lamp | Kadrdan kənar lampanın streak və ghost-ları |
 | 14 Curved Field | Əyri fokus sahəsi, kənarda güclü ovallar |
 | 15 Textured Ovals | Halqalı və rəngli haşiyəli oval bokeh |
+| 16 Traced Night | Gecə işıqları, klassik lens, mavi parçalı streak |
+| 17 Traced Close Up | Yaxın plan: mumps və breathing hesablanmış lensdəki kimi |
+| 18 Traced Clean Modern | Təmiz müasir lens, demək olar ki, mumps-sız |
+| 19 Traced Against Light | Kadrdakı lampa, iki xətt, enli ghost-lar |
+| 20 Traced Uncoated | Örtüksüz şüşə: güclü, lampanın öz rəngində streak |
 
 ## Vacib parametrlər
 
@@ -59,9 +82,9 @@ Sol yuxarıda orijinal kadr, sonra soldan sağa 00-dan 15-ə qədər presetlər.
 
 | Draft | Standard | Final Render |
 |---|---|---|
-| 55-100 ms | 130-180 ms | 0.55-0.65 s |
+| 25-50 ms | 60-100 ms | 0.24-0.41 s |
 
-Çoxxətli streak (11, 12, 13 presetləri) daha yavaşdır: Standard 270-520 ms, Final 0.9-1.5 s.
+Ən yavaş preset 12 Headlight Lines-dır: Standard 162 ms, Final 0.51 s. 2160×3840-da Standard 260-710 ms. Dekabr 2026-da kod şəkli dəyişmədən 1.9-3 dəfə sürətləndirilib.
 
 Resolve-dan kənarda ölçülüb. Resolve GPU-nu eyni vaxtda istifadə edəndə daha yavaş ola bilər.
 
@@ -82,4 +105,4 @@ Resolve-dan kənarda ölçülüb. Resolve GPU-nu eyni vaxtda istifadə edəndə 
 
 Modelin izahı, düsturlar və ölçmələr: [ARASDIRMA.md](ARASDIRMA.md).
 
-Effektlərin gücü (məsələn, mumps və breathing əmsalları) bədii seçimdir, konkret lensdən ölçülməyib.
+Original rejimdə effektlərin gücü (məsələn, mumps və breathing əmsalları) bədii seçimdir. Traced Lens-də həndəsə patent lensindən hesablanıb, streak-in ümumi parlaqlığı isə yenə seçimdir. Müqayisə: [ZOLAQ_PLAN.md](ZOLAQ_PLAN.md).

@@ -1,6 +1,6 @@
 # Fuse versiyaları: tam idarəetmə paneli
 
-BÜLLUR, ZOLAQ, DUMAN və SINMA Fusion **Fuse** kimi də gəlir. SINMA keçiddir, onun təlimatı ayrıcadır: [SINMA.md](SINMA.md). Optik kod DCTL versiyası ilə eynidir, nəticə də piksel-piksel eynidir. Fərq idarəetmədədir.
+BÜLLUR, ZOLAQ, DUMAN, SINMA və TİKİŞ Fusion **Fuse** kimi də gəlir. İkisinin təlimatı ayrıcadır: [SINMA.md](SINMA.md) keçiddir, [TIKIS.md](TIKIS.md) isə iki şəkli birləşdirir. Optik kod DCTL versiyası ilə eynidir, nəticə də piksel-piksel eynidir. Fərq idarəetmədədir.
 
 | | DCTL | Fuse |
 |---|---|---|
@@ -9,7 +9,7 @@ BÜLLUR, ZOLAQ, DUMAN və SINMA Fusion **Fuse** kimi də gəlir. SINMA keçiddir
 | Şüşəni / fokusu yerləşdirmək | Rəqəmlə | Viewer-də siçanla sürükləyərək |
 | Presetlər | Hər biri ayrıca fayl | Açılan siyahı və **Load Look** düyməsi |
 | Animasiya | Hazır animasiya rejimləri | Hazır rejimlər, istənilən parametrə keyframe, hərəkət faylı (CSV) |
-| İkinci giriş | Yoxdur | BÜLLUR: ətraf mühit klipi. ZOLAQ və DUMAN: dərinlik xəritəsi |
+| İkinci giriş | Yoxdur | BÜLLUR: ətraf mühit klipi. ZOLAQ və DUMAN: dərinlik xəritəsi. TİKİŞ: kəsilmiş obyekt |
 | Keyfiyyət | Əl ilə | **Auto**: viewer-də Standard, renderdə Final |
 
 ## Panel
@@ -26,7 +26,8 @@ Edit səhifəsindəki effektlərdə bütün idarəetmə elementləri görünür,
 ## Harada tapmaq olar
 
 - **Edit səhifəsi:** Effects → Fusion Effects → **BULLUR Glass**, **ZOLAQ Anamorphic** və ya **DUMAN Atmosphere**. Klipin üzərinə atın, Inspector-da tablar görünəcək.
-- **Fusion səhifəsi:** Shift+Space (Select Tool) → `BULLUR`, `ZOLAQ` və ya `DUMAN` yazın. Və ya: Add Tool → Fuses → BULLUR / ZOLAQ / DUMAN.
+- **Fusion səhifəsi:** Shift+Space (Select Tool) → `BULLUR`, `ZOLAQ`, `DUMAN`, `SINMA` və ya `TIKIS` yazın. Və ya: Add Tool → Fuses.
+- **TİKİŞ** yalnız Fusion və Color səhifəsindədir, çünki Edit effekti ikinci şəkli qəbul etmir.
 
 Viewer-də vidjetləri görmək üçün aləti seçin. Edit səhifəsində isə viewer-in aşağı sol küncündəki menyudan **Fusion Overlay** seçin.
 
@@ -71,6 +72,13 @@ Tablar: **Lens**, **Focus**, **Flare**, **Output**.
 - **Depth girişi:** dərinlik xəritəsini ikinci girişə qoşun və **Scene → Scene Depth → Map** seçin.
 
 Tablar: **Light**, **Air**, **Particles**, **Scene**, **Output**. Təfərrüat: [DUMAN.md](DUMAN.md).
+
+## TİKİŞ: viewer-də idarə
+
+- **Xaç (Grain Patch):** qrenin götürüldüyü yer. Fonda hamar yerə qoyun.
+- **Insert girişi:** kəsilmiş obyekt. Əsas giriş fondur.
+
+Təfərrüat: [TIKIS.md](TIKIS.md).
 
 ## Presetlər
 

@@ -76,11 +76,19 @@ Hər presetdə bütün parametrlər açıqdır və dəyişdirilə bilər.
 
 Resolve-dan kənarda, eyni GPU-da ölçülüb. 4K təxminən 4 dəfə yavaşdır.
 
-| Quality | Dairəvi şüşə, kürə | Kaleido, çubuq, boru | Brilyant, damla, çat, yiv |
+| Preset | Draft | Standard | Final Render |
 |---|---|---|---|
-| Draft | 8-9 ms | 46-84 ms | 130-270 ms |
-| Standard | 20 ms | 112-198 ms | 330-470 ms |
-| Final Render | 150-160 ms | 0.8-1.5 s | 2.3-3.4 s |
+| 00 Glass | 7 ms | 17 ms | 0.12 s |
+| F01 Fluted Glass | 21 ms | 18 ms | 0.08 s |
+| 05 Prism Bar | 15 ms | 36 ms | 0.21 s |
+| 01 Split Diopter | 22 ms | 57 ms | 0.42 s |
+| 21 Prism Row | 56 ms | 135 ms | 0.92 s |
+| 23 Floating Shards | 80 ms | 195 ms | 1.7 s |
+| 11 Brilliant | 102 ms | 246 ms | 1.8 s |
+| 09 Liquid Dream | 112 ms | 279 ms | 1.3 s |
+| 17 Hammered Glass | 123 ms | 306 ms | 1.9 s |
+
+Dekabr 2026-da kod şəkli dəyişmədən təxminən 1.3 dəfə sürətləndirilib. Necə: [ARASDIRMA.md](ARASDIRMA.md#6-sürət-şəkli-dəyişmədən).
 
 İşləyərkən Draft və ya Standard, renderdən əvvəl **Final Render** seçin.
 

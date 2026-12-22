@@ -1,0 +1,828 @@
+--[[
+  TIKIS Join v5.0
+  Invisible join: light, edge, air and grain of an insert follow the shot.
+  GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
+  The optical model is the same code as the DCTL version of this plugin.
+]]
+
+FuRegisterClass("TikisJoin", CT_Tool, {
+    REGS_Name = "TIKIS Join",
+    REGS_Category = "Fuses\\TIKIS",
+    REGS_OpIconString = "TKS",
+    REGS_OpDescription = "Invisible join: light, edge, air and grain of an insert follow the shot",
+    REG_OpNoMask = false,
+    REG_NoBlendCtrls = false,
+    REG_NoObjMatCtrls = true,
+    REG_NoMotionBlurCtrls = true,
+    REG_Fuse_NoEdit = false,
+    REG_Fuse_NoReload = false,
+    REG_Version = 200,
+})
+
+ParamsDecl = [==[
+int imgW;
+int imgH;
+int frame;
+int useEnv;
+int depthChan;
+int ui_prem;
+int ui_inv;
+float ui_choke;
+float ui_soft;
+float ui_fix;
+float ui_blur;
+float ui_wrap;
+float ui_reach;
+float ui_back;
+float ui_air;
+float ui_shd;
+float ui_shX;
+float ui_shY;
+float ui_shS;
+float ui_grain;
+float ui_gx;
+float ui_gy;
+float ui_gSize;
+int ui_space;
+int ui_quality;
+float ui_mix;
+int ui_view;
+]==]
+
+KernelSource = [==[
+#define G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env
+#define G_TEXARGS p_Src, p_Env
+#define G_PIX(x, y, h) g_pixf(p_Src, x, (h) - 1 - (y))
+#define G_ENVPIX(x, y, h) g_pixf(p_Env, x, (h) - 1 - (y))
+#define G_HAS_ENV 1
+#define G_USE_ENV (params->useEnv)
+#define G_DEPTH(x, y, h) g_depthf(p_Env, x, (h) - 1 - (y), params->depthChan)
+#define TIMELINE_FRAME_INDEX (params->frame)
+__DEVICE__ float3 g_f3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float2 g_f2(float a, float b) { float2 r; r.x = a; r.y = b; return r; }
+__DEVICE__ float3 g_pixf(__TEXTURE2D__ t, int x, int y) { float4 c = _tex2DVec4(t, x, y); return g_f3(c.x, c.y, c.z); }
+__DEVICE__ float g_depthf(__TEXTURE2D__ t, int x, int y, int chan)
+{
+    float4 c = _tex2DVec4(t, x, y);
+    return chan == 3 ? c.w : 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+}
+typedef struct { float r, g, b; } GUiColor;
+__DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }
+#define G_CUT(x, y, h) (J.two ? _tex2DVec4(p_Env, x, (h) - 1 - (y)) : _tex2DVec4(p_Src, x, (h) - 1 - (y)))
+__DEVICE__ float4 g_f4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+#define CU_STRAIGHT 0
+#define CU_PREMULT 1
+#define ui_prem (params->ui_prem)
+#define ui_inv (params->ui_inv)
+#define ui_choke (params->ui_choke)
+#define ui_soft (params->ui_soft)
+#define ui_fix (params->ui_fix)
+#define ui_blur (params->ui_blur)
+#define ui_wrap (params->ui_wrap)
+#define ui_reach (params->ui_reach)
+#define ui_back (params->ui_back)
+#define ui_air (params->ui_air)
+#define ui_shd (params->ui_shd)
+#define ui_shX (params->ui_shX)
+#define ui_shY (params->ui_shY)
+#define ui_shS (params->ui_shS)
+#define ui_grain (params->ui_grain)
+#define ui_gx (params->ui_gx)
+#define ui_gy (params->ui_gy)
+#define ui_gSize (params->ui_gSize)
+#define CS_REC709 0
+#define CS_SRGB 1
+#define CS_LINEAR 2
+#define CS_DI 3
+#define CS_ACESCCT 4
+#define CS_LOGC3 5
+#define CS_LOGC4 6
+#define CS_SLOG3 7
+#define CS_VLOG 8
+#define CS_LOG3G10 9
+#define ui_space (params->ui_space)
+#define QL_DRAFT 0
+#define QL_STANDARD 1
+#define QL_HIGH 2
+#define QL_FINAL 3
+#define ui_quality (params->ui_quality)
+#define ui_mix (params->ui_mix)
+#define VW_RESULT 0
+#define VW_PLAIN 1
+#define VW_MASK 2
+#define VW_LIGHT 3
+#define VW_GRAIN 4
+#define VW_BLACKS 5
+#define ui_view (params->ui_view)
+// ============================================================================
+//  TIKIS - Invisible Join for DaVinci Resolve Studio          [Tikis 00 Natural Join]
+//  Makes an inserted element sit in its shot: light of the background on its
+//  edges, clean edge colour, the same softness, the same air, the same grain.
+//  Color page: the alpha is the mask of the insert (Magic Mask, key, matte).
+//  Fusion page: Input is the background, the second input is the cut out insert.
+//  GENERATED FILE: edit src/tikis.template.dctl and run src/build_tikis.py
+// ============================================================================
+
+
+
+
+
+
+
+#ifndef G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, __TEXTURE__ p_TexA
+#define G_TEXARGS p_TexR, p_TexG, p_TexB, p_TexA
+#define G_PIX(x, y, h) g_f3(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y))
+#define G_CUT(x, y, h) g_f4(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y), _tex2D(p_TexA, x, y))
+#define G_USE_ENV 0
+#define ui_prem 0
+#endif
+
+#define G_PI 3.14159265f
+
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return g_f3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return g_f3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+
+
+__DEVICE__ float3 g_mad(float3 a, float3 b, float s) { return g_f3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s); }
+__DEVICE__ float3 g_scl(float3 a, float s) { return g_f3(a.x * s, a.y * s, a.z * s); }
+__DEVICE__ float3 t_mix(float3 a, float3 b, float t) { return g_f3(_mix(a.x, b.x, t), _mix(a.y, b.y, t), _mix(a.z, b.z, t)); }
+
+// two: background and insert are separate pictures; otherwise both are in one picture and the mask tells them apart
+typedef struct { int W, H, space, two, prem, inv; } TJoin;
+
+__DEVICE__ int t_clamp(int v, int n) { return v < 0 ? 0 : (v >= n ? n - 1 : v); }
+
+// The insert: straight linear colour and coverage.
+__DEVICE__ float4 t_cut(TJoin J, G_TEXPARAMS, int x, int y)
+{
+    const int cx = t_clamp(x, J.W), cy = t_clamp(y, J.H);
+    const float4 c = G_CUT(cx, cy, J.H);
+    float a = _clampf(c.w, 0.0f, 1.0f);
+    float k = 1.0f;
+    if (J.two && J.prem) k = a > 1.0e-6f ? 1.0f / a : 0.0f;
+    if (J.inv) a = 1.0f - a;
+    const float3 l = g_toLin(g_f3(c.x * k, c.y * k, c.z * k), J.space);
+    return g_f4(l.x, l.y, l.z, a);
+}
+
+__DEVICE__ float3 t_bg(TJoin J, G_TEXPARAMS, int x, int y)
+{
+    const int cx = t_clamp(x, J.W), cy = t_clamp(y, J.H);
+    return g_toLin(G_PIX(cx, cy, J.H), J.space);
+}
+
+// Grain lives in the picture as it was recorded; only linear pictures need a curve first.
+__DEVICE__ float t_enc1(float v, int s) { return s == CS_LINEAR ? g_fromLin1(v, CS_REC709) : v; }
+__DEVICE__ float3 t_enc(float3 c, int s) { return g_f3(t_enc1(c.x, s), t_enc1(c.y, s), t_enc1(c.z, s)); }
+__DEVICE__ float3 t_dec(float3 c, int s) { return s == CS_LINEAR ? g_toLin(c, CS_REC709) : c; }
+
+// Fine structure of a picture at one pixel: the pixel against a ring of twelve around it.
+typedef struct { float3 fine, mean; } TFine;
+__DEVICE__ TFine t_fine(TJoin J, G_TEXPARAMS, int x, int y)
+{
+    float3 m = g_f3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 12; i++)
+    {
+        const float r = 2.0f + 0.32f * (float)i, th = 2.39996323f * (float)i;
+        const int ax = t_clamp(x + (int)_floorf(r * _cosf(th) + 0.5f), J.W), ay = t_clamp(y + (int)_floorf(r * _sinf(th) + 0.5f), J.H);
+        m = g_mad(m, t_enc(G_PIX(ax, ay, J.H), J.space), 1.0f / 12.0f);
+    }
+    const int cx = t_clamp(x, J.W), cy = t_clamp(y, J.H);
+    const float3 c = t_enc(G_PIX(cx, cy, J.H), J.space);
+    const float k = 0.96077f, lim = 0.09f;                  // sqrt(12 / 13): the ring has noise of its own
+    TFine f;
+    f.mean = m;
+    f.fine = g_f3(_clampf((c.x - m.x) * k, -lim, lim), _clampf((c.y - m.y) * k, -lim, lim), _clampf((c.z - m.z) * k, -lim, lim));
+    return f;
+}
+
+__DEVICE__ float t_lum(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+// Grain is strongest in the middle tones and weak near black and white.
+__DEVICE__ float t_grainAt(float e) { const float v = _clampf(e, 0.0f, 1.0f); return 0.3f + 2.8f * v * (1.0f - v); }
+
+// Real grain of the background, cut from a flat patch the user points at and laid out in shuffled tiles.
+__DEVICE__ float3 t_grain(TJoin J, G_TEXPARAMS, int x, int y, int frame, float gx, float gy, float size, float level)
+{
+    const int P = (int)size;
+    const int px = (int)((0.5f + 0.5f * gx) * (float)J.W) - P / 2, py = (int)((0.5f - 0.5f * gy) * (float)J.H) - P / 2;
+    float3 sum = g_f3(0.0f, 0.0f, 0.0f);
+    float ww = 0.0f;
+    for (int k = 0; k < 2; k++)                             // two layouts, half a tile apart, crossfaded without losing strength
+    {
+        const int ox = x + k * P / 2, oy = y + k * P / 2;
+        const int tx = ox / P, ty = oy / P;
+        int ix = ox - tx * P, iy = oy - ty * P;
+        const float ex = 2.0f * _fminf((float)ix + 0.5f, (float)P - (float)ix - 0.5f) / (float)P, ey = 2.0f * _fminf((float)iy + 0.5f, (float)P - (float)iy - 0.5f) / (float)P;
+        const float w = _sinf(0.5f * G_PI * ex) * _sinf(0.5f * G_PI * ey);
+        ww += w * w;
+        if (g_rand(tx, ty, frame, 61 + k) > 0.5f) ix = P - 1 - ix;
+        if (g_rand(tx, ty, frame, 71 + k) > 0.5f) iy = P - 1 - iy;
+        ix = (ix + (int)(g_rand(tx, ty, frame, 81 + k) * (float)P)) % P;
+        iy = (iy + (int)(g_rand(tx, ty, frame, 91 + k) * (float)P)) % P;
+        const TFine f = t_fine(J, G_TEXARGS, px + ix, py + iy);
+        sum = g_mad(sum, f.fine, w * t_grainAt(level) / t_grainAt(t_lum(f.mean)));
+    }
+    // the squares of the two weights do not add up to one everywhere: put the strength back
+    return g_scl(sum, 1.0f / _sqrtf(_fmaxf(ww, 1.0e-9f)));
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS, __CONSTANTREF__ TikisParams *params)
+{
+    const float3 src = G_PIX(p_X, p_Y, p_Height);
+    TJoin J;
+    J.W = p_Width; J.H = p_Height; J.space = ui_space; J.two = G_USE_ENV; J.prem = ui_prem; J.inv = ui_inv;
+    const float px = (float)min(p_Width, p_Height) / 1080.0f;           // lengths given in pixels mean pixels of an HD frame
+    const int ql = ui_quality;
+    const int T = ql == 0 ? 12 : (ql == 1 ? 24 : (ql == 2 ? 48 : 96));
+    const float s1 = 2.0f * G_PI * g_rand(p_X, p_Y, TIMELINE_FRAME_INDEX, 1), s2 = g_rand(p_X, p_Y, TIMELINE_FRAME_INDEX, 2);
+
+    const float4 own = t_cut(J, G_TEXARGS, p_X, p_Y);
+    const float3 bg0 = t_bg(J, G_TEXARGS, p_X, p_Y);
+    const float3 own3 = g_f3(own.x, own.y, own.z);
+    const float3 plain = t_mix(bg0, own3, own.w);
+
+    // --- edge: where it is, how soft it is, and which colours belong to which side
+    float3 F = own3, B = bg0;
+    float A = own.w;
+    const float soft = _fmaxf(ui_soft, ui_blur) * px, choke = ui_choke * px;
+    const float rs = soft + _fabs(choke);
+    if (rs > 0.05f || ui_fix > 0.0f)
+    {
+        const float ra = rs > 0.05f ? rs + 0.7f : 0.0f, rc = rs + 2.5f * px;
+        float am = 0.0f, solid = 0.0f, wf = 0.0f, wb = 0.0f;
+        float3 fs = g_f3(0.0f, 0.0f, 0.0f), bs = g_f3(0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < T; i++)
+        {
+            const float u = _sqrtf(((float)i + s2) / (float)T), th = 2.39996323f * (float)i + s1;
+            const float c = _cosf(th) * u, s = _sinf(th) * u;
+            const int qx = (int)_floorf((float)p_X + 0.5f + c * rc), qy = (int)_floorf((float)p_Y + 0.5f + s * rc);
+            const float4 q = t_cut(J, G_TEXARGS, qx, qy);
+            const float kf = q.w * q.w * q.w, kb = (1.0f - q.w) * (1.0f - q.w) * (1.0f - q.w);     // solid pixels speak, mixed ones hardly
+            solid += q.w / (float)T;
+            fs = g_mad(fs, g_f3(q.x, q.y, q.z), kf); wf += kf;
+            if (!J.two) { bs = g_mad(bs, g_f3(q.x, q.y, q.z), kb); wb += kb; }
+            if (ra > 0.0f)
+            {
+                const float4 e = t_cut(J, G_TEXARGS, (int)_floorf((float)p_X + 0.5f + c * ra), (int)_floorf((float)p_Y + 0.5f + s * ra));
+                am += e.w / (float)T;
+            }
+        }
+        if (ra > 0.0f)
+        {   // share of the disc that is covered -> distance to the edge -> edge moved by the shrink
+            const float h = 2.0f * am - 1.0f;
+            A = choke == 0.0f ? am : _clampf(0.5f + (h * (0.785f + 0.215f * h * h) * ra - choke) / _fmaxf(2.0f * soft, 1.0f), 0.0f, 1.0f);
+        }
+        if (wf > 0.0f)
+        {
+            const float t = _fmaxf(ui_fix * _clampf(2.0f * (1.0f - solid), 0.0f, 1.0f), 1.0f - g_smooth(0.0f, 0.5f, own.w));
+            F = t_mix(F, g_scl(fs, 1.0f / wf), t);
+        }
+        if (!J.two && wb > 0.0f) B = t_mix(B, g_scl(bs, 1.0f / wb), g_smooth(0.0f, 0.5f, own.w));
+    }
+
+    if (ui_blur > 0.0f && A > 0.0f)                                      // the insert is sharper than the lens of the shot
+    {
+        float3 s = g_f3(0.0f, 0.0f, 0.0f);
+        float w = 0.0f;
+        for (int i = 0; i < T; i++)
+        {
+            const float u = _sqrtf(((float)i + s2) / (float)T) * ui_blur * px, th = 2.39996323f * (float)i + s1;
+            const float4 q = t_cut(J, G_TEXARGS, (int)_floorf((float)p_X + 0.5f + u * _cosf(th)), (int)_floorf((float)p_Y + 0.5f + u * _sinf(th)));
+            s = g_mad(s, g_f3(q.x, q.y, q.z), q.w); w += q.w;
+        }
+        if (w > 0.0f) F = t_mix(F, g_scl(s, 1.0f / w), g_smooth(0.0f, 0.5f, own.w));
+    }
+
+    // --- light that the lens spreads from one side to the other. Spread function 1 / (1 + r^2/s^2)^1.5, taps drawn from
+    //     it, so each carries the same light; half of the light lands within the reach.
+    float3 wrap = g_f3(0.0f, 0.0f, 0.0f), back = g_f3(0.0f, 0.0f, 0.0f);
+    if ((ui_wrap > 0.0f && A > 0.0f) || (ui_back > 0.0f && A < 1.0f))
+    {
+        const int N = 6 * T;
+        const float s = ui_reach * (float)min(p_Width, p_Height) / 1.7320508f;
+        float3 gb = g_f3(0.0f, 0.0f, 0.0f), gf = g_f3(0.0f, 0.0f, 0.0f);
+        float ab = 0.0f;
+        for (int i = 0; i < N; i++)
+        {
+            const float v = 1.0f - 0.917f * ((float)i + s2) / (float)N, th = 2.39996323f * (float)i + s1;
+            const float r = s * _sqrtf(_fmaxf(1.0f / (v * v) - 1.0f, 0.0f));
+            const int qx = (int)_floorf((float)p_X + 0.5f + r * _cosf(th)), qy = (int)_floorf((float)p_Y + 0.5f + r * _sinf(th));
+            const float4 q = t_cut(J, G_TEXARGS, qx, qy);
+            const float3 b = J.two ? t_bg(J, G_TEXARGS, qx, qy) : g_f3(q.x, q.y, q.z);
+            gb = g_mad(gb, b, (1.0f - q.w) / (float)N);
+            gf = g_mad(gf, g_f3(q.x, q.y, q.z), q.w / (float)N);
+            ab += (1.0f - q.w) / (float)N;
+        }
+        // only what is brighter than the place it falls on is seen; equal neighbours change nothing
+        const float kw = 0.3f * ui_wrap * A, kb = 0.3f * ui_back * (1.0f - A);
+        wrap = g_f3(kw * _fmaxf(gb.x - F.x * ab, 0.0f), kw * _fmaxf(gb.y - F.y * ab, 0.0f), kw * _fmaxf(gb.z - F.z * ab, 0.0f));
+        back = g_f3(kb * _fmaxf(gf.x - B.x * (1.0f - ab), 0.0f), kb * _fmaxf(gf.y - B.y * (1.0f - ab), 0.0f), kb * _fmaxf(gf.z - B.z * (1.0f - ab), 0.0f));
+    }
+
+    if (ui_air > 0.0f && A > 0.0f)                                       // the haze that already lies over the background
+    {
+        float3 s = g_f3(0.0f, 0.0f, 0.0f);
+        float w = 0.0f;
+        for (int j = 0; j < 12; j++)
+            for (int i = 0; i < 20; i++)
+            {
+                const int qx = (2 * i + 1) * p_Width / 40, qy = (2 * j + 1) * p_Height / 24;
+                const float k = J.two ? 1.0f : 1.0f - t_cut(J, G_TEXARGS, qx, qy).w;
+                s = g_mad(s, t_bg(J, G_TEXARGS, qx, qy), k); w += k;
+            }
+        if (w > 0.0f) F = t_mix(F, g_scl(s, 1.0f / w), 0.6f * ui_air);
+    }
+
+    if (ui_shd > 0.0f && A < 1.0f)
+    {
+        float sh = 0.0f;
+        const float r = ui_shS * (float)p_Height;
+        for (int i = 0; i < T; i++)
+        {
+            const float u = _sqrtf(((float)i + s2) / (float)T) * r, th = 2.39996323f * (float)i + s1;
+            sh += t_cut(J, G_TEXARGS, (int)_floorf((float)p_X + 0.5f - ui_shX * (float)p_Height + u * _cosf(th)), (int)_floorf((float)p_Y + 0.5f + ui_shY * (float)p_Height + u * _sinf(th))).w / (float)T;
+        }
+        B = g_scl(B, 1.0f - ui_shd * sh);
+    }
+
+    // --- join in linear light, then the grain on top
+    const float3 light = g_mad(wrap, back, 1.0f);
+    float3 lin = g_mad(t_mix(B, F, A), light, 1.0f);
+    if (ui_view == VW_PLAIN) lin = plain;
+    if (ui_view == VW_LIGHT) lin = g_scl(light, 4.0f);
+    if (ui_view == VW_BLACKS) lin = g_scl(lin, 16.0f);
+    float3 res = g_fromLin(lin, ui_space);
+    if (ui_grain > 0.0f && A > 0.0f && (ui_view == VW_RESULT || ui_view == VW_BLACKS || ui_view == VW_GRAIN))
+    {
+        const float3 e = t_enc(res, ui_space);
+        const float3 g = t_grain(J, G_TEXARGS, p_X, p_Y, TIMELINE_FRAME_INDEX, ui_gx, ui_gy, ui_gSize, t_lum(e));
+        res = t_dec(g_mad(e, g, ui_grain * A), ui_space);
+    }
+    if (ui_view == VW_GRAIN)
+    {   // fine structure of the result: the background as it is, the insert with its new grain
+        const TFine f = t_fine(J, G_TEXARGS, p_X, p_Y);
+        float3 g = f.fine;
+        if (A > 0.0f)
+        {
+            float3 m = g_f3(0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < 12; i++)
+            {
+                const float r = 2.0f + 0.32f * (float)i, th = 2.39996323f * (float)i;
+                const float4 q = t_cut(J, G_TEXARGS, p_X + (int)_floorf(r * _cosf(th) + 0.5f), p_Y + (int)_floorf(r * _sinf(th) + 0.5f));
+                m = g_mad(m, t_enc(g_fromLin(g_f3(q.x, q.y, q.z), ui_space), ui_space), 1.0f / 12.0f);
+            }
+            g = t_mix(g, g_mad(t_enc(g_fromLin(own3, ui_space), ui_space), m, -1.0f), A);
+            if (ui_grain > 0.0f) g = g_mad(g, t_grain(J, G_TEXARGS, p_X, p_Y, TIMELINE_FRAME_INDEX, ui_gx, ui_gy, ui_gSize, t_lum(m)), ui_grain * A);
+        }
+        return g_f3(0.5f + 8.0f * g.x, 0.5f + 8.0f * g.y, 0.5f + 8.0f * g.z);
+    }
+    if (ui_view == VW_MASK)
+    {
+        const float qx = _fabs((float)p_X - (0.5f + 0.5f * ui_gx) * (float)p_Width), qy = _fabs((float)p_Y - (0.5f - 0.5f * ui_gy) * (float)p_Height), h = 0.5f * ui_gSize;
+        const int box = qx < h && qy < h && (qx > h - 3.0f || qy > h - 3.0f);
+        return g_f3(box ? 1.0f : 0.9f * A, box ? 0.4f : 0.9f * A, box ? 0.1f : 0.9f * A);
+    }
+
+    if (ui_mix < 1.0f && ui_view == VW_RESULT) res = t_mix(g_fromLin(plain, ui_space), res, ui_mix);
+    const int broken = isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z);
+    const float3 fin = broken ? src : res;
+    return g_f3(fin.x, fin.y, fin.z);
+}
+
+__KERNEL__ void TikisKernel(__CONSTANTREF__ TikisParams *params, __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < params->imgW && y < params->imgH)
+    {
+        const float3 c = g_transform(params->imgW, params->imgH, x, params->imgH - 1 - y, p_Src, p_Env, params);
+        const float4 s = _tex2DVec4(p_Src, x, y);
+        _tex2DVec4Write(dst, x, y, to_float4(c.x, c.y, c.z, s.w));
+    }
+}
+
+]==]
+
+PRESETS = {
+    { name = "Natural Join", values = { prem = 1, inv = 0, choke = 0.3, soft = 0.6, fix = 0.7, blur = 0.0, wrap = 0.6, reach = 0.06, back = 0.3, air = 0.0, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Bright Window Behind", values = { prem = 1, inv = 0, choke = 0.3, soft = 0.6, fix = 0.7, blur = 0.0, wrap = 1.6, reach = 0.14, back = 0.2, air = 0.03, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Night Street", values = { prem = 1, inv = 0, choke = 0.3, soft = 0.6, fix = 0.7, blur = 0.4, wrap = 0.8, reach = 0.09, back = 0.7, air = 0.0, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Haze Between", values = { prem = 1, inv = 0, choke = 0.3, soft = 0.9, fix = 0.7, blur = 0.9, wrap = 0.7, reach = 0.12, back = 0.3, air = 0.1, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Hair And Fine Edges", values = { prem = 1, inv = 0, choke = 0.0, soft = 0.0, fix = 1.0, blur = 0.0, wrap = 0.8, reach = 0.05, back = 0.3, air = 0.0, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Hard Object", values = { prem = 1, inv = 0, choke = 0.6, soft = 0.4, fix = 0.6, blur = 0.0, wrap = 0.35, reach = 0.04, back = 0.3, air = 0.0, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Far Away Insert", values = { prem = 1, inv = 0, choke = 0.8, soft = 0.6, fix = 0.7, blur = 2.2, wrap = 0.4, reach = 0.08, back = 0.3, air = 0.25, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Screen Replacement", values = { prem = 1, inv = 0, choke = 0.2, soft = 1.0, fix = 0.3, blur = 0.5, wrap = 0.15, reach = 0.1, back = 1.2, air = 0.0, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Sky Replacement", values = { prem = 1, inv = 0, choke = 0.0, soft = 0.7, fix = 0.6, blur = 0.0, wrap = 0.0, reach = 0.12, back = 1.6, air = 0.0, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Standing On Ground", values = { prem = 1, inv = 0, choke = 0.3, soft = 0.6, fix = 0.7, blur = 0.0, wrap = 0.6, reach = 0.06, back = 0.3, air = 0.0, shd = 0.45, shX = 0.04, shY = -0.02, shS = 0.04, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Sign On Wall", values = { prem = 1, inv = 0, choke = 0.0, soft = 0.9, fix = 0.0, blur = 0.9, wrap = 0.1, reach = 0.06, back = 0.0, air = 0.02, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 0.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+    { name = "Grain Only", values = { prem = 1, inv = 0, choke = 0.0, soft = 0.0, fix = 0.0, blur = 0.0, wrap = 0.0, reach = 0.06, back = 0.0, air = 0.0, shd = 0.0, shX = 0.03, shY = -0.03, shS = 0.05, grain = 1.0, gSize = 96.0, GrainPos = { 0.09999999999999998, 0.875 } } },
+}
+
+I = {}
+
+-- Controls that only matter for some settings hide themselves: (control, rule).
+-- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.
+local function isin(v, list) for _, k in ipairs(list) do if v == k then return true end end return false end
+VISIBILITY = {
+    { "reach", function(n, x, t) return x"wrap" > 0 or x"back" > 0 end },
+    { "shX", function(n, x, t) return x"shd" > 0 end },
+    { "shY", function(n, x, t) return x"shd" > 0 end },
+    { "shS", function(n, x, t) return x"shd" > 0 end },
+    { "GrainPos", function(n, x, t) return x"grain" > 0 end },
+    { "gSize", function(n, x, t) return x"grain" > 0 end },
+}
+VIS_SOURCE_NAMES = { "back", "grain", "shd", "wrap" }
+
+local function vis_targets(name)
+    if I[name] then return { I[name] } end
+    local t = {}
+    for _, k in ipairs({ "_r", "_g", "_b" }) do if I[name .. k] then t[#t + 1] = I[name .. k] end end
+    return t
+end
+
+function UpdateVisibility(time, inp, param)
+    local cache = {}
+    local function value(name)
+        if cache[name] == nil then
+            local src, v = I[name], nil
+            if src ~= nil and src == inp and param ~= nil then
+                v = param.Value
+            elseif src ~= nil then
+                local p = src:GetSource(time)
+                v = p and p.Value
+            end
+            cache[name] = v == nil and false or v
+        end
+        return cache[name]
+    end
+    local function n(name) local v = value(name); if type(v) == "number" then return math.floor(v + 0.5) end return -1 end
+    local function x(name) local v = value(name); if type(v) == "number" then return v end return 0 end
+    local function t(name) local v = value(name); if type(v) == "string" then return v end return "" end
+    for _, r in ipairs(VISIBILITY) do
+        local ok, res = pcall(r[2], n, x, t)
+        local show = (not ok) or (res and true or false)
+        for _, c in ipairs(vis_targets(r[1])) do c:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
+    end
+end
+
+local function rnd(a, b) return a + (b - a) * math.random() end
+local function irnd(a, b) return math.random(a, b) end
+local function pick(t) return t[math.random(#t)] end
+local function chance(p) return math.random() < p end
+
+-- A random look that still makes sense: every value stays inside its slider.
+function SurpriseMe(time)
+    pcall(function() math.randomseed(os.time() + math.floor((os.clock() * 1000003) % 100000)) end)
+    local v = {
+        choke = rnd(0, 0.8),
+        soft = rnd(0.3, 1.2),
+        fix = rnd(0.4, 1),
+        wrap = rnd(0.3, 1.6),
+        reach = rnd(0.04, 0.16),
+        back = rnd(0, 0.9),
+        air = chance(0.4) and rnd(0.05, 0.4) or 0,
+    }
+    for k, x in pairs(v) do
+        local t = I[k]
+        if t then
+            if type(x) == "table" then t:SetSource(Point(x[1], x[2]), time) else t:SetSource(Number(x), time) end
+        end
+    end
+end
+
+function ResetPlacement(time)
+    I.GrainPos:SetSource(Point(0.1, 0.875), time)
+end
+
+function Create()
+    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#8fe0a8\"><b>T&#304;K&#304;&#350;</b></font><br><font color=\"#9aa4ad\">invisible join &middot; v5.0</font></center>", "PresetLabel", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    I.Preset = self:AddInput("Look", "Preset", { INPS_StatusText = "Hazır birləşmə. Seçib Load Look düyməsini basın.",
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        INP_External = false, INP_Passive = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Natural Join", },
+        { CCS_AddString = "Bright Window Behind", },
+        { CCS_AddString = "Night Street", },
+        { CCS_AddString = "Haze Between", },
+        { CCS_AddString = "Hair And Fine Edges", },
+        { CCS_AddString = "Hard Object", },
+        { CCS_AddString = "Far Away Insert", },
+        { CCS_AddString = "Screen Replacement", },
+        { CCS_AddString = "Sky Replacement", },
+        { CCS_AddString = "Standing On Ground", },
+        { CCS_AddString = "Sign On Wall", },
+        { CCS_AddString = "Grain Only", },
+    })
+    I.Load = self:AddInput("Load Look", "Load", { INPS_StatusText = "Seçilmiş birləşməni bütün parametrlərə yükləyir.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 1.0,
+    })
+    I.Surprise = self:AddInput("Surprise Me", "Surprise", { INPS_StatusText = "Təsadüfi, amma işlək bir birləşmə qurur.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.ResetPos = self:AddInput("Reset Placement", "ResetPos", { INPS_StatusText = "Qren sahəsini yuxarı sol küncə qaytarır.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.EdgeIntro = self:AddInput("<font color=\"#8d969e\"><i>Fonu Input-a, kəsilmiş əlavəni Insert-ə qoşun. Tək şəkildə maska alfadan oxunur.</i></font>", "EdgeIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Insert", "InsertNest", true)
+    I.prem = self:AddInput("Insert Colors", "prem", { INPS_StatusText = "Əlavənin rəngi alfaya vurulubsa Premultiplied. Fusion-da adətən belədir.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 1, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Straight", MBTNCD_ButtonWidth = 0.5, },
+        { MBTNC_AddButton = "Premultiplied", MBTNCD_ButtonWidth = 0.5, },
+    })
+    I.inv = self:AddInput("Invert Mask", "inv", { INPS_StatusText = "Maskanı tərsinə çevirir.",
+        LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Border", "BorderNest", true)
+    I.choke = self:AddInput("Edge Shrink px", "choke", { INPS_StatusText = "Kənarı içəri çəkir. Mənfi dəyər genişləndirir. Kiçik addımlarla: 0.3-1 piksel.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.3, INP_MinScale = -6.0, INP_MaxScale = 6.0,
+        INP_MinAllowed = -6.0, INP_MaxAllowed = 6.0,
+    })
+    I.soft = self:AddInput("Edge Softness px", "soft", { INPS_StatusText = "Kənarın yumşaqlığı. Kadrdakı başqa əşyaların kənarı ilə eyni olsun.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.6, INP_MinScale = 0.0, INP_MaxScale = 10.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 10.0,
+    })
+    I.fix = self:AddInput("Edge Color Fix", "fix", { INPS_StatusText = "Kənarda qalan köhnə fonun rəngini əlavənin öz rəngi ilə əvəz edir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.7, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.blur = self:AddInput("Match Softness px", "blur", { INPS_StatusText = "Əlavə kadrdan kəskindirsə, onu yumşaldır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 12.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 12.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Light")
+    I.LightIntro = self:AddInput("<font color=\"#8d969e\"><i>Lensdə yayılan işıq, hava və kölgə: əlavə kadrın içində dayanır.</i></font>", "LightIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Lens Light", "LensLightNest", true)
+    I.wrap = self:AddInput("Light Wrap", "wrap", { INPS_StatusText = "Parlaq fonun işığı lensdə yayılıb əlavənin kənarına düşür.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.6, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    I.reach = self:AddInput("Light Reach", "reach", { INPS_StatusText = "İşığın yarısının düşdüyü məsafə, kadr hündürlüyünün payı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.06, INP_MinScale = 0.005, INP_MaxScale = 0.5,
+        INP_MinAllowed = 0.005, INP_MaxAllowed = 0.5,
+    })
+    I.back = self:AddInput("Light On Background", "back", { INPS_StatusText = "Əlavənin öz işığı fona düşür. Ekran, lampa və yeni səma üçün.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Haze", "HazeNest", true)
+    I.air = self:AddInput("Air In Front", "air", { INPS_StatusText = "Fonun üstündəki hava əlavənin də üstünə düşür. Uzaqdakı əşya üçün artırın.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Contact Shadow", "ContactShadowNest", true)
+    I.shd = self:AddInput("Shadow", "shd", { INPS_StatusText = "Əlavənin fona saldığı yumşaq kölgə.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.shX = self:AddInput("Shadow X", "shX", { INPS_StatusText = "Kölgənin üfüqi sürüşməsi.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.03, INP_MinScale = -0.5, INP_MaxScale = 0.5,
+        INP_MinAllowed = -0.5, INP_MaxAllowed = 0.5,
+    })
+    I.shY = self:AddInput("Shadow Y", "shY", { INPS_StatusText = "Kölgənin şaquli sürüşməsi.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = -0.03, INP_MinScale = -0.5, INP_MaxScale = 0.5,
+        INP_MinAllowed = -0.5, INP_MaxAllowed = 0.5,
+    })
+    I.shS = self:AddInput("Shadow Softness", "shS", { INPS_StatusText = "Kölgənin yumşaqlığı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.05, INP_MinScale = 0.0, INP_MaxScale = 0.3,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 0.3,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Grain")
+    I.GrainIntro = self:AddInput("<font color=\"#8d969e\"><i>Fonun öz qreni əlavəyə köçürülür.</i></font>", "GrainIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Grain", "GrainNest", true)
+    I.grain = self:AddInput("Grain Match", "grain", { INPS_StatusText = "Fonun öz qreni əlavəyə köçürülür. View: Grain x8 ilə yoxlayın.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    I.GrainPos = self:AddInput("Grain Patch", "GrainPos", { INPS_StatusText = "Qrenin götürüldüyü yer. Xaçı fonun hamar, naxışsız yerinə qoyun.",
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = 0.09999999999999998, INP_DefaultY = 0.875, CHC_Style = "NormalCross", PC_GrabPriority = 3,
+    })
+    I.gSize = self:AddInput("Grain Patch Size px", "gSize", { INPS_StatusText = "Qren götürülən kvadratın tərəfi, piksellə.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 96.0, INP_MinScale = 24.0, INP_MaxScale = 300.0,
+        INP_MinAllowed = 24.0, INP_MaxAllowed = 300.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Output")
+    I.OutputIntro = self:AddInput("<font color=\"#8d969e\"><i>Qamma, keyfiyyət və yoxlama rejimləri.</i></font>", "OutputIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Output", "OutputNest", true)
+    I.space = self:AddInput("Input Gamma", "space", { INPS_StatusText = "Klipin qamması. Birləşmə xətti işıqda hesablanır.",
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Rec.709 Gamma 2.4", },
+        { CCS_AddString = "sRGB", },
+        { CCS_AddString = "Linear", },
+        { CCS_AddString = "DaVinci Intermediate", },
+        { CCS_AddString = "ACEScct", },
+        { CCS_AddString = "ARRI LogC3", },
+        { CCS_AddString = "ARRI LogC4", },
+        { CCS_AddString = "Sony SLog3", },
+        { CCS_AddString = "Panasonic VLog", },
+        { CCS_AddString = "RED Log3G10", },
+    })
+    I.quality = self:AddInput("Quality", "quality", { INPS_StatusText = "Auto: viewer-də sürətli, renderdə ən yaxşı keyfiyyət.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 4, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Draft", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Std", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "High", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Final", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Auto", MBTNCD_ButtonWidth = 0.2, },
+    })
+    I.mix = self:AddInput("Mix", "mix", { INPS_StatusText = "Adi birləşmə ilə düzəldilmiş birləşmənin arasında.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.view = self:AddInput("View", "view", { INPS_StatusText = "Yoxlama rejimləri: adi birləşmə, maska, əlavə olunan işıq, qren və qaralar.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Result", MBTNCD_ButtonWidth = 0.16666666666666666, },
+        { MBTNC_AddButton = "Plain", MBTNCD_ButtonWidth = 0.16666666666666666, },
+        { MBTNC_AddButton = "Mask", MBTNCD_ButtonWidth = 0.16666666666666666, },
+        { MBTNC_AddButton = "Light", MBTNCD_ButtonWidth = 0.16666666666666666, },
+        { MBTNC_AddButton = "Grain", MBTNCD_ButtonWidth = 0.16666666666666666, },
+        { MBTNC_AddButton = "Blacks", MBTNCD_ButtonWidth = 0.16666666666666666, },
+    })
+    self:EndControlNest()
+
+    InImage = self:AddInput("Input", "Input", { LINKID_DataType = "Image", LINK_Main = 1 })
+    InEnv = self:AddInput("Insert", "Insert", { LINKID_DataType = "Image", LINK_Main = 2, INP_Required = false })
+    OutImage = self:AddOutput("Output", "Output", { LINKID_DataType = "Image", LINK_Main = 1 })
+
+    VIS_SOURCES = {}
+    for _, name in ipairs(VIS_SOURCE_NAMES) do if I[name] then VIS_SOURCES[I[name]] = true end end
+end
+
+function OnAddToFlow()
+    UpdateVisibility(0)
+end
+
+-- Buttons, and controls that show or hide others.
+function NotifyChanged(inp, param, time)
+    if inp == nil then return end
+    if param ~= nil and inp == I.Load then LoadLook(time)
+    elseif param ~= nil and inp == I.Surprise then SurpriseMe(time)
+    elseif param ~= nil and inp == I.ResetPos then ResetPlacement(time) end
+    if (VIS_SOURCES and VIS_SOURCES[inp]) or inp == I.Load or inp == I.Surprise then UpdateVisibility(time, inp, param) end
+end
+
+-- "Load Look" copies the chosen preset into every control, as a keyframe if the control is animated.
+function LoadLook(time)
+    local choice = PRESETS[math.floor(I.Preset:GetSource(time).Value + 0.5) + 1]
+    if not choice then return end
+    for k, v in pairs(choice.values) do
+        local target = I[k]
+        if target then
+            if type(v) == "table" then
+                target:SetSource(Point(v[1], v[2]), time)
+            else
+                target:SetSource(Number(v), time)
+            end
+        end
+    end
+end
+
+function Process(req)
+    local img = InImage:GetValue(req)
+    local env = InEnv:GetValue(req)
+    local W = img.DataWindow:Width()
+    local H = img.DataWindow:Height()
+    local aspect = (W * (img.XScale or 1)) / (H * (img.YScale or 1))
+    local useEnv = 0
+    if env then
+        if env.Width ~= img.Width or env.Height ~= img.Height then
+            local fit = Image({ IMG_Like = img })
+            env:Resize(fit, { RSZ_Filter = "BiLinear", RSZ_Width = img.Width, RSZ_Height = img.Height })
+            env = fit
+        end
+        useEnv = 1
+    end
+
+    local node = DVIPComputeNode(req, "TikisKernel", KernelSource, "TikisParams", ParamsDecl)
+    if not node then
+        print("TIKIS Join: GPU kernel could not be created")
+        OutImage:Set(req, img)
+        return
+    end
+    local p = node:GetParamBlock(ParamsDecl)
+    p.imgW = W
+    p.imgH = H
+    p.frame = math.floor(req.Time + 0.5)
+    p.ui_prem = math.floor(I.prem:GetValue(req).Value + 0.5)
+    p.ui_inv = math.floor(I.inv:GetValue(req).Value + 0.5)
+    p.ui_choke = I.choke:GetValue(req).Value
+    p.ui_soft = I.soft:GetValue(req).Value
+    p.ui_fix = I.fix:GetValue(req).Value
+    p.ui_blur = I.blur:GetValue(req).Value
+    p.ui_wrap = I.wrap:GetValue(req).Value
+    p.ui_reach = I.reach:GetValue(req).Value
+    p.ui_back = I.back:GetValue(req).Value
+    p.ui_air = I.air:GetValue(req).Value
+    p.ui_shd = I.shd:GetValue(req).Value
+    p.ui_shX = I.shX:GetValue(req).Value
+    p.ui_shY = I.shY:GetValue(req).Value
+    p.ui_shS = I.shS:GetValue(req).Value
+    p.ui_grain = I.grain:GetValue(req).Value
+    p.ui_gSize = I.gSize:GetValue(req).Value
+    p.ui_space = math.floor(I.space:GetValue(req).Value + 0.5)
+    local q = math.floor(I.quality:GetValue(req).Value + 0.5)
+    if q >= 4 then q = req:IsQuick() and 1 or 3 end
+    p.ui_quality = q
+    p.ui_mix = I.mix:GetValue(req).Value
+    p.ui_view = math.floor(I.view:GetValue(req).Value + 0.5)
+    local gp = I.GrainPos:GetValue(req)
+    p.ui_gx, p.ui_gy = (gp.X - 0.5) * 2.0, (gp.Y - 0.5) * 2.0
+    p.useEnv = useEnv
+    p.depthChan = 0
+    node:SetParamBlock(p)
+
+    local out = Image({ IMG_Like = img })
+    node:AddInput("p_Src", img)
+    node:AddInput("p_Env", (useEnv == 1 and env) or img)
+    node:AddOutput("dst", out)
+    if node:RunSession(req) then
+        OutImage:Set(req, out)
+    else
+        print("TIKIS Join: GPU kernel failed, see the console above")
+        OutImage:Set(req, img)
+    end
+end
