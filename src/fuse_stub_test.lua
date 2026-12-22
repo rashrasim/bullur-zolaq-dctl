@@ -188,7 +188,19 @@ if S.I.shape then
     set("light", 0); check(not shown("lightC"), "no light hides its colour")
     S.I.MotionFile.v = "x.csv"; S.NotifyChanged(S.I.MotionFile, { Value = "x.csv" }, 0); check(shown("MotionAmount"), "a motion file shows its controls")
     S.I.MotionFile.v = ""; S.NotifyChanged(S.I.MotionFile, { Value = "" }, 0); check(not shown("MotionAmount"), "no motion file hides its controls")
+elseif S.I.LightPos then
+    set("type", 0); check(not shown("cone") and not shown("ldist"), "a sun hides beam controls")
+    set("type", 2); check(shown("cone") and shown("AimPos") and shown("ldist"), "a beam shows its controls")
+    set("gobo", 0); check(not shown("gScale"), "no opening hides its size")
+    set("gobo", 3); check(shown("gScale") and shown("gMove"), "leaves show size and motion")
+    set("optic", 0); check(not shown("optA"), "no rings hides their strength")
+    set("optic", 2); check(shown("drop"), "a corona shows droplet size")
+    set("depth", 1); check(not shown("DepthFrom"), "flat backdrop hides the depth map")
+    set("depth", 3); check(shown("DepthFrom") and shown("dInv"), "depth map shows its controls")
+    set("dust", 0); check(not shown("dSize"), "no dust hides its size")
 else
+    set("lamp", 0); check(not shown("LampPos"), "no extra lamp hides its position")
+    set("lamp", 1); check(shown("LampPos") and shown("lampC"), "extra lamp shows its position and colour")
     set("mode", 0); check(not shown("FocusCenter") and not shown("dFocus"), "whole frame hides focus and depth controls")
     set("mode", 1); check(shown("FocusCenter") and not shown("dFocus"), "focus oval shows its controls")
     set("mode", 2); check(shown("dFocus") and not shown("FocusCenter"), "depth map shows its controls")
@@ -212,7 +224,7 @@ for n = 1, 40 do
 end
 print("surprise looks 40")
 S.NotifyChanged(S.I.ResetPos, Number(1), 0)
-local c = S.I.Center or S.I.FocusCenter
+local c = S.I.Center or S.I.FocusCenter or S.I.LightPos
 check(c.x == 0.5 and c.y == 0.5, "Reset Placement centres the glass")
 
 req.IsQuick = function() return true end

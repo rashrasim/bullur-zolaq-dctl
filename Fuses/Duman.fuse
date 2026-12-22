@@ -1,0 +1,1509 @@
+--[[
+  DUMAN Atmosphere v4.0
+  Atmospheric light: haze, shafts, beams, dust and sky optics.
+  GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
+  The optical model is the same code as the DCTL version of this plugin.
+]]
+
+FuRegisterClass("DumanAtmosphere", CT_Tool, {
+    REGS_Name = "DUMAN Atmosphere",
+    REGS_Category = "Fuses\\DUMAN",
+    REGS_OpIconString = "DMN",
+    REGS_OpDescription = "Atmospheric light: haze, shafts, beams, dust and sky optics",
+    REG_OpNoMask = false,
+    REG_NoBlendCtrls = false,
+    REG_NoObjMatCtrls = true,
+    REG_NoMotionBlurCtrls = true,
+    REG_Fuse_NoEdit = false,
+    REG_Fuse_NoReload = false,
+    REG_Version = 200,
+})
+
+ParamsDecl = [==[
+int imgW;
+int imgH;
+int frame;
+int useEnv;
+int depthChan;
+int ui_type;
+float ui_lx;
+float ui_ly;
+int ui_auto;
+float ui_ldist;
+float ui_int;
+float ui_kelvin;
+float ui_lightC_r;
+float ui_lightC_g;
+float ui_lightC_b;
+float ui_aimX;
+float ui_aimY;
+float ui_aimD;
+float ui_cone;
+float ui_coneS;
+int ui_gobo;
+float ui_gScale;
+float ui_gSoft;
+float ui_gRot;
+float ui_gMove;
+float ui_shaft;
+float ui_shLen;
+float ui_shSoft;
+float ui_thresh;
+float ui_dens;
+float ui_g;
+float ui_ext;
+float ui_amb;
+float ui_ambM;
+float ui_fogC_r;
+float ui_fogC_g;
+float ui_fogC_b;
+float ui_rayl;
+float ui_hgt;
+float ui_nAmt;
+float ui_nSize;
+float ui_wind;
+float ui_turb;
+float ui_diff;
+float ui_halo;
+int ui_optic;
+float ui_optA;
+float ui_drop;
+float ui_dust;
+float ui_dNum;
+float ui_dSize;
+float ui_dFocus;
+int ui_depth;
+float ui_near;
+float ui_far;
+int ui_dInv;
+float ui_mm;
+float ui_hor;
+float ui_camH;
+float ui_roll;
+int ui_space;
+int ui_quality;
+float ui_mix;
+int ui_view;
+]==]
+
+KernelSource = [==[
+#define G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env
+#define G_TEXARGS p_Src, p_Env
+#define G_PIX(x, y, h) g_pixf(p_Src, x, (h) - 1 - (y))
+#define G_ENVPIX(x, y, h) g_pixf(p_Env, x, (h) - 1 - (y))
+#define G_HAS_ENV 1
+#define G_USE_ENV (params->useEnv)
+#define G_DEPTH(x, y, h) g_depthf(p_Env, x, (h) - 1 - (y), params->depthChan)
+#define TIMELINE_FRAME_INDEX (params->frame)
+__DEVICE__ float3 g_f3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float2 g_f2(float a, float b) { float2 r; r.x = a; r.y = b; return r; }
+__DEVICE__ float3 g_pixf(__TEXTURE2D__ t, int x, int y) { float4 c = _tex2DVec4(t, x, y); return g_f3(c.x, c.y, c.z); }
+__DEVICE__ float g_depthf(__TEXTURE2D__ t, int x, int y, int chan)
+{
+    float4 c = _tex2DVec4(t, x, y);
+    return chan == 3 ? c.w : 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+}
+typedef struct { float r, g, b; } GUiColor;
+__DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }
+#define LT_SUN 0
+#define LT_LAMP 1
+#define LT_BEAM 2
+#define ui_type (params->ui_type)
+#define ui_lx (params->ui_lx)
+#define ui_ly (params->ui_ly)
+#define ui_auto (params->ui_auto)
+#define ui_ldist (params->ui_ldist)
+#define ui_int (params->ui_int)
+#define ui_kelvin (params->ui_kelvin)
+#define ui_lightC g_uic(params->ui_lightC_r, params->ui_lightC_g, params->ui_lightC_b)
+#define ui_aimX (params->ui_aimX)
+#define ui_aimY (params->ui_aimY)
+#define ui_aimD (params->ui_aimD)
+#define ui_cone (params->ui_cone)
+#define ui_coneS (params->ui_coneS)
+#define GB_NONE 0
+#define GB_WINDOW 1
+#define GB_BLINDS 2
+#define GB_LEAVES 3
+#define GB_CLOUDS 4
+#define GB_SLITS 5
+#define GB_HOLES 6
+#define GB_FAN 7
+#define ui_gobo (params->ui_gobo)
+#define ui_gScale (params->ui_gScale)
+#define ui_gSoft (params->ui_gSoft)
+#define ui_gRot (params->ui_gRot)
+#define ui_gMove (params->ui_gMove)
+#define ui_shaft (params->ui_shaft)
+#define ui_shLen (params->ui_shLen)
+#define ui_shSoft (params->ui_shSoft)
+#define ui_thresh (params->ui_thresh)
+#define ui_dens (params->ui_dens)
+#define ui_g (params->ui_g)
+#define ui_ext (params->ui_ext)
+#define ui_amb (params->ui_amb)
+#define ui_ambM (params->ui_ambM)
+#define ui_fogC g_uic(params->ui_fogC_r, params->ui_fogC_g, params->ui_fogC_b)
+#define ui_rayl (params->ui_rayl)
+#define ui_hgt (params->ui_hgt)
+#define ui_nAmt (params->ui_nAmt)
+#define ui_nSize (params->ui_nSize)
+#define ui_wind (params->ui_wind)
+#define ui_turb (params->ui_turb)
+#define ui_diff (params->ui_diff)
+#define ui_halo (params->ui_halo)
+#define OP_NONE 0
+#define OP_ICE 1
+#define OP_CORONA 2
+#define OP_BOW 3
+#define ui_optic (params->ui_optic)
+#define ui_optA (params->ui_optA)
+#define ui_drop (params->ui_drop)
+#define ui_dust (params->ui_dust)
+#define ui_dNum (params->ui_dNum)
+#define ui_dSize (params->ui_dSize)
+#define ui_dFocus (params->ui_dFocus)
+#define DP_AUTO 0
+#define DP_FLAT 1
+#define DP_GROUND 2
+#define DP_MAP 3
+#define ui_depth (params->ui_depth)
+#define ui_near (params->ui_near)
+#define ui_far (params->ui_far)
+#define ui_dInv (params->ui_dInv)
+#define ui_mm (params->ui_mm)
+#define ui_hor (params->ui_hor)
+#define ui_camH (params->ui_camH)
+#define ui_roll (params->ui_roll)
+#define CS_REC709 0
+#define CS_SRGB 1
+#define CS_LINEAR 2
+#define CS_DI 3
+#define CS_ACESCCT 4
+#define CS_LOGC3 5
+#define CS_LOGC4 6
+#define CS_SLOG3 7
+#define CS_VLOG 8
+#define CS_LOG3G10 9
+#define ui_space (params->ui_space)
+#define QL_DRAFT 0
+#define QL_STANDARD 1
+#define QL_HIGH 2
+#define QL_FINAL 3
+#define ui_quality (params->ui_quality)
+#define ui_mix (params->ui_mix)
+#define VW_RESULT 0
+#define VW_LIGHT 1
+#define VW_DEPTH 2
+#define VW_HAZE 3
+#define ui_view (params->ui_view)
+// ============================================================================
+//  DUMAN - Atmospheric Light for DaVinci Resolve Studio       [Duman 00 Morning Haze]
+//  A participating medium in front of the filmed picture: haze, fog and dust lit
+//  by a sun, a lamp or a beam. Light is gathered along every camera ray with
+//  Beer-Lambert extinction and a forward scattering phase function.
+//  GENERATED FILE: edit src/duman.template.dctl and run src/build_duman.py
+// ============================================================================
+
+
+
+
+
+
+
+
+
+#ifndef G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB
+#define G_TEXARGS p_TexR, p_TexG, p_TexB
+#define G_PIX(x, y, h) g_f3(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y))
+#define G_ENVPIX(x, y, h) G_PIX(x, y, h)
+#define G_HAS_ENV 0
+#endif
+
+#define G_PI 3.14159265f
+
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return g_f3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return g_f3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+
+
+__DEVICE__ float3 a_v(float x, float y, float z) { return g_f3(x, y, z); }
+__DEVICE__ float3 a_mad(float3 a, float3 b, float s) { return g_f3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s); }
+__DEVICE__ float3 a_scl(float3 a, float s) { return g_f3(a.x * s, a.y * s, a.z * s); }
+__DEVICE__ float3 a_mul(float3 a, float3 b) { return g_f3(a.x * b.x, a.y * b.y, a.z * b.z); }
+__DEVICE__ float a_dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+__DEVICE__ float3 a_crs(float3 a, float3 b) { return g_f3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+__DEVICE__ float3 a_nrm(float3 a) { return a_scl(a, 1.0f / _sqrtf(_fmaxf(a_dot(a, a), 1.0e-12f))); }
+__DEVICE__ float a_luma(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ float3 a_exp(float3 s, float t) { return g_f3(_expf(-s.x * t), _expf(-s.y * t), _expf(-s.z * t)); }
+// Arc tangent from a polynomial (error under 2e-4 rad); not every host has atan2.
+__DEVICE__ float a_atan2(float y, float x)
+{
+    const float ax = _fabs(x), ay = _fabs(y), mx = _fmaxf(ax, ay), mn = _fminf(ax, ay);
+    if (mx <= 0.0f) return 0.0f;
+    const float q = mn / mx, s = q * q;
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * q + q;
+    if (ay > ax) r = 1.57079637f - r;
+    if (x < 0.0f) r = G_PI - r;
+    return y < 0.0f ? -r : r;
+}
+
+// Smooth three-dimensional noise, 0..1.
+__DEVICE__ float a_noise(float3 p, int seed)
+{
+    const float fx = _floorf(p.x), fy = _floorf(p.y), fz = _floorf(p.z);
+    float x = p.x - fx, y = p.y - fy, z = p.z - fz;
+    x = x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
+    y = y * y * y * (y * (y * 6.0f - 15.0f) + 10.0f);
+    z = z * z * z * (z * (z * 6.0f - 15.0f) + 10.0f);
+    const int ix = (int)fx, iy = (int)fy, iz = (int)fz;
+    const float a = _mix(_mix(g_rand(ix, iy, iz, seed), g_rand(ix + 1, iy, iz, seed), x), _mix(g_rand(ix, iy + 1, iz, seed), g_rand(ix + 1, iy + 1, iz, seed), x), y);
+    const float b = _mix(_mix(g_rand(ix, iy, iz + 1, seed), g_rand(ix + 1, iy, iz + 1, seed), x), _mix(g_rand(ix, iy + 1, iz + 1, seed), g_rand(ix + 1, iy + 1, iz + 1, seed), x), y);
+    return _mix(a, b, z);
+}
+
+// Everything that stays the same over the frame.
+typedef struct
+{
+    int W, H, space, type, gobo, optic, octaves;
+    float asp, hh, k, time;             // k: tangent of half the vertical field of view
+    int depth; float nearM, farM;       // how the distance of the scene is found, in metres
+    float3 up;                          // world up seen from the camera
+    float3 sun;                         // unit direction towards a sun
+    float3 pos, fwd, right, over;       // lamp position and the axes of the beam or of the sun's openings
+    float cosOut, cosIn, tanC;          // beam edges
+    float gs, gc, gScale, gSoft, gMove, gStep;   // gStep: width one march step sweeps across the openings
+    float g, camH, hgt, nAmt, nSize, wind, turb, optA, drop, power;
+    float3 sigma;                       // extinction per metre for red, green, blue
+} AScene;
+
+__DEVICE__ float3 a_ray(AScene S, float x, float y) { return g_f3(x * S.k, y * S.k, 1.0f); }
+
+// Haze density at a point: layer near the ground, drifting smoke. Mean 1.
+__DEVICE__ float a_density(AScene S, float3 p)
+{
+    const float h = _fmaxf(S.camH + a_dot(S.up, p), 0.0f);
+    float d = _expf(-h / S.hgt);
+    if (S.nAmt > 0.0f && d > 1.0e-4f)
+    {
+        const float f = 1.0f / S.nSize;
+        float3 q = g_f3((p.x - S.wind * S.time) * f, (p.y - 0.12f * S.turb * S.time) * f * 1.3f, p.z * f + 0.25f * S.turb * S.time);
+        float n = 0.0f, a = 0.5f, w = 0.0f;
+        for (int o = 0; o < S.octaves; o++)
+        {
+            n += a * a_noise(q, 11 + o); w += a; a *= 0.5f;
+            q = g_f3(q.x * 2.03f + 0.15f * S.turb * S.time + 7.1f, q.y * 2.03f + 3.7f, q.z * 2.03f - 0.1f * S.turb * S.time);
+        }
+        n /= w;
+        const float c = g_smooth(0.28f, 0.72f, n);
+        d *= _mix(1.0f, 2.0f * c * c * (0.6f + 0.8f * c), S.nAmt);
+    }
+    return d;
+}
+
+// Phase function (Henyey-Greenstein, mean 1 over the sphere) with a weak backward lobe,
+// so that side light and front light never vanish completely.
+__DEVICE__ float a_hg(float c, float g)
+{
+    const float q = 1.0f + g * g - 2.0f * g * c;
+    return (1.0f - g * g) / (_fmaxf(q, 1.0e-4f) * _sqrtf(_fmaxf(q, 1.0e-4f)));
+}
+__DEVICE__ float a_phase(float c, float g)
+{
+    const float p = 0.82f * a_hg(c, g) + 0.18f * a_hg(c, -0.25f * g);
+    return p / (1.0f + 0.10f * p);                          // the peak right at the light is held to what a sensor keeps
+}
+
+// Bright rings that real skies show at fixed angles from the sun, by colour channel.
+// c: cosine of the angle to the sun (for the rainbow, to the point opposite the sun).
+__DEVICE__ float3 a_optics(AScene S, float c)
+{
+    c = _clampf(c, -1.0f, 1.0f);
+    const float deg = a_atan2(_sqrtf(_fmaxf(0.0f, 1.0f - c * c)), c) * 180.0f / G_PI;
+    float o[3];
+    for (int i = 0; i < 3; i++)
+    {
+        const float t = 0.5f * (float)i;                    // 0 red, 1 blue
+        if (S.optic == OP_ICE)                              // 60 degree ice prisms: minimum deviation 21.5 red .. 22.4 blue, and the faint 46 degree halo
+        {
+            const float a = deg - _mix(21.54f, 22.37f, t), b = deg - _mix(45.1f, 47.2f, t);
+            o[i] = 1.0f * g_smooth(-0.25f, 0.35f, a) * _expf(-_fmaxf(a, 0.0f) / 2.6f) + 0.18f * g_smooth(-0.4f, 0.6f, b) * _expf(-_fmaxf(b, 0.0f) / 3.0f);
+        }
+        else if (S.optic == OP_CORONA)                      // Airy rings of small water droplets: first dark ring at 1.22 wavelengths / diameter
+        {
+            const float lam = i == 0 ? 0.62f : (i == 1 ? 0.54f : 0.46f);
+            const float u = _sinf(_fminf(deg, 90.0f) * G_PI / 180.0f) * S.drop / lam;
+            const float ring = _cosf(G_PI * (u - 0.25f));
+            o[i] = 2.2f * ring * ring / (1.0f + 2.2f * u * u) * _expf(-0.10f * u) * g_smooth(30.0f, 12.0f, deg);
+        }
+        else                                                // rainbow: 42.4 red .. 40.6 blue, second bow reversed, brighter sky inside the first
+        {
+            const float a = deg - _mix(42.3f, 40.6f, t), b = deg - _mix(50.4f, 53.4f, t);
+            o[i] = _expf(-a * a / 0.45f) + 0.38f * _expf(-b * b / 1.3f) + 0.16f * (1.0f - g_smooth(-1.5f, 0.0f, a)) + 0.05f * g_smooth(0.0f, 2.0f, b);
+        }
+    }
+    return g_f3(o[0], o[1], o[2]);
+}
+
+// How much light an opening lets through at (u, v), measured in openings. w: edge width.
+__DEVICE__ float a_box(float x, float h, float w) { return g_smooth(h + w, h - w, _fabs(x)); }
+__DEVICE__ float a_open(AScene S, float u, float v, float w)
+{
+    w = _fmaxf(w, 0.004f);
+    const float ru = u * S.gc + v * S.gs, rv = -u * S.gs + v * S.gc;
+    u = ru; v = rv;
+    if (S.gobo == GB_WINDOW)                                // two by three panes, windows repeat along a wall
+    {
+        u += 0.1f * S.gMove * S.time;
+        const float cell = _floorf(u / 2.7f + 0.5f);
+        const float x = u - 2.7f * cell;
+        const float fx = g_frac(x * 2.0f) - 0.5f, fy = g_frac(v * 1.5f + 0.25f) - 0.5f;
+        return a_box(x, 0.5f, w) * a_box(v, 0.834f, w) * a_box(fx, 0.45f, 2.0f * w) * a_box(fy, 0.46f, 1.5f * w);
+    }
+    if (S.gobo == GB_BLINDS)
+    {
+        const float f = g_frac(v * 5.0f + 0.2f * S.gMove * S.time) - 0.5f;
+        return a_box(u, 0.9f, w) * a_box(v, 1.1f, w) * a_box(f, 0.17f, _fminf(5.0f * w, 0.17f)) * 1.4f;
+    }
+    if (S.gobo == GB_LEAVES)                                // swaying foliage: sparse gaps of many sizes
+    {
+        const float t = S.gMove * S.time;
+        const float3 q = g_f3(u * 2.2f + 0.25f * _sinf(1.1f * t + 0.8f * v), v * 2.2f + 0.18f * _sinf(1.7f * t + 0.9f * u), 0.35f * t);
+        const float n = 0.55f * a_noise(q, 31) + 0.30f * a_noise(g_f3(q.x * 2.3f + 5.0f, q.y * 2.3f, q.z * 1.6f), 32) + 0.15f * a_noise(g_f3(q.x * 5.1f, q.y * 5.1f + 9.0f, q.z * 2.0f), 33);
+        const float e = 0.03f + 0.35f * w;
+        return g_smooth(0.56f - e, 0.56f + e, n) * 1.5f;
+    }
+    if (S.gobo == GB_CLOUDS)
+    {
+        const float3 q = g_f3(u * 0.9f + 0.12f * S.gMove * S.time, v * 0.9f, 0.05f * S.gMove * S.time);
+        const float n = 0.6f * a_noise(q, 41) + 0.27f * a_noise(g_f3(q.x * 2.1f, q.y * 2.1f + 4.0f, q.z), 42) + 0.13f * a_noise(g_f3(q.x * 4.3f + 2.0f, q.y * 4.3f, q.z), 43);
+        const float e = 0.07f + 0.25f * w;
+        return g_smooth(0.54f - e, 0.54f + e, n) * 1.6f;
+    }
+    if (S.gobo == GB_SLITS)                                 // planks with gaps of uneven width
+    {
+        const float x = u * 3.0f + 0.2f * S.gMove * S.time, c = _floorf(x);
+        const float wide = 0.05f + 0.16f * g_rand((int)c, 3, 0, 51);
+        return a_box(x - c - 0.5f + 0.4f * (g_rand((int)c, 4, 0, 52) - 0.5f), wide, _fminf(3.0f * w, wide)) * (0.5f + 0.8f * g_rand((int)c, 5, 0, 53));
+    }
+    if (S.gobo == GB_HOLES)                                 // rusty roof: one round hole per cell
+    {
+        const float x = u * 2.0f + 0.1f * S.gMove * S.time, y = v * 2.0f, cx = _floorf(x), cy = _floorf(y);
+        const float r = 0.05f + 0.13f * g_rand((int)cx, (int)cy, 0, 61);
+        const float dx = x - cx - 0.5f - 0.5f * (g_rand((int)cx, (int)cy, 0, 62) - 0.5f), dy = y - cy - 0.5f - 0.5f * (g_rand((int)cx, (int)cy, 0, 63) - 0.5f);
+        return a_box(_sqrtf(dx * dx + dy * dy), r, _fminf(2.0f * w, r)) * 1.4f;
+    }
+    if (S.gobo == GB_FAN)                                   // five blades in a round opening
+    {
+        const float r = _sqrtf(u * u + v * v);
+        const float a = g_frac(a_atan2(v, u) * 5.0f / (2.0f * G_PI) + S.gMove * S.time * 1.2f) - 0.5f;
+        const float blade = g_smooth(0.24f - 0.6f * w / _fmaxf(r, 0.15f) - 0.01f, 0.24f + 0.6f * w / _fmaxf(r, 0.15f) + 0.01f, _fabs(a));
+        return a_box(r, 1.0f, w) * _mix(blade, 0.0f, g_smooth(0.16f + w, 0.16f - w, r));
+    }
+    return 1.0f;
+}
+
+// Light arriving at p, without its colour: opening, beam edge and distance.
+typedef struct { float3 L; float vis, path; } ALit;         // L: direction to the light, path: way through the haze
+__DEVICE__ ALit a_light(AScene S, float3 p)
+{
+    ALit r;
+    if (S.type == LT_SUN)
+    {
+        r.L = S.sun; r.path = 0.0f; r.vis = 1.0f;
+        if (S.gobo == GB_NONE) return r;
+        const float u = a_dot(p, S.right), v = a_dot(p, S.over);
+        r.vis = a_open(S, u / S.gScale, v / S.gScale, _fmaxf(S.gSoft * 0.25f, S.gStep));
+        return r;
+    }
+    float3 q = g_f3(p.x - S.pos.x, p.y - S.pos.y, p.z - S.pos.z);
+    const float d2 = _fmaxf(a_dot(q, q), 1.0e-4f), d = _sqrtf(d2);
+    r.L = a_scl(q, -1.0f / d); r.path = d; r.vis = 0.0f;
+    float i = S.power / (d2 + 0.01f);
+    const float c = a_dot(q, S.fwd) / d;
+    if (S.type == LT_BEAM)
+    {
+        i *= g_smooth(S.cosOut, S.cosIn, c);
+        if (i <= 0.0f) return r;
+    }
+    if (S.gobo != GB_NONE)
+    {
+        if (S.type == LT_BEAM)                              // the pattern sits in the gate and fills the beam
+        {
+            const float z = _fmaxf(c * d, 1.0e-3f) * S.tanC;
+            i *= a_open(S, a_dot(q, S.right) / z / S.gScale, a_dot(q, S.over) / z / S.gScale, S.gSoft * 0.25f);
+        }
+        else                                                // a lamp behind a wall with openings, one metre in front of it
+        {
+            const float z = c * d;
+            if (z <= 0.02f * d) return r;
+            i *= a_open(S, a_dot(q, S.right) / z / S.gScale, a_dot(q, S.over) / z / S.gScale, S.gSoft * 0.25f) * g_smooth(0.02f, 0.2f, c);
+        }
+    }
+    r.vis = i;
+    return r;
+}
+
+__DEVICE__ float3 a_kelvin(float k)                         // light colour with a brightest channel of 1
+{
+    const float t = k * 0.01f;
+    float r = 1.0f, g, b = 1.0f;
+    if (t <= 66.0f)
+    {
+        g = 0.390081579f * _logf(t) - 0.631841444f;
+        b = t <= 19.0f ? 0.0f : 0.543206789f * _logf(t - 10.0f) - 1.19625409f;
+    }
+    else
+    {
+        r = 1.29293619f * _powf(t - 60.0f, -0.1332047592f);
+        g = 1.12989086f * _powf(t - 60.0f, -0.0755148492f);
+    }
+    return g_f3(_powf(_clampf(r, 0.0f, 1.0f), 2.2f), _powf(_clampf(g, 0.0f, 1.0f), 2.2f), _powf(_clampf(b, 0.0f, 1.0f), 2.2f));
+}
+
+__DEVICE__ float3 a_px(AScene S, G_TEXPARAMS, float x, float y)     // linear light, nearest pixel, frame units
+{
+    const int ix = max(0, min((int)_floorf(0.5f * (float)S.W + x * S.hh), S.W - 1));
+    const int iy = max(0, min((int)_floorf(0.5f * (float)S.H - y * S.hh), S.H - 1));
+    const float3 c = g_toLin(G_PIX(ix, iy, S.H), S.space);
+    return g_f3(_fmaxf(c.x, 0.0f), _fmaxf(c.y, 0.0f), _fmaxf(c.z, 0.0f));
+}
+
+// Distance along the ray (in units of the ray's z) to whatever the camera filmed there.
+__DEVICE__ float a_sceneDepth(AScene S, G_TEXPARAMS, float x, float y)
+{
+    if (S.depth == DP_FLAT) return S.farM;
+    const float3 d = a_ray(S, x, y);
+    const float du = a_dot(d, S.up);
+    float t = du < -1.0e-4f ? _fminf(S.camH / -du, S.farM) : S.farM;
+    if (S.depth == DP_AUTO)                                // dark things tend to stand in front of the bright background
+    {
+        float l = 0.0f, w = 0.0f;                           // the same points for every pixel: a guess must not add grain
+        for (int i = 0; i < 40; i++)
+        {
+            const float q = ((float)i + 0.5f) / 40.0f, r = 0.11f * _sqrtf(q), a = 2.39996323f * (float)i, k = _expf(-2.5f * q);
+            l += k * _sqrtf(_fminf(a_luma(a_px(S, G_TEXARGS, x + r * _cosf(a), y + r * _sinf(a))), 1.0f));
+            w += k;
+        }
+        t *= 0.6f + 0.4f * g_smooth(0.05f, 0.5f, l / w);
+    }
+    return _fmaxf(t, S.nearM);
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS, __CONSTANTREF__ DumanParams *params)
+{
+    const float3 src = G_PIX(p_X, p_Y, p_Height);
+    const int ql = ui_quality == QL_DRAFT ? 0 : (ui_quality == QL_STANDARD ? 1 : (ui_quality == QL_HIGH ? 2 : 3));
+    const int frame = TIMELINE_FRAME_INDEX;
+
+    AScene S;
+    S.W = p_Width; S.H = p_Height; S.space = ui_space; S.type = ui_type; S.gobo = ui_gobo; S.optic = ui_optic;
+    S.hh = 0.5f * (float)p_Height; S.asp = (float)p_Width / (float)p_Height;
+    S.k = 18.0f / S.asp / ui_mm;              // full frame gate, 36 mm wide
+    S.time = (float)frame / 24.0f;
+    S.depth = ui_depth; S.nearM = _fminf(ui_near, ui_far); S.farM = _fmaxf(ui_near, ui_far);
+    S.octaves = ql == 0 ? 2 : (ql == 3 ? 4 : 3);
+    S.up = a_nrm(g_f3(0.0f, 1.0f, -ui_hor * S.k));
+    S.g = _clampf(ui_g, -0.95f, 0.95f);
+    S.camH = ui_camH; S.hgt = ui_hgt; S.nAmt = ui_nAmt; S.nSize = ui_nSize; S.wind = ui_wind; S.turb = ui_turb;
+    S.optA = ui_optA; S.drop = ui_drop;
+    {   // density is a visual scale: squared, so that thin haze is easy to dial in
+        const float s = 0.22f * ui_dens * ui_dens;
+        S.sigma = g_f3(s * _mix(1.0f, 0.62f, ui_rayl), s, s * _mix(1.0f, 1.75f, ui_rayl));
+    }
+
+    const float x = ((float)p_X + 0.5f - 0.5f * (float)p_Width) / S.hh;
+    const float y = (0.5f * (float)p_Height - (float)p_Y - 0.5f) / S.hh;
+
+    // --- one look at the whole picture: average colour, and the brightest area if wanted
+    float3 avg = g_f3(0.0f, 0.0f, 0.0f);
+    float lx = ui_lx * S.asp, ly = ui_ly;
+    if (ui_auto || (ui_amb > 0.0f && ui_ambM > 0.0f))
+    {
+        float bw = 0.0f, bx = 0.0f, by = 0.0f;
+        for (int j = 0; j < 14; j++)
+            for (int i = 0; i < 24; i++)
+            {
+                const float qx = (((float)i + 0.5f) / 12.0f - 1.0f) * S.asp, qy = 1.0f - ((float)j + 0.5f) / 7.0f;
+                const float3 c = a_px(S, G_TEXARGS, qx, qy);
+                avg = a_mad(avg, c, 1.0f / 336.0f);
+                float w = _fminf(a_luma(c), 4.0f);
+                w = w * w; w = w * w + 1.0e-9f;
+                bw += w; bx += w * qx; by += w * qy;
+            }
+        if (ui_auto) { lx = bx / bw; ly = by / bw; }
+    }
+
+    // --- the light
+    const float3 toLight = a_ray(S, lx, ly);
+    S.sun = a_nrm(toLight);
+    S.pos = a_scl(toLight, ui_ldist);
+    {
+        const float3 aim = a_scl(a_ray(S, ui_aimX * S.asp, ui_aimY), ui_aimD);
+        S.fwd = S.type == LT_SUN ? a_scl(S.sun, -1.0f) : a_nrm(g_f3(aim.x - S.pos.x, aim.y - S.pos.y, aim.z - S.pos.z));
+        const float3 ref = _fabs(a_dot(S.fwd, S.up)) > 0.98f ? g_f3(1.0f, 0.0f, 0.0f) : S.up;
+        S.right = a_nrm(a_crs(ref, S.fwd));
+        S.over = a_crs(S.fwd, S.right);
+        const float hc = _clampf(0.5f * ui_cone, 1.0f, 80.0f) * G_PI / 180.0f;
+        S.cosOut = _cosf(hc * (1.0f + 0.15f * ui_coneS)); S.cosIn = _cosf(hc * (1.0f - 0.85f * ui_coneS) * 0.97f);
+        S.tanC = _tanf(hc);
+        const float a = ui_gRot * G_PI / 180.0f;
+        S.gs = _sinf(a); S.gc = _cosf(a);
+    }
+    S.gScale = ui_gScale; S.gSoft = ui_gSoft; S.gMove = ui_gMove; S.gStep = 0.0f;
+    // lamps are set by the light they give half way to the scene, so moving them does not change the exposure wildly
+    S.power = 0.25f * ui_ldist * ui_ldist * (S.type == LT_BEAM ? 1.3f : 0.35f) + 0.5f;
+    const float3 lamp = a_scl(a_mul(a_kelvin(ui_kelvin), g_f3(ui_lightC.r, ui_lightC.g, ui_lightC.b)), ui_int * (S.type == LT_SUN ? 0.38f : 1.0f));
+    const float3 albedo = g_f3(ui_fogC.r, ui_fogC.g, ui_fogC.b);
+
+    // --- the camera ray
+    const float3 dz = a_ray(S, x, y);
+    const float len = _sqrtf(a_dot(dz, dz));
+    const float3 dir = a_scl(dz, 1.0f / len);
+    const float s1 = g_rand(p_X, p_Y, frame, 1), s2 = g_rand(p_X, p_Y, frame, 2);
+    float zs = a_sceneDepth(S, G_TEXARGS, x, y);
+    if (ui_depth == DP_MAP)                                 // depth maps hold 1 / distance
+    {
+        const float v = _clampf(G_DEPTH(p_X, p_Y, p_Height), 0.0f, 1.0f);
+        zs = 1.0f / _mix(1.0f / S.farM, 1.0f / S.nearM, ui_dInv ? v : 1.0f - v);
+    }
+
+    const float tmax = zs * len;
+    // interleaved gradient noise: neighbouring pixels take evenly spread positions, so the eye averages them
+    const float ign = g_frac(52.9829189f * g_frac(0.06711056f * (float)(p_X + 5 * (frame & 63)) + 0.00583715f * (float)(p_Y + 3 * (frame & 63))));
+
+    if (ui_view == VW_DEPTH)
+    {
+        const float v = 1.0f - _clampf(_logf(zs / S.nearM) / _logf(_fmaxf(S.farM / S.nearM, 1.01f)), 0.0f, 1.0f);
+        const float3 dc = g_f3(v, v, v);
+        return dc;
+    }
+
+    // --- march: light scattered towards the camera from every step of the ray
+    const float3 amb = a_scl(g_f3(_mix(0.18f, avg.x, ui_ambM), _mix(0.18f, avg.y, ui_ambM), _mix(0.18f, avg.z, ui_ambM)), ui_amb);
+    float3 scat = g_f3(0.0f, 0.0f, 0.0f), tr = g_f3(1.0f, 1.0f, 1.0f);
+    if (ui_dens > 0.0f)
+    {
+        const int simple = S.nAmt <= 0.0f && S.gobo == GB_NONE;
+        const int fine = S.gobo != GB_NONE && S.type == LT_SUN;  // thin shafts crossing the view need closer steps
+        const int N = ql == 0 ? (fine ? 32 : 16) : (ql == 1 ? (simple ? 24 : (fine ? 128 : 48)) : (ql == 2 ? (fine ? 192 : 96) : (fine ? 320 : 192)));
+        // Lamps: steps are placed at equal angles seen from the lamp, dense where it is bright.
+        // The sun: steps grow with distance.
+        const float tc = a_dot(S.pos, dir);
+        const float3 off = g_f3(S.pos.x - dir.x * tc, S.pos.y - dir.y * tc, S.pos.z - dir.z * tc);
+        const float D = _sqrtf(a_dot(off, off)) + 0.05f;
+        const float a0 = a_atan2(-tc, D), a1 = a_atan2(tmax - tc, D);
+        const int local = S.type != LT_SUN;
+        const float sunPhase = a_phase(a_dot(dir, S.sun), S.g);
+        const float cs = a_dot(dir, S.sun), across = fine ? 0.45f * _sqrtf(_fmaxf(0.0f, 1.0f - cs * cs)) / S.gScale : 0.0f;
+        float t0 = 0.0f;
+        for (int i = 0; i < N; i++)
+        {
+            float t1, tm;
+            const float u1 = ((float)i + 1.0f) / (float)N, um = ((float)i + ign) / (float)N;
+            if (local)
+            {
+                const float e1 = tc + D * _tanf(_mix(a0, a1, u1)), em = tc + D * _tanf(_mix(a0, a1, um));
+                t1 = _mix(e1, tmax * u1, 0.35f); tm = _mix(em, tmax * um, 0.35f);
+            }
+            else { t1 = tmax * u1 * (0.25f + 0.75f * u1); tm = tmax * um * (0.25f + 0.75f * um); }
+            const float dt = _fmaxf(t1 - t0, 0.0f);
+            t0 = t1;
+            const float3 p = a_scl(dir, tm);
+            S.gStep = across * dt;
+            const float rho = a_density(S, p);
+            if (rho <= 1.0e-5f) continue;
+            const ALit li = a_light(S, p);
+            float3 lit = amb;
+            if (li.vis > 0.0f)
+            {
+                const float ph = local ? a_phase(a_dot(dir, li.L), S.g) : sunPhase;
+                lit = a_mad(lit, local ? a_mul(lamp, a_exp(S.sigma, li.path)) : lamp, li.vis * ph);
+            }
+            // energy conserving step: exact for constant density inside the step
+            const float3 st = a_exp(S.sigma, rho * dt);
+            scat = g_f3(scat.x + tr.x * lit.x * (1.0f - st.x), scat.y + tr.y * lit.y * (1.0f - st.y), scat.z + tr.z * lit.z * (1.0f - st.z));
+            tr = a_mul(tr, st);
+        }
+        scat = a_mul(scat, albedo);
+    }
+    const float thick = 1.0f - tr.y;
+
+    if (ui_view == VW_HAZE)
+    {
+        const float3 tc3 = g_f3(thick, thick, thick);
+        return tc3;
+    }
+
+    S.gStep = 0.0f;
+    // --- rings in the sky: seen where the ray reaches the far distance
+    if (S.optic != OP_NONE && ui_optA > 0.0f)
+    {
+        const float3 o = a_optics(S, a_dot(dir, S.sun));
+        const float away = g_smooth(0.25f, 0.95f, zs / S.farM);
+        scat = a_mad(scat, a_mul(o, S.optic == OP_BOW ? a_scl(g_f3(1.0f, 1.0f, 1.0f), ui_int) : lamp), 0.14f * ui_optA * away);
+    }
+
+    // --- light shafts cut by the picture itself: every pixel looks along the line to the light and
+    //     counts how much open bright background it meets
+    if (ui_shaft > 0.0f)
+    {
+        const int N = ql == 0 ? 24 : (ql == 1 ? 72 : (ql == 2 ? 160 : 320));
+        const float vx = lx - x, vy = ly - y;
+        const float wide = 0.10f * ui_shSoft * ui_shSoft + 0.002f;          // the light has a size: shafts blur away from the edge that cuts them
+        float3 sum = g_f3(0.0f, 0.0f, 0.0f);
+        float ws = 0.0f;
+        for (int i = 0; i < N; i++)
+        {
+            const float u = ((float)i + ign) / (float)N;
+            const float s = u * _mix(0.35f, 1.0f, ui_shLen);
+            const float w = _expf(-2.2f * u / (0.25f + ui_shLen));
+            ws += w;
+            const float q = g_frac(s2 + (float)i * 0.6180340f) - 0.5f, q2 = g_frac(s1 + (float)i * 0.7548777f) - 0.5f;
+            const float px = x + vx * s + wide * s * 2.0f * q, py = y + vy * s + wide * s * 2.0f * q2;
+            if (_fabs(px) > S.asp || _fabs(py) > 1.0f) continue;            // nothing is known outside the frame
+            const float3 c = a_px(S, G_TEXARGS, px, py);
+            float open = g_smooth(ui_thresh, ui_thresh + 0.25f, a_luma(c));
+            if (ui_depth == DP_MAP)                         // with a depth map only the far distance lets the light in
+            {
+                const float v = G_DEPTH(max(0, min((int)_floorf(0.5f * (float)p_Width + px * S.hh), p_Width - 1)), max(0, min((int)_floorf(0.5f * (float)p_Height - py * S.hh), p_Height - 1)), p_Height);
+                open *= 1.0f - g_smooth(0.05f, 0.25f, ui_dInv ? v : 1.0f - v);
+            }
+            sum = a_mad(sum, a_mad(a_scl(c, 0.6f), lamp, 0.12f), w * open);
+        }
+        const float r2 = vx * vx + vy * vy;
+        const float reach = 1.0f / (1.0f + 0.9f * r2 / (0.15f + ui_shLen * ui_shLen));
+        const float medium = _mix(1.0f, _fminf(1.0f, 3.0f * thick), ui_dens > 0.0f ? 0.7f : 0.0f);      // thicker air shows them better
+        scat = a_mad(scat, a_mul(sum, a_mul(albedo, a_kelvin(ui_kelvin))), ui_shaft * reach * medium / ws);
+    }
+
+    // --- the scene behind the haze: dimmed, and softened by light that was scattered a little on its way
+    float3 base = g_toLin(src, ui_space);
+    const float3 lin0 = base;
+    if ((ui_diff > 0.0f || ui_halo > 0.0f) && (ui_dens > 0.0f))
+    {
+        const int N = ql == 0 ? 24 : (ql == 1 ? 96 : (ql == 2 ? 200 : 420));
+        float3 blur = g_f3(0.0f, 0.0f, 0.0f), halo = g_f3(0.0f, 0.0f, 0.0f);
+        float hw = 0.0f;
+        const float reach = 0.02f + 0.10f * _fminf(1.0f, 1.5f * thick);
+        for (int i = 0; i < N; i++)
+        {
+            const float u = ((float)i + s1) / (float)N, a = 2.39996323f * (float)i + 2.0f * G_PI * ign;
+            const float ca = _cosf(a), sa = _sinf(a);
+            if (ui_diff > 0.0f) blur = a_mad(blur, a_px(S, G_TEXARGS, x + reach * u * ca, y + reach * u * sa), 1.0f / (float)N);
+            if (ui_halo > 0.0f)
+            {
+                const float r = 0.9f * u * u, w = u * u * u / (0.02f + r * r) * (1.0f - u);     // area of the ring times a 1/r glow
+                const float3 c = a_px(S, G_TEXARGS, x + r * ca, y + r * sa);
+                halo = a_mad(halo, c, w * g_smooth(0.15f, 0.7f, _fmaxf(c.x, _fmaxf(c.y, c.z))));
+                hw += w;
+            }
+        }
+        if (ui_diff > 0.0f)
+        {
+            const float m = ui_diff * _fminf(1.0f, 1.6f * thick);
+            base = a_mad(a_scl(base, 1.0f - m), blur, m);
+        }
+        if (ui_halo > 0.0f) scat = a_mad(scat, a_mul(halo, albedo), 0.9f * ui_halo * _fminf(1.0f, 2.0f * thick) / _fmaxf(hw, 1.0e-6f));
+    }
+
+    // --- dust: single grains drifting through the light, out of focus when near the lens
+    if (ui_dust > 0.0f)
+    {
+        const int layers = ql == 0 ? 8 : (ql == 1 ? 14 : 20);
+        float3 grains = g_f3(0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < layers; i++)
+        {
+            const float z = 0.45f * _powf(14.0f, ((float)i + 0.5f) / (float)layers);
+            if (z > zs) break;
+            const float cell = 0.34f * z * S.k / _sqrtf(ui_dNum) * (0.8f + 0.5f * g_rand(i, 7, 0, 71));
+            const float t = S.time;
+            const float gx = (dz.x * z - (S.wind * 0.25f + 0.03f * (g_rand(i, 8, 0, 72) - 0.5f)) * t) / cell + 17.3f * (float)i;
+            const float gy = (dz.y * z + 0.012f * t) / cell + 5.7f * (float)i;
+            const int cx = (int)_floorf(gx), cy = (int)_floorf(gy);
+            const float a = g_rand(cx, cy, i, 73);
+            if (a > 0.62f) continue;
+            const float wob = 0.10f;
+            const float ox = 0.5f + 0.34f * (g_rand(cx, cy, i, 74) - 0.5f) + wob * _sinf(t * (0.4f + a) + 40.0f * a);
+            const float oy = 0.5f + 0.34f * (g_rand(cx, cy, i, 75) - 0.5f) + wob * _cosf(t * (0.3f + 0.8f * a) + 70.0f * a);
+            const float own = 0.0016f * ui_dSize * (0.5f + 1.3f * a), blur = 0.0120f * _fabs(1.0f / z - 1.0f / ui_dFocus) / S.k * 0.36f;
+            const float pix = 0.8f / S.hh;
+            const float rad = _sqrtf(own * own + blur * blur + pix * pix);              // screen radius
+            const float rc = _fminf(rad * z * S.k / cell, 0.22f);                       // in cells
+            const float dx = gx - (float)cx - ox, dy = gy - (float)cy - oy;
+            const float e = _sqrtf(dx * dx + dy * dy) / rc;
+            if (e > 1.3f) continue;
+            const float3 p = a_scl(dz, z);
+            const ALit li = a_light(S, p);
+            if (li.vis <= 0.0f) continue;
+            const float glint = 0.55f + 0.45f * _sinf(t * (1.5f + 3.0f * a) + 90.0f * a);
+            const float edge = g_smooth(1.25f, _fmaxf(0.75f - 0.3f * pix / rad, 0.1f), e);
+            const float flux = _fminf(own * own / (rad * rad), 1.0f);
+            const float ph = a_phase(a_dot(dir, li.L), _fminf(S.g, 0.7f));
+            grains = a_mad(grains, lamp, edge * (0.035f + flux) * glint * _fminf(li.vis, 4.0f) * _fminf(0.35f + ph, 5.0f));
+        }
+        scat = a_mad(scat, grains, 1.3f * ui_dust);
+    }
+
+    // --- together
+    const float3 dim = g_f3(_mix(1.0f, tr.x, ui_ext), _mix(1.0f, tr.y, ui_ext), _mix(1.0f, tr.z, ui_ext));
+    base = a_mul(base, dim);
+    float3 lin;
+    if (ui_view == VW_LIGHT) lin = scat;
+    else
+    {
+        // film-like shoulder: added light fills the room left up to white and never more;
+        // holding all colours back together keeps the hue of a strong light
+        const float sp = _fmaxf(scat.x, _fmaxf(scat.y, scat.z)), bp = _fmaxf(base.x, _fmaxf(base.y, base.z));
+        const float r = ui_roll * 0.94f, all = 1.0f / (1.0f + r * sp / _fmaxf(1.02f - bp, 0.3f));
+        lin = g_f3(base.x + scat.x * _mix(1.0f / (1.0f + r * scat.x / _fmaxf(1.02f - base.x, 0.3f)), all, 0.65f),
+                          base.y + scat.y * _mix(1.0f / (1.0f + r * scat.y / _fmaxf(1.02f - base.y, 0.3f)), all, 0.65f),
+                          base.z + scat.z * _mix(1.0f / (1.0f + r * scat.z / _fmaxf(1.02f - base.z, 0.3f)), all, 0.65f));
+        // a trace of noise below one 8-bit step keeps smooth fog from banding
+        const float nz = (g_rand(p_X, p_Y, frame, 91) + g_rand(p_X, p_Y, frame, 92) - 1.0f) * 0.004f;
+        lin = g_f3(lin.x + nz * _fminf(scat.x, 0.5f), lin.y + nz * _fminf(scat.y, 0.5f), lin.z + nz * _fminf(scat.z, 0.5f));
+    }
+
+    if (ui_mix < 1.0f) lin = a_mad(a_scl(lin, ui_mix), lin0, 1.0f - ui_mix);
+    const float3 res = g_fromLin(lin, ui_space);
+    const int broken = isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z);
+    const float3 fin = broken ? src : res;
+    return fin;
+}
+
+__KERNEL__ void DumanKernel(__CONSTANTREF__ DumanParams *params, __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < params->imgW && y < params->imgH)
+    {
+        const float3 c = g_transform(params->imgW, params->imgH, x, params->imgH - 1 - y, p_Src, p_Env, params);
+        const float4 s = _tex2DVec4(p_Src, x, y);
+        _tex2DVec4Write(dst, x, y, to_float4(c.x, c.y, c.z, s.w));
+    }
+}
+
+]==]
+
+PRESETS = {
+    { name = "Morning Haze", values = { type = 0, auto = 0, ldist = 12.0, int = 1.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.6, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.35, g = 0.6, ext = 0.7, amb = 0.4, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.35, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Tall Windows", values = { type = 0, auto = 0, ldist = 12.0, int = 6.5, kelvin = 4100.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 1, gScale = 1.0, gSoft = 0.1, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.45, ext = 0.8, amb = 0.12, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.45, nSize = 1.2, wind = 0.12, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.8, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.5, far = 9.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { -0.17500000000000004, 1.075 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Forest Rays", values = { type = 0, auto = 0, ldist = 12.0, int = 2.6, kelvin = 4700.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 3, gScale = 1.3, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.35, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.4, g = 0.5, ext = 0.7, amb = 0.12, ambM = 0.8, fogC_r = 0.96, fogC_g = 1.0, fogC_b = 0.9, rayl = 0.25, hgt = 30.0, nAmt = 0.4, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.5, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.625, 1.075 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Broken Clouds", values = { type = 0, auto = 0, ldist = 12.0, int = 1.6, kelvin = 5000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 5.0, gSoft = 0.45, gRot = 0.0, gMove = 0.3, shaft = 0.3, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.17, g = 0.45, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.2, nSize = 8.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 90.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 6.0, roll = 0.65, LightPos = { 0.325, 1.125 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Noir Blinds", values = { type = 0, auto = 0, ldist = 12.0, int = 8.0, kelvin = 5600.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 2, gScale = 1.6, gSoft = 0.08, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.7, g = 0.35, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.1, hgt = 30.0, nAmt = 0.75, nSize = 0.9, wind = 0.08, turb = 0.6, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 4.5, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 1.225, 0.9 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Street Lamp Fog", values = { type = 1, auto = 0, ldist = 7.0, int = 2.2, kelvin = 2300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.56, g = 0.55, ext = 0.7, amb = 0.35, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.35, hgt = 30.0, nAmt = 0.45, nSize = 1.8, wind = 0.35, turb = 0.4, diff = 0.45, halo = 0.8, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.725, 0.81 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Stage Beam", values = { type = 2, auto = 0, ldist = 9.0, int = 5.5, kelvin = 6200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 7.0, cone = 17.0, coneS = 0.25, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.42, g = 0.3, ext = 0.7, amb = 0.12, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.7, nSize = 1.1, wind = 0.2, turb = 0.7, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.5, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 16.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.175, 1.125 }, AimPos = { 0.625, 0.15000000000000002 } } },
+    { name = "Film Projector", values = { type = 2, auto = 0, ldist = 11.0, int = 2.4, kelvin = 5800.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 1.2, cone = 30.0, coneS = 0.15, gobo = 6, gScale = 0.42, gSoft = 0.25, gRot = 0.0, gMove = 1.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.46, g = 0.6, ext = 0.7, amb = 0.08, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.7, nSize = 0.8, wind = 0.25, turb = 0.8, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 1.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 24.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.71, 0.75 }, AimPos = { 0.6, 0.55 } } },
+    { name = "Ground Mist", values = { type = 0, auto = 0, ldist = 12.0, int = 0.9, kelvin = 6500.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.15, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.85, g = 0.35, ext = 0.7, amb = 0.8, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 0.45, nAmt = 0.9, nSize = 1.6, wind = 0.45, turb = 0.6, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 30.0, dInv = 1, mm = 35.0, hor = 0.0, camH = 1.5, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Golden Dust", values = { type = 0, auto = 0, ldist = 12.0, int = 1.9, kelvin = 3000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.6, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.3, g = 0.6, ext = 0.7, amb = 0.3, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.3, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 2.6, dNum = 1.4, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.875, 0.85 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Moonlight", values = { type = 0, auto = 0, ldist = 12.0, int = 0.9, kelvin = 9500.0, lightC_r = 0.72, lightC_g = 0.86, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 3.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.4, shLen = 0.7, shSoft = 0.35, thresh = 0.2, dens = 0.36, g = 0.6, ext = 0.8, amb = 0.25, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.6, hgt = 30.0, nAmt = 0.5, nSize = 3.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.2, 0.975 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Thick Fog", values = { type = 0, auto = 0, ldist = 12.0, int = 0.25, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.3, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.78, g = 0.4, ext = 0.7, amb = 1.5, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.15, hgt = 30.0, nAmt = 0.3, nSize = 5.0, wind = 0.25, turb = 0.4, diff = 0.9, halo = 1.4, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 35.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Neon Haze", values = { type = 0, auto = 0, ldist = 12.0, int = 0.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.6, ext = 0.7, amb = 0.7, ambM = 1.0, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.3, hgt = 30.0, nAmt = 0.6, nSize = 1.5, wind = 0.25, turb = 0.4, diff = 0.5, halo = 2.6, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Deep Water", values = { type = 0, auto = 0, ldist = 12.0, int = 2.2, kelvin = 7500.0, lightC_r = 0.35, lightC_g = 0.8, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 4, gScale = 0.8, gSoft = 0.3, gRot = 0.0, gMove = 1.5, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.55, g = 0.4, ext = 0.9, amb = 0.22, ambM = 0.3, fogC_r = 0.18, fogC_g = 0.62, fogC_b = 0.9, rayl = 0.0, hgt = 30.0, nAmt = 0.25, nSize = 2.0, wind = 0.1, turb = 0.4, diff = 0.45, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.9, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 22.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.55, 1.2 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Ice Halo", values = { type = 0, auto = 0, ldist = 12.0, int = 0.45, kelvin = 5800.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.1, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.14, g = 0.85, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.15, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 1, optA = 7.0, drop = 12.0, dust = 0.4, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 80.0, dInv = 1, mm = 22.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.5, 0.625 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Rainbow Mist", values = { type = 0, auto = 0, ldist = 12.0, int = 0.8, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.2, g = 0.1, ext = 0.7, amb = 0.5, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.3, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 3, optA = 3.2, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 80.0, dInv = 1, mm = 20.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.5, 0.04999999999999999 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Lamp Corona", values = { type = 0, auto = 0, ldist = 12.0, int = 0.5, kelvin = 6500.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.14, g = 0.85, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.2, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 2, optA = 7.0, drop = 9.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 0, near = 2.0, far = 60.0, dInv = 1, mm = 50.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.675, 0.675 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Turning Fan", values = { type = 1, auto = 0, ldist = 9.0, int = 2.4, kelvin = 4300.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 1.0, cone = 55.0, coneS = 0.35, gobo = 7, gScale = 1.0, gSoft = 0.2, gRot = 0.0, gMove = 0.6, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.52, g = 0.5, ext = 0.7, amb = 0.15, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.5, nSize = 1.2, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 14.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.55, 0.675 }, AimPos = { 0.5, 0.45 } } },
+    { name = "Old Barn", values = { type = 0, auto = 0, ldist = 12.0, int = 7.0, kelvin = 4000.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 6, gScale = 1.1, gSoft = 0.15, gRot = 0.0, gMove = 0.0, shaft = 0.0, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.45, g = 0.45, ext = 0.7, amb = 0.2, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.55, nSize = 0.8, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 1.6, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 1, near = 2.0, far = 14.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 1.1, 1.15 }, AimPos = { 0.5, 0.2 } } },
+    { name = "Depth From Alpha", values = { type = 0, auto = 0, ldist = 12.0, int = 1.0, kelvin = 5200.0, lightC_r = 1.0, lightC_g = 1.0, lightC_b = 1.0, aimD = 8.0, cone = 30.0, coneS = 0.35, gobo = 0, gScale = 1.0, gSoft = 0.3, gRot = 0.0, gMove = 0.3, shaft = 0.8, shLen = 0.7, shSoft = 0.35, thresh = 0.35, dens = 0.5, g = 0.6, ext = 0.7, amb = 0.8, ambM = 0.8, fogC_r = 1.0, fogC_g = 1.0, fogC_b = 1.0, rayl = 0.25, hgt = 30.0, nAmt = 0.35, nSize = 2.0, wind = 0.25, turb = 0.4, diff = 0.2, halo = 0.3, optic = 0, optA = 1.0, drop = 12.0, dust = 0.0, dNum = 1.0, dSize = 1.0, dFocus = 2.5, depth = 3, near = 2.0, far = 40.0, dInv = 1, mm = 35.0, hor = -0.2, camH = 1.6, roll = 0.65, LightPos = { 0.775, 0.875 }, AimPos = { 0.5, 0.2 } } },
+}
+
+I = {}
+
+-- Controls that only matter for some settings hide themselves: (control, rule).
+-- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.
+local function isin(v, list) for _, k in ipairs(list) do if v == k then return true end end return false end
+VISIBILITY = {
+    { "LightPos", function(n, x, t) return n"auto" == 0 end },
+    { "ldist", function(n, x, t) return n"type" > 0 end },
+    { "AimPos", function(n, x, t) return n"type" == 2 or (n"type" == 1 and n"gobo" > 0) end },
+    { "aimD", function(n, x, t) return n"type" == 2 or (n"type" == 1 and n"gobo" > 0) end },
+    { "cone", function(n, x, t) return n"type" == 2 end },
+    { "coneS", function(n, x, t) return n"type" == 2 end },
+    { "gScale", function(n, x, t) return n"gobo" > 0 end },
+    { "gSoft", function(n, x, t) return n"gobo" > 0 end },
+    { "gRot", function(n, x, t) return n"gobo" > 0 end },
+    { "gMove", function(n, x, t) return n"gobo" > 0 end },
+    { "shLen", function(n, x, t) return x"shaft" > 0 end },
+    { "shSoft", function(n, x, t) return x"shaft" > 0 end },
+    { "thresh", function(n, x, t) return x"shaft" > 0 end },
+    { "ambM", function(n, x, t) return x"amb" > 0 end },
+    { "nSize", function(n, x, t) return x"nAmt" > 0 end },
+    { "turb", function(n, x, t) return x"nAmt" > 0 end },
+    { "wind", function(n, x, t) return x"nAmt" > 0 or x"dust" > 0 end },
+    { "dNum", function(n, x, t) return x"dust" > 0 end },
+    { "dSize", function(n, x, t) return x"dust" > 0 end },
+    { "dFocus", function(n, x, t) return x"dust" > 0 end },
+    { "optA", function(n, x, t) return n"optic" > 0 end },
+    { "drop", function(n, x, t) return n"optic" == 2 end },
+    { "DepthFrom", function(n, x, t) return n"depth" == 3 end },
+    { "dInv", function(n, x, t) return n"depth" == 3 end },
+    { "near", function(n, x, t) return n"depth" ~= 1 end },
+}
+VIS_SOURCE_NAMES = { "amb", "auto", "depth", "dust", "gobo", "nAmt", "optic", "shaft", "type" }
+
+local function vis_targets(name)
+    if I[name] then return { I[name] } end
+    local t = {}
+    for _, k in ipairs({ "_r", "_g", "_b" }) do if I[name .. k] then t[#t + 1] = I[name .. k] end end
+    return t
+end
+
+function UpdateVisibility(time, inp, param)
+    local cache = {}
+    local function value(name)
+        if cache[name] == nil then
+            local src, v = I[name], nil
+            if src ~= nil and src == inp and param ~= nil then
+                v = param.Value
+            elseif src ~= nil then
+                local p = src:GetSource(time)
+                v = p and p.Value
+            end
+            cache[name] = v == nil and false or v
+        end
+        return cache[name]
+    end
+    local function n(name) local v = value(name); if type(v) == "number" then return math.floor(v + 0.5) end return -1 end
+    local function x(name) local v = value(name); if type(v) == "number" then return v end return 0 end
+    local function t(name) local v = value(name); if type(v) == "string" then return v end return "" end
+    for _, r in ipairs(VISIBILITY) do
+        local ok, res = pcall(r[2], n, x, t)
+        local show = (not ok) or (res and true or false)
+        for _, c in ipairs(vis_targets(r[1])) do c:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
+    end
+end
+
+local function rnd(a, b) return a + (b - a) * math.random() end
+local function irnd(a, b) return math.random(a, b) end
+local function pick(t) return t[math.random(#t)] end
+local function chance(p) return math.random() < p end
+
+-- A random look that still makes sense: every value stays inside its slider.
+function SurpriseMe(time)
+    pcall(function() math.randomseed(os.time() + math.floor((os.clock() * 1000003) % 100000)) end)
+    local v = {
+        type = pick{0, 0, 0, 1, 2},
+        LightPos = { rnd(-0.3, 1.3), rnd(0.65, 1.2) },
+        auto = 0,
+        ldist = rnd(5, 14),
+        int = rnd(1.0, 3.0),
+        kelvin = pick{2300, 3000, 3800, 4600, 5600, 7000, 9500},
+        AimPos = { rnd(0.2, 0.8), rnd(0.0, 0.4) },
+        aimD = rnd(3, 9),
+        cone = rnd(12, 40),
+        coneS = rnd(0.1, 0.6),
+        gobo = chance(0.65) and irnd(1, 7) or 0,
+        gScale = rnd(0.8, 2.5),
+        gSoft = rnd(0.1, 0.5),
+        gRot = chance(0.3) and rnd(-30, 30) or 0,
+        gMove = rnd(0, 0.8),
+        shaft = chance(0.5) and rnd(0.2, 1.0) or 0,
+        shLen = rnd(0.4, 1.0),
+        dens = rnd(0.25, 0.55),
+        g = rnd(0.25, 0.7),
+        amb = rnd(0.05, 0.5),
+        rayl = rnd(0, 0.5),
+        hgt = chance(0.2) and rnd(0.4, 1.5) or 30,
+        nAmt = rnd(0.1, 0.8),
+        nSize = rnd(0.8, 3.0),
+        wind = rnd(-0.5, 0.5),
+        turb = rnd(0.2, 0.8),
+        diff = rnd(0, 0.5),
+        halo = rnd(0, 1.0),
+        dust = chance(0.4) and rnd(0.4, 2.0) or 0,
+        dNum = rnd(0.6, 1.8),
+        optic = chance(0.12) and irnd(1, 3) or 0,
+        optA = rnd(1.5, 4),
+        far = rnd(10, 40),
+    }
+    for k, x in pairs(v) do
+        local t = I[k]
+        if t then
+            if type(x) == "table" then t:SetSource(Point(x[1], x[2]), time) else t:SetSource(Number(x), time) end
+        end
+    end
+end
+
+function ResetPlacement(time)
+    I.LightPos:SetSource(Point(0.5, 0.5), time)
+    I.AimPos:SetSource(Point(0.5, 0.2), time)
+end
+
+function Create()
+    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#c9b8ff\"><b>DUMAN</b></font><br><font color=\"#9aa4ad\">atmospheric light &middot; v4.0</font></center>", "PresetLabel", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    I.Preset = self:AddInput("Look", "Preset", { INPS_StatusText = "Hazır atmosfer. Seçib Load Look düyməsini basın.",
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        INP_External = false, INP_Passive = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Morning Haze", },
+        { CCS_AddString = "Tall Windows", },
+        { CCS_AddString = "Forest Rays", },
+        { CCS_AddString = "Broken Clouds", },
+        { CCS_AddString = "Noir Blinds", },
+        { CCS_AddString = "Street Lamp Fog", },
+        { CCS_AddString = "Stage Beam", },
+        { CCS_AddString = "Film Projector", },
+        { CCS_AddString = "Ground Mist", },
+        { CCS_AddString = "Golden Dust", },
+        { CCS_AddString = "Moonlight", },
+        { CCS_AddString = "Thick Fog", },
+        { CCS_AddString = "Neon Haze", },
+        { CCS_AddString = "Deep Water", },
+        { CCS_AddString = "Ice Halo", },
+        { CCS_AddString = "Rainbow Mist", },
+        { CCS_AddString = "Lamp Corona", },
+        { CCS_AddString = "Turning Fan", },
+        { CCS_AddString = "Old Barn", },
+        { CCS_AddString = "Depth From Alpha", },
+    })
+    I.Load = self:AddInput("Load Look", "Load", { INPS_StatusText = "Seçilmiş atmosferi bütün parametrlərə yükləyir.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 1.0,
+    })
+    I.Surprise = self:AddInput("Surprise Me", "Surprise", { INPS_StatusText = "Hər basışda təsadüfi, amma inandırıcı bir atmosfer qurur.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.ResetPos = self:AddInput("Reset Placement", "ResetPos", { INPS_StatusText = "İşığı kadrın mərkəzinə qaytarır.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.LightIntro = self:AddInput("<font color=\"#8d969e\"><i>İşığı viewer-də dairə ilə sürükləyin. Şüanı pəncərə, yarpaq və ya bulud kəsə bilər.</i></font>", "LightIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Source", "SourceNest", true)
+    I.type = self:AddInput("Light Type", "type", { INPS_StatusText = "Sun: uzaq günəş, şüalar paraleldir. Lamp: dumanda parlayan lampa. Beam: proyektor və ya səhnə işığı.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Sun", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Lamp", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Beam", MBTNCD_ButtonWidth = 0.3333333333333333, },
+    })
+    I.LightPos = self:AddInput("Light Position", "LightPos", { INPS_StatusText = "İşığın yeri. Viewer-də dairəni sürükləyin, kadrdan kənara da çıxara bilərsiniz.",
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = 0.775, INP_DefaultY = 0.875, CHC_Style = "Circle", PC_GrabPriority = 3,
+    })
+    I.auto = self:AddInput("Follow Brightest Area", "auto", { INPS_StatusText = "İşıq kadrın ən parlaq yerini özü izləyir.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 0,
+    })
+    I.ldist = self:AddInput("Light Distance m", "ldist", { INPS_StatusText = "Lampanın kameradan məsafəsi (metr).",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 12.0, INP_MinScale = 0.5, INP_MaxScale = 60.0,
+        INP_MinAllowed = 0.5, INP_MaxAllowed = 60.0,
+    })
+    I.int = self:AddInput("Light Intensity", "int", { INPS_StatusText = "İşığın gücü.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 10.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 10.0,
+    })
+    I.kelvin = self:AddInput("Color Temperature K", "kelvin", { INPS_StatusText = "İşığın rəng temperaturu: 2000 şam, 3200 volfram, 5600 gündüz, 9000 mavi ay işığı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 5200.0, INP_MinScale = 1500.0, INP_MaxScale = 15000.0,
+        INP_MinAllowed = 1500.0, INP_MaxAllowed = 15000.0,
+    })
+    I.lightC_r = self:AddInput("Red", "lightCRed", { INPS_StatusText = "İşığın qarşısında rəngli gel.",
+        ICS_Name = "Light Gel", CLRC_ShowWheel = false, LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 703, IC_ControlID = 0,
+    })
+    I.lightC_g = self:AddInput("Green", "lightCGreen", { INPS_StatusText = "İşığın qarşısında rəngli gel.",
+        LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 703, IC_ControlID = 1,
+    })
+    I.lightC_b = self:AddInput("Blue", "lightCBlue", { INPS_StatusText = "İşığın qarşısında rəngli gel.",
+        LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 703, IC_ControlID = 2,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Beam", "BeamNest", true)
+    I.AimPos = self:AddInput("Beam Aims At", "AimPos", { INPS_StatusText = "Şüa hara baxır. Viewer-də xaçı sürükləyin.",
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = 0.5, INP_DefaultY = 0.2, CHC_Style = "NormalCross", PC_GrabPriority = 3,
+    })
+    I.aimD = self:AddInput("Aim Distance m", "aimD", { INPS_StatusText = "Şüanın hədəfinin kameradan məsafəsi (metr).",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 8.0, INP_MinScale = 0.5, INP_MaxScale = 60.0,
+        INP_MinAllowed = 0.5, INP_MaxAllowed = 60.0,
+    })
+    I.cone = self:AddInput("Beam Angle", "cone", { INPS_StatusText = "Şüanın açılma bucağı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 30.0, INP_MinScale = 2.0, INP_MaxScale = 120.0,
+        INP_MinAllowed = 2.0, INP_MaxAllowed = 120.0,
+    })
+    I.coneS = self:AddInput("Beam Softness", "coneS", { INPS_StatusText = "Şüanın kənarının yumşaqlığı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Shaped Light", "ShapedLightNest", true)
+    I.gobo = self:AddInput("Light Passes Through", "gobo", { INPS_StatusText = "İşıq nədən keçir: pəncərə, jalüz, yarpaqlar, buludlar, yarıqlar, deşiklər, fırlanan fan.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Nothing", },
+        { CCS_AddString = "Window Panes", },
+        { CCS_AddString = "Blinds", },
+        { CCS_AddString = "Leaves", },
+        { CCS_AddString = "Broken Clouds", },
+        { CCS_AddString = "Slits", },
+        { CCS_AddString = "Small Holes", },
+        { CCS_AddString = "Turning Fan", },
+    })
+    I.gScale = self:AddInput("Opening Size", "gScale", { INPS_StatusText = "Pəncərənin, yarpaqların və ya deşiklərin ölçüsü (günəşdə metrlə).",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.05, INP_MaxScale = 10.0,
+        INP_MinAllowed = 0.05, INP_MaxAllowed = 10.0,
+    })
+    I.gSoft = self:AddInput("Opening Softness", "gSoft", { INPS_StatusText = "Şüaların kənarının yumşaqlığı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.gRot = self:AddInput("Opening Angle", "gRot", { INPS_StatusText = "Pəncərəni və ya jalüzü fırladır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = -180.0, INP_MaxScale = 180.0,
+        INP_MinAllowed = -180.0, INP_MaxAllowed = 180.0,
+    })
+    I.gMove = self:AddInput("Opening Motion", "gMove", { INPS_StatusText = "Yarpaqların yellənməsi, buludların axması, fanın fırlanma sürəti.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.3, INP_MinScale = -3.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = -3.0, INP_MaxAllowed = 3.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Shafts From Picture", "ShaftsFromPictureNest", true)
+    I.shaft = self:AddInput("Picture Shafts", "shaft", { INPS_StatusText = "Kadrdakı parlaq yerlərdən çıxan şüalar: ağaclar və insanlar onları kəsir.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.6, INP_MinScale = 0.0, INP_MaxScale = 5.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 5.0,
+    })
+    I.shLen = self:AddInput("Shaft Length", "shLen", { INPS_StatusText = "Şüaların uzunluğu.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.7, INP_MinScale = 0.05, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.05, INP_MaxAllowed = 1.0,
+    })
+    I.shSoft = self:AddInput("Shaft Softness", "shSoft", { INPS_StatusText = "Şüaların kənara doğru yumşalması.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.thresh = self:AddInput("Shaft Threshold", "thresh", { INPS_StatusText = "Hansı parlaqlıqdan sonra kadr işıq mənbəyi sayılsın.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Air")
+    I.AirIntro = self:AddInput("<font color=\"#8d969e\"><i>Dumanın sıxlığı, rəngi və tüstünün hərəkəti.</i></font>", "AirIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Haze", "HazeNest", true)
+    I.dens = self:AddInput("Haze Density", "dens", { INPS_StatusText = "Havadakı dumanın sıxlığı: 0.2 yüngül çən, 0.5 aydın şüalar, 0.8 qalın duman.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.g = self:AddInput("Forward Scatter", "g", { INPS_StatusText = "İşıq irəli səpələnir: böyük dəyər günəşin ətrafını parlaq edir, mənfi dəyər arxa işığı gücləndirir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.6, INP_MinScale = -0.5, INP_MaxScale = 0.95,
+        INP_MinAllowed = -0.5, INP_MaxAllowed = 0.95,
+    })
+    I.ext = self:AddInput("Scene Dimming", "ext", { INPS_StatusText = "Dumanın arxasındakı səhnə nə qədər tündləşsin. 1 fiziki miqdardır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.7, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.amb = self:AddInput("Ambient Haze Light", "amb", { INPS_StatusText = "Dumanı hər tərəfdən işıqlandıran ümumi işıq.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.4, INP_MinScale = 0.0, INP_MaxScale = 5.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 5.0,
+    })
+    I.ambM = self:AddInput("Ambient From Scene", "ambM", { INPS_StatusText = "Ümumi işığın rəngi kadrın özündən götürülsün.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.8, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.fogC_r = self:AddInput("Red", "fogCRed", { INPS_StatusText = "Dumanın və ya tüstünün öz rəngi.",
+        ICS_Name = "Haze Color", CLRC_ShowWheel = false, LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 483, IC_ControlID = 0,
+    })
+    I.fogC_g = self:AddInput("Green", "fogCGreen", { INPS_StatusText = "Dumanın və ya tüstünün öz rəngi.",
+        LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 483, IC_ControlID = 1,
+    })
+    I.fogC_b = self:AddInput("Blue", "fogCBlue", { INPS_StatusText = "Dumanın və ya tüstünün öz rəngi.",
+        LINKID_DataType = "Number", INPID_InputControl = "ColorControl",
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 483, IC_ControlID = 2,
+    })
+    I.rayl = self:AddInput("Blue Scatter", "rayl", { INPS_StatusText = "Mavi işıq daha çox səpələnir: uzaqlar maviləşir, lampalar istiləşir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.25, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.hgt = self:AddInput("Layer Height m", "hgt", { INPS_StatusText = "Duman qatının hündürlüyü: kiçik dəyər yerə yaxın duman verir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 30.0, INP_MinScale = 0.1, INP_MaxScale = 50.0,
+        INP_MinAllowed = 0.1, INP_MaxAllowed = 50.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Smoke", "SmokeNest", true)
+    I.nAmt = self:AddInput("Smoke Contrast", "nAmt", { INPS_StatusText = "0 bərabər duman, 1 topa-topa tüstü.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.nSize = self:AddInput("Smoke Size m", "nSize", { INPS_StatusText = "Tüstü topalarının ölçüsü (metr).",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 2.0, INP_MinScale = 0.1, INP_MaxScale = 10.0,
+        INP_MinAllowed = 0.1, INP_MaxAllowed = 10.0,
+    })
+    I.wind = self:AddInput("Wind m per s", "wind", { INPS_StatusText = "Külək: tüstü və toz yana axır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.25, INP_MinScale = -3.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = -3.0, INP_MaxAllowed = 3.0,
+    })
+    I.turb = self:AddInput("Billowing", "turb", { INPS_StatusText = "Tüstünün öz içində qaynaması.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.4, INP_MinScale = 0.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Diffusion", "DiffusionNest", true)
+    I.diff = self:AddInput("Haze Diffusion", "diff", { INPS_StatusText = "Duman arxasındakı görüntünü yumşaldır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.2, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.halo = self:AddInput("Glow Of Scene Lights", "halo", { INPS_StatusText = "Kadrdakı lampaların ətrafında dumanda parıltı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.3, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Particles")
+    I.ParticlesIntro = self:AddInput("<font color=\"#8d969e\"><i>İşıqda uçan toz və göydəki halqalar.</i></font>", "ParticlesIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Dust", "DustNest", true)
+    I.dust = self:AddInput("Dust In Light", "dust", { INPS_StatusText = "İşıqda parlayan toz dənələri.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 5.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 5.0,
+    })
+    I.dNum = self:AddInput("Dust Amount", "dNum", { INPS_StatusText = "Toz dənələrinin sayı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.1, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.1, INP_MaxAllowed = 3.0,
+    })
+    I.dSize = self:AddInput("Dust Size", "dSize", { INPS_StatusText = "Toz dənələrinin ölçüsü.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.2, INP_MaxScale = 4.0,
+        INP_MinAllowed = 0.2, INP_MaxAllowed = 4.0,
+    })
+    I.dFocus = self:AddInput("Dust Focus m", "dFocus", { INPS_StatusText = "Hansı məsafədəki toz kəskin görünsün. Yaxındakılar bokeh olur.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 2.5, INP_MinScale = 0.3, INP_MaxScale = 10.0,
+        INP_MinAllowed = 0.3, INP_MaxAllowed = 10.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Sky Rings", "SkyRingsNest", true)
+    I.optic = self:AddInput("Sky Optics", "optic", { INPS_StatusText = "Göydə real bucaqlarda halqalar: buz halqası 22°, damla tacı, göy qurşağı 42°.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "None", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Ice", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Corona", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Rainbow", MBTNCD_ButtonWidth = 0.25, },
+    })
+    I.optA = self:AddInput("Optics Strength", "optA", { INPS_StatusText = "Halqaların gücü.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 5.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 5.0,
+    })
+    I.drop = self:AddInput("Droplet Size um", "drop", { INPS_StatusText = "Damlanın ölçüsü: kiçik damla daha böyük halqa verir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 12.0, INP_MinScale = 4.0, INP_MaxScale = 40.0,
+        INP_MinAllowed = 4.0, INP_MaxAllowed = 40.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Scene")
+    I.SceneIntro = self:AddInput("<font color=\"#8d969e\"><i>Dumanın dərinliyi buradan asılıdır. Dərinlik xəritəsini ikinci girişə qoşun.</i></font>", "SceneIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Distance", "DistanceNest", true)
+    I.depth = self:AddInput("Scene Depth", "depth", { INPS_StatusText = "Səhnənin məsafəsi haradan: kadrdan təxmin, düz fon, yer səthi və ya dərinlik xəritəsi.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Estimate", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Flat", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Ground", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Map", MBTNCD_ButtonWidth = 0.25, },
+    })
+    I.DepthFrom = self:AddInput("Depth From", "DepthFrom", { INPS_StatusText = "Dərinlik ikinci girişdən, yoxsa əsas klipin alfasından oxunsun.",
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        { CCS_AddString = "Depth Input Brightness", },
+        { CCS_AddString = "Alpha of Main Input", },
+    })
+    I.dInv = self:AddInput("White Is Near", "dInv", { INPS_StatusText = "Ağ yaxın, qara uzaqdır.",
+        LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1,
+    })
+    I.near = self:AddInput("Nearest m", "near", { INPS_StatusText = "Səhnədəki ən yaxın şeyin məsafəsi (metr).",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 2.0, INP_MinScale = 0.3, INP_MaxScale = 30.0,
+        INP_MinAllowed = 0.3, INP_MaxAllowed = 30.0,
+    })
+    I.far = self:AddInput("Farthest m", "far", { INPS_StatusText = "Səhnədəki ən uzaq şeyin məsafəsi (metr). Böyük dəyər dumanı qalınlaşdırır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 40.0, INP_MinScale = 2.0, INP_MaxScale = 200.0,
+        INP_MinAllowed = 2.0, INP_MaxAllowed = 200.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Camera", "CameraNest", true)
+    I.mm = self:AddInput("Camera Lens mm", "mm", { INPS_StatusText = "Kameranın lensi (full frame, mm). Göy qurşağının və şüaların perspektivi buna bağlıdır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 35.0, INP_MinScale = 10.0, INP_MaxScale = 200.0,
+        INP_MinAllowed = 10.0, INP_MaxAllowed = 200.0,
+    })
+    I.hor = self:AddInput("Horizon", "hor", { INPS_StatusText = "Üfüq xəttinin kadrdakı hündürlüyü.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = -0.2, INP_MinScale = -2.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = -2.0, INP_MaxAllowed = 2.0,
+    })
+    I.camH = self:AddInput("Camera Height m", "camH", { INPS_StatusText = "Kameranın yerdən hündürlüyü (metr).",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.6, INP_MinScale = 0.1, INP_MaxScale = 20.0,
+        INP_MinAllowed = 0.1, INP_MaxAllowed = 20.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Output")
+    I.OutputIntro = self:AddInput("<font color=\"#8d969e\"><i>Ağa yumşaq keçid, qamma və keyfiyyət.</i></font>", "OutputIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Output", "OutputNest", true)
+    I.roll = self:AddInput("Highlight Rolloff", "roll", { INPS_StatusText = "Parlaq dumanın ağa yumşaq keçidi. Log görüntüdə azalda bilərsiniz.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.65, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.space = self:AddInput("Input Gamma", "space", { INPS_StatusText = "Node-a gələn görüntünün qamması.",
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Rec.709 Gamma 2.4", },
+        { CCS_AddString = "sRGB", },
+        { CCS_AddString = "Linear", },
+        { CCS_AddString = "DaVinci Intermediate", },
+        { CCS_AddString = "ACEScct", },
+        { CCS_AddString = "ARRI LogC3", },
+        { CCS_AddString = "ARRI LogC4", },
+        { CCS_AddString = "Sony SLog3", },
+        { CCS_AddString = "Panasonic VLog", },
+        { CCS_AddString = "RED Log3G10", },
+    })
+    I.quality = self:AddInput("Quality", "quality", { INPS_StatusText = "Auto: viewer-də sürətli, renderdə ən yaxşı keyfiyyət.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 4, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Draft", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Std", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "High", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Final", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Auto", MBTNCD_ButtonWidth = 0.2, },
+    })
+    I.mix = self:AddInput("Mix", "mix", { INPS_StatusText = "Effektin gücü: 0 orijinal, 1 tam effekt.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.view = self:AddInput("View", "view", { INPS_StatusText = "Light yalnız əlavə olunan işığı, Depth məsafəni, Haze dumanın qalınlığını göstərir.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Result", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Light", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Depth", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Haze", MBTNCD_ButtonWidth = 0.25, },
+    })
+    self:EndControlNest()
+
+    InImage = self:AddInput("Input", "Input", { LINKID_DataType = "Image", LINK_Main = 1 })
+    InEnv = self:AddInput("Depth", "Depth", { LINKID_DataType = "Image", LINK_Main = 2, INP_Required = false })
+    OutImage = self:AddOutput("Output", "Output", { LINKID_DataType = "Image", LINK_Main = 1 })
+
+    VIS_SOURCES = {}
+    for _, name in ipairs(VIS_SOURCE_NAMES) do if I[name] then VIS_SOURCES[I[name]] = true end end
+end
+
+function OnAddToFlow()
+    UpdateVisibility(0)
+end
+
+-- Buttons, and controls that show or hide others.
+function NotifyChanged(inp, param, time)
+    if inp == nil then return end
+    if param ~= nil and inp == I.Load then LoadLook(time)
+    elseif param ~= nil and inp == I.Surprise then SurpriseMe(time)
+    elseif param ~= nil and inp == I.ResetPos then ResetPlacement(time) end
+    if (VIS_SOURCES and VIS_SOURCES[inp]) or inp == I.Load or inp == I.Surprise then UpdateVisibility(time, inp, param) end
+end
+
+-- "Load Look" copies the chosen preset into every control, as a keyframe if the control is animated.
+function LoadLook(time)
+    local choice = PRESETS[math.floor(I.Preset:GetSource(time).Value + 0.5) + 1]
+    if not choice then return end
+    for k, v in pairs(choice.values) do
+        local target = I[k]
+        if target then
+            if type(v) == "table" then
+                target:SetSource(Point(v[1], v[2]), time)
+            else
+                target:SetSource(Number(v), time)
+            end
+        end
+    end
+end
+
+function Process(req)
+    local img = InImage:GetValue(req)
+    local env = InEnv:GetValue(req)
+    local W = img.DataWindow:Width()
+    local H = img.DataWindow:Height()
+    local aspect = (W * (img.XScale or 1)) / (H * (img.YScale or 1))
+    local useEnv = 0
+    if env then
+        if env.Width ~= img.Width or env.Height ~= img.Height then
+            local fit = Image({ IMG_Like = img })
+            env:Resize(fit, { RSZ_Filter = "BiLinear", RSZ_Width = img.Width, RSZ_Height = img.Height })
+            env = fit
+        end
+        useEnv = 1
+    end
+
+    local node = DVIPComputeNode(req, "DumanKernel", KernelSource, "DumanParams", ParamsDecl)
+    if not node then
+        print("DUMAN Atmosphere: GPU kernel could not be created")
+        OutImage:Set(req, img)
+        return
+    end
+    local p = node:GetParamBlock(ParamsDecl)
+    p.imgW = W
+    p.imgH = H
+    p.frame = math.floor(req.Time + 0.5)
+    p.ui_type = math.floor(I.type:GetValue(req).Value + 0.5)
+    p.ui_auto = math.floor(I.auto:GetValue(req).Value + 0.5)
+    p.ui_ldist = I.ldist:GetValue(req).Value
+    p.ui_int = I.int:GetValue(req).Value
+    p.ui_kelvin = I.kelvin:GetValue(req).Value
+    p.ui_lightC_r = I.lightC_r:GetValue(req).Value
+    p.ui_lightC_g = I.lightC_g:GetValue(req).Value
+    p.ui_lightC_b = I.lightC_b:GetValue(req).Value
+    p.ui_aimD = I.aimD:GetValue(req).Value
+    p.ui_cone = I.cone:GetValue(req).Value
+    p.ui_coneS = I.coneS:GetValue(req).Value
+    p.ui_gobo = math.floor(I.gobo:GetValue(req).Value + 0.5)
+    p.ui_gScale = I.gScale:GetValue(req).Value
+    p.ui_gSoft = I.gSoft:GetValue(req).Value
+    p.ui_gRot = I.gRot:GetValue(req).Value
+    p.ui_gMove = I.gMove:GetValue(req).Value
+    p.ui_shaft = I.shaft:GetValue(req).Value
+    p.ui_shLen = I.shLen:GetValue(req).Value
+    p.ui_shSoft = I.shSoft:GetValue(req).Value
+    p.ui_thresh = I.thresh:GetValue(req).Value
+    p.ui_dens = I.dens:GetValue(req).Value
+    p.ui_g = I.g:GetValue(req).Value
+    p.ui_ext = I.ext:GetValue(req).Value
+    p.ui_amb = I.amb:GetValue(req).Value
+    p.ui_ambM = I.ambM:GetValue(req).Value
+    p.ui_fogC_r = I.fogC_r:GetValue(req).Value
+    p.ui_fogC_g = I.fogC_g:GetValue(req).Value
+    p.ui_fogC_b = I.fogC_b:GetValue(req).Value
+    p.ui_rayl = I.rayl:GetValue(req).Value
+    p.ui_hgt = I.hgt:GetValue(req).Value
+    p.ui_nAmt = I.nAmt:GetValue(req).Value
+    p.ui_nSize = I.nSize:GetValue(req).Value
+    p.ui_wind = I.wind:GetValue(req).Value
+    p.ui_turb = I.turb:GetValue(req).Value
+    p.ui_diff = I.diff:GetValue(req).Value
+    p.ui_halo = I.halo:GetValue(req).Value
+    p.ui_optic = math.floor(I.optic:GetValue(req).Value + 0.5)
+    p.ui_optA = I.optA:GetValue(req).Value
+    p.ui_drop = I.drop:GetValue(req).Value
+    p.ui_dust = I.dust:GetValue(req).Value
+    p.ui_dNum = I.dNum:GetValue(req).Value
+    p.ui_dSize = I.dSize:GetValue(req).Value
+    p.ui_dFocus = I.dFocus:GetValue(req).Value
+    p.ui_depth = math.floor(I.depth:GetValue(req).Value + 0.5)
+    p.ui_near = I.near:GetValue(req).Value
+    p.ui_far = I.far:GetValue(req).Value
+    p.ui_dInv = math.floor(I.dInv:GetValue(req).Value + 0.5)
+    p.ui_mm = I.mm:GetValue(req).Value
+    p.ui_hor = I.hor:GetValue(req).Value
+    p.ui_camH = I.camH:GetValue(req).Value
+    p.ui_roll = I.roll:GetValue(req).Value
+    p.ui_space = math.floor(I.space:GetValue(req).Value + 0.5)
+    local q = math.floor(I.quality:GetValue(req).Value + 0.5)
+    if q >= 4 then q = req:IsQuick() and 1 or 3 end
+    p.ui_quality = q
+    p.ui_mix = I.mix:GetValue(req).Value
+    p.ui_view = math.floor(I.view:GetValue(req).Value + 0.5)
+    local lp, ap = I.LightPos:GetValue(req), I.AimPos:GetValue(req)
+    p.ui_lx, p.ui_ly = (lp.X - 0.5) * 2.0, (lp.Y - 0.5) * 2.0
+    p.ui_aimX, p.ui_aimY = (ap.X - 0.5) * 2.0, (ap.Y - 0.5) * 2.0
+    p.useEnv = useEnv
+    p.depthChan = (useEnv == 0 or I.DepthFrom:GetValue(req).Value > 0.5) and 3 or 0
+    node:SetParamBlock(p)
+
+    local out = Image({ IMG_Like = img })
+    node:AddInput("p_Src", img)
+    node:AddInput("p_Env", (useEnv == 1 and env) or img)
+    node:AddOutput("dst", out)
+    if node:RunSession(req) then
+        OutImage:Set(req, out)
+    else
+        print("DUMAN Atmosphere: GPU kernel failed, see the console above")
+        OutImage:Set(req, img)
+    end
+end

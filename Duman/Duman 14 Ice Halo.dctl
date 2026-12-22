@@ -1,0 +1,663 @@
+// ============================================================================
+//  DUMAN - Atmospheric Light for DaVinci Resolve Studio       [Duman 14 Ice Halo]
+//  A participating medium in front of the filmed picture: haze, fog and dust lit
+//  by a sun, a lamp or a beam. Light is gathered along every camera ray with
+//  Beer-Lambert extinction and a forward scattering phase function.
+//  GENERATED FILE: edit src/duman.template.dctl and run src/build_duman.py
+// ============================================================================
+
+DEFINE_UI_PARAMS(ui_type, Light Type, DCTLUI_COMBO_BOX, 0, { LT_SUN, LT_LAMP, LT_BEAM }, { Sun, Lamp, Beam })
+DEFINE_UI_PARAMS(ui_lx, Light X, DCTLUI_SLIDER_FLOAT, 0.0, -3.0, 3.0, 0.005)
+DEFINE_UI_PARAMS(ui_ly, Light Y, DCTLUI_SLIDER_FLOAT, 0.25, -3.0, 3.0, 0.005)
+DEFINE_UI_PARAMS(ui_auto, Follow Brightest Area, DCTLUI_CHECK_BOX, 0)
+DEFINE_UI_PARAMS(ui_ldist, Light Distance m, DCTLUI_SLIDER_FLOAT, 12.0, 0.5, 60.0, 0.1)
+DEFINE_UI_PARAMS(ui_int, Light Intensity, DCTLUI_SLIDER_FLOAT, 0.45, 0.0, 10.0, 0.01)
+DEFINE_UI_PARAMS(ui_kelvin, Color Temperature K, DCTLUI_SLIDER_FLOAT, 5800.0, 1500.0, 15000.0, 50.0)
+DEFINE_UI_PARAMS(ui_lightC, Light Gel, DCTLUI_COLOR_PICKER, 1.0f, 1.0f, 1.0f)
+DEFINE_UI_PARAMS(ui_aimX, Aim X, DCTLUI_SLIDER_FLOAT, 0.0, -3.0, 3.0, 0.005)
+DEFINE_UI_PARAMS(ui_aimY, Aim Y, DCTLUI_SLIDER_FLOAT, -0.6, -3.0, 3.0, 0.005)
+DEFINE_UI_PARAMS(ui_aimD, Aim Distance m, DCTLUI_SLIDER_FLOAT, 8.0, 0.5, 60.0, 0.1)
+DEFINE_UI_PARAMS(ui_cone, Beam Angle, DCTLUI_SLIDER_FLOAT, 30.0, 2.0, 120.0, 0.5)
+DEFINE_UI_PARAMS(ui_coneS, Beam Softness, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_gobo, Light Passes Through, DCTLUI_COMBO_BOX, 0, { GB_NONE, GB_WINDOW, GB_BLINDS, GB_LEAVES, GB_CLOUDS, GB_SLITS, GB_HOLES, GB_FAN }, { Nothing, Window Panes, Blinds, Leaves, Broken Clouds, Slits, Small Holes, Turning Fan })
+DEFINE_UI_PARAMS(ui_gScale, Opening Size, DCTLUI_SLIDER_FLOAT, 1.0, 0.05, 10.0, 0.01)
+DEFINE_UI_PARAMS(ui_gSoft, Opening Softness, DCTLUI_SLIDER_FLOAT, 0.3, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_gRot, Opening Angle, DCTLUI_SLIDER_FLOAT, 0.0, -180.0, 180.0, 0.5)
+DEFINE_UI_PARAMS(ui_gMove, Opening Motion, DCTLUI_SLIDER_FLOAT, 0.3, -3.0, 3.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_shaft, Picture Shafts, DCTLUI_SLIDER_FLOAT, 0.1, 0.0, 5.0, 0.01)
+DEFINE_UI_PARAMS(ui_shLen, Shaft Length, DCTLUI_SLIDER_FLOAT, 0.7, 0.05, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_shSoft, Shaft Softness, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_thresh, Shaft Threshold, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 2.0, 0.005)
+
+DEFINE_UI_PARAMS(ui_dens, Haze Density, DCTLUI_SLIDER_FLOAT, 0.14, 0.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_g, Forward Scatter, DCTLUI_SLIDER_FLOAT, 0.85, -0.5, 0.95, 0.01)
+DEFINE_UI_PARAMS(ui_ext, Scene Dimming, DCTLUI_SLIDER_FLOAT, 0.7, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_amb, Ambient Haze Light, DCTLUI_SLIDER_FLOAT, 0.2, 0.0, 5.0, 0.01)
+DEFINE_UI_PARAMS(ui_ambM, Ambient From Scene, DCTLUI_SLIDER_FLOAT, 0.8, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_fogC, Haze Color, DCTLUI_COLOR_PICKER, 1.0f, 1.0f, 1.0f)
+DEFINE_UI_PARAMS(ui_rayl, Blue Scatter, DCTLUI_SLIDER_FLOAT, 0.25, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_hgt, Layer Height m, DCTLUI_SLIDER_FLOAT, 30.0, 0.1, 50.0, 0.1)
+DEFINE_UI_PARAMS(ui_nAmt, Smoke Contrast, DCTLUI_SLIDER_FLOAT, 0.15, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_nSize, Smoke Size m, DCTLUI_SLIDER_FLOAT, 2.0, 0.1, 10.0, 0.05)
+DEFINE_UI_PARAMS(ui_wind, Wind m per s, DCTLUI_SLIDER_FLOAT, 0.25, -3.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_turb, Billowing, DCTLUI_SLIDER_FLOAT, 0.4, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_diff, Haze Diffusion, DCTLUI_SLIDER_FLOAT, 0.2, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_halo, Glow Of Scene Lights, DCTLUI_SLIDER_FLOAT, 0.3, 0.0, 3.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_optic, Sky Optics, DCTLUI_COMBO_BOX, 1, { OP_NONE, OP_ICE, OP_CORONA, OP_BOW }, { None, Ice Crystal Halo, Droplet Corona, Rainbow })
+DEFINE_UI_PARAMS(ui_optA, Optics Strength, DCTLUI_SLIDER_FLOAT, 7.0, 0.0, 5.0, 0.01)
+DEFINE_UI_PARAMS(ui_drop, Droplet Size um, DCTLUI_SLIDER_FLOAT, 12.0, 4.0, 40.0, 0.5)
+
+DEFINE_UI_PARAMS(ui_dust, Dust In Light, DCTLUI_SLIDER_FLOAT, 0.4, 0.0, 5.0, 0.01)
+DEFINE_UI_PARAMS(ui_dNum, Dust Amount, DCTLUI_SLIDER_FLOAT, 1.0, 0.1, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_dSize, Dust Size, DCTLUI_SLIDER_FLOAT, 1.0, 0.2, 4.0, 0.01)
+DEFINE_UI_PARAMS(ui_dFocus, Dust Focus m, DCTLUI_SLIDER_FLOAT, 2.5, 0.3, 10.0, 0.05)
+
+DEFINE_UI_PARAMS(ui_depth, Scene Depth, DCTLUI_COMBO_BOX, 0, { DP_AUTO, DP_FLAT, DP_GROUND }, { Estimate, Flat Backdrop, Ground Plane })
+DEFINE_UI_PARAMS(ui_near, Nearest m, DCTLUI_SLIDER_FLOAT, 2.0, 0.3, 30.0, 0.1)
+DEFINE_UI_PARAMS(ui_far, Farthest m, DCTLUI_SLIDER_FLOAT, 80.0, 2.0, 200.0, 0.5)
+
+DEFINE_UI_PARAMS(ui_mm, Camera Lens mm, DCTLUI_SLIDER_FLOAT, 22.0, 10.0, 200.0, 1.0)
+DEFINE_UI_PARAMS(ui_hor, Horizon, DCTLUI_SLIDER_FLOAT, -0.2, -2.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_camH, Camera Height m, DCTLUI_SLIDER_FLOAT, 1.6, 0.1, 20.0, 0.1)
+
+DEFINE_UI_PARAMS(ui_roll, Highlight Rolloff, DCTLUI_SLIDER_FLOAT, 0.65, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_space, Input Gamma, DCTLUI_COMBO_BOX, 0, { CS_REC709, CS_SRGB, CS_LINEAR, CS_DI, CS_ACESCCT, CS_LOGC3, CS_LOGC4, CS_SLOG3, CS_VLOG, CS_LOG3G10 }, { Rec709 Gamma 2.4, sRGB, Linear, DaVinci Intermediate, ACEScct, ARRI LogC3, ARRI LogC4, Sony SLog3, Panasonic VLog, RED Log3G10 })
+DEFINE_UI_PARAMS(ui_quality, Quality, DCTLUI_COMBO_BOX, 1, { QL_DRAFT, QL_STANDARD, QL_HIGH, QL_FINAL }, { Draft, Standard, High, Final Render })
+DEFINE_UI_PARAMS(ui_mix, Mix, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_view, View, DCTLUI_COMBO_BOX, 0, { VW_RESULT, VW_LIGHT, VW_DEPTH, VW_HAZE }, { Result, Light Only, Depth, Haze Thickness })
+
+#ifndef G_HOST_DEFINED
+#define G_PIX(x, y, h) make_float3(_tex2D(p_TexR, x, y), _tex2D(p_TexG, x, y), _tex2D(p_TexB, x, y))
+#define G_ENVPIX(x, y, h) G_PIX(x, y, h)
+#define G_HAS_ENV 0
+#endif
+
+#define G_PI 3.14159265f
+
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return make_float3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return make_float3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+
+
+__DEVICE__ float3 a_v(float x, float y, float z) { return make_float3(x, y, z); }
+__DEVICE__ float3 a_mad(float3 a, float3 b, float s) { return make_float3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s); }
+__DEVICE__ float3 a_scl(float3 a, float s) { return make_float3(a.x * s, a.y * s, a.z * s); }
+__DEVICE__ float3 a_mul(float3 a, float3 b) { return make_float3(a.x * b.x, a.y * b.y, a.z * b.z); }
+__DEVICE__ float a_dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+__DEVICE__ float3 a_crs(float3 a, float3 b) { return make_float3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+__DEVICE__ float3 a_nrm(float3 a) { return a_scl(a, 1.0f / _sqrtf(_fmaxf(a_dot(a, a), 1.0e-12f))); }
+__DEVICE__ float a_luma(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ float3 a_exp(float3 s, float t) { return make_float3(_expf(-s.x * t), _expf(-s.y * t), _expf(-s.z * t)); }
+// Arc tangent from a polynomial (error under 2e-4 rad); not every host has atan2.
+__DEVICE__ float a_atan2(float y, float x)
+{
+    const float ax = _fabs(x), ay = _fabs(y), mx = _fmaxf(ax, ay), mn = _fminf(ax, ay);
+    if (mx <= 0.0f) return 0.0f;
+    const float q = mn / mx, s = q * q;
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * q + q;
+    if (ay > ax) r = 1.57079637f - r;
+    if (x < 0.0f) r = G_PI - r;
+    return y < 0.0f ? -r : r;
+}
+
+// Smooth three-dimensional noise, 0..1.
+__DEVICE__ float a_noise(float3 p, int seed)
+{
+    const float fx = _floorf(p.x), fy = _floorf(p.y), fz = _floorf(p.z);
+    float x = p.x - fx, y = p.y - fy, z = p.z - fz;
+    x = x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
+    y = y * y * y * (y * (y * 6.0f - 15.0f) + 10.0f);
+    z = z * z * z * (z * (z * 6.0f - 15.0f) + 10.0f);
+    const int ix = (int)fx, iy = (int)fy, iz = (int)fz;
+    const float a = _mix(_mix(g_rand(ix, iy, iz, seed), g_rand(ix + 1, iy, iz, seed), x), _mix(g_rand(ix, iy + 1, iz, seed), g_rand(ix + 1, iy + 1, iz, seed), x), y);
+    const float b = _mix(_mix(g_rand(ix, iy, iz + 1, seed), g_rand(ix + 1, iy, iz + 1, seed), x), _mix(g_rand(ix, iy + 1, iz + 1, seed), g_rand(ix + 1, iy + 1, iz + 1, seed), x), y);
+    return _mix(a, b, z);
+}
+
+// Everything that stays the same over the frame.
+typedef struct
+{
+    int W, H, space, type, gobo, optic, octaves;
+    float asp, hh, k, time;             // k: tangent of half the vertical field of view
+    int depth; float nearM, farM;       // how the distance of the scene is found, in metres
+    float3 up;                          // world up seen from the camera
+    float3 sun;                         // unit direction towards a sun
+    float3 pos, fwd, right, over;       // lamp position and the axes of the beam or of the sun's openings
+    float cosOut, cosIn, tanC;          // beam edges
+    float gs, gc, gScale, gSoft, gMove, gStep;   // gStep: width one march step sweeps across the openings
+    float g, camH, hgt, nAmt, nSize, wind, turb, optA, drop, power;
+    float3 sigma;                       // extinction per metre for red, green, blue
+} AScene;
+
+__DEVICE__ float3 a_ray(AScene S, float x, float y) { return make_float3(x * S.k, y * S.k, 1.0f); }
+
+// Haze density at a point: layer near the ground, drifting smoke. Mean 1.
+__DEVICE__ float a_density(AScene S, float3 p)
+{
+    const float h = _fmaxf(S.camH + a_dot(S.up, p), 0.0f);
+    float d = _expf(-h / S.hgt);
+    if (S.nAmt > 0.0f && d > 1.0e-4f)
+    {
+        const float f = 1.0f / S.nSize;
+        float3 q = make_float3((p.x - S.wind * S.time) * f, (p.y - 0.12f * S.turb * S.time) * f * 1.3f, p.z * f + 0.25f * S.turb * S.time);
+        float n = 0.0f, a = 0.5f, w = 0.0f;
+        for (int o = 0; o < S.octaves; o++)
+        {
+            n += a * a_noise(q, 11 + o); w += a; a *= 0.5f;
+            q = make_float3(q.x * 2.03f + 0.15f * S.turb * S.time + 7.1f, q.y * 2.03f + 3.7f, q.z * 2.03f - 0.1f * S.turb * S.time);
+        }
+        n /= w;
+        const float c = g_smooth(0.28f, 0.72f, n);
+        d *= _mix(1.0f, 2.0f * c * c * (0.6f + 0.8f * c), S.nAmt);
+    }
+    return d;
+}
+
+// Phase function (Henyey-Greenstein, mean 1 over the sphere) with a weak backward lobe,
+// so that side light and front light never vanish completely.
+__DEVICE__ float a_hg(float c, float g)
+{
+    const float q = 1.0f + g * g - 2.0f * g * c;
+    return (1.0f - g * g) / (_fmaxf(q, 1.0e-4f) * _sqrtf(_fmaxf(q, 1.0e-4f)));
+}
+__DEVICE__ float a_phase(float c, float g)
+{
+    const float p = 0.82f * a_hg(c, g) + 0.18f * a_hg(c, -0.25f * g);
+    return p / (1.0f + 0.10f * p);                          // the peak right at the light is held to what a sensor keeps
+}
+
+// Bright rings that real skies show at fixed angles from the sun, by colour channel.
+// c: cosine of the angle to the sun (for the rainbow, to the point opposite the sun).
+__DEVICE__ float3 a_optics(AScene S, float c)
+{
+    c = _clampf(c, -1.0f, 1.0f);
+    const float deg = a_atan2(_sqrtf(_fmaxf(0.0f, 1.0f - c * c)), c) * 180.0f / G_PI;
+    float o[3];
+    for (int i = 0; i < 3; i++)
+    {
+        const float t = 0.5f * (float)i;                    // 0 red, 1 blue
+        if (S.optic == OP_ICE)                              // 60 degree ice prisms: minimum deviation 21.5 red .. 22.4 blue, and the faint 46 degree halo
+        {
+            const float a = deg - _mix(21.54f, 22.37f, t), b = deg - _mix(45.1f, 47.2f, t);
+            o[i] = 1.0f * g_smooth(-0.25f, 0.35f, a) * _expf(-_fmaxf(a, 0.0f) / 2.6f) + 0.18f * g_smooth(-0.4f, 0.6f, b) * _expf(-_fmaxf(b, 0.0f) / 3.0f);
+        }
+        else if (S.optic == OP_CORONA)                      // Airy rings of small water droplets: first dark ring at 1.22 wavelengths / diameter
+        {
+            const float lam = i == 0 ? 0.62f : (i == 1 ? 0.54f : 0.46f);
+            const float u = _sinf(_fminf(deg, 90.0f) * G_PI / 180.0f) * S.drop / lam;
+            const float ring = _cosf(G_PI * (u - 0.25f));
+            o[i] = 2.2f * ring * ring / (1.0f + 2.2f * u * u) * _expf(-0.10f * u) * g_smooth(30.0f, 12.0f, deg);
+        }
+        else                                                // rainbow: 42.4 red .. 40.6 blue, second bow reversed, brighter sky inside the first
+        {
+            const float a = deg - _mix(42.3f, 40.6f, t), b = deg - _mix(50.4f, 53.4f, t);
+            o[i] = _expf(-a * a / 0.45f) + 0.38f * _expf(-b * b / 1.3f) + 0.16f * (1.0f - g_smooth(-1.5f, 0.0f, a)) + 0.05f * g_smooth(0.0f, 2.0f, b);
+        }
+    }
+    return make_float3(o[0], o[1], o[2]);
+}
+
+// How much light an opening lets through at (u, v), measured in openings. w: edge width.
+__DEVICE__ float a_box(float x, float h, float w) { return g_smooth(h + w, h - w, _fabs(x)); }
+__DEVICE__ float a_open(AScene S, float u, float v, float w)
+{
+    w = _fmaxf(w, 0.004f);
+    const float ru = u * S.gc + v * S.gs, rv = -u * S.gs + v * S.gc;
+    u = ru; v = rv;
+    if (S.gobo == GB_WINDOW)                                // two by three panes, windows repeat along a wall
+    {
+        u += 0.1f * S.gMove * S.time;
+        const float cell = _floorf(u / 2.7f + 0.5f);
+        const float x = u - 2.7f * cell;
+        const float fx = g_frac(x * 2.0f) - 0.5f, fy = g_frac(v * 1.5f + 0.25f) - 0.5f;
+        return a_box(x, 0.5f, w) * a_box(v, 0.834f, w) * a_box(fx, 0.45f, 2.0f * w) * a_box(fy, 0.46f, 1.5f * w);
+    }
+    if (S.gobo == GB_BLINDS)
+    {
+        const float f = g_frac(v * 5.0f + 0.2f * S.gMove * S.time) - 0.5f;
+        return a_box(u, 0.9f, w) * a_box(v, 1.1f, w) * a_box(f, 0.17f, _fminf(5.0f * w, 0.17f)) * 1.4f;
+    }
+    if (S.gobo == GB_LEAVES)                                // swaying foliage: sparse gaps of many sizes
+    {
+        const float t = S.gMove * S.time;
+        const float3 q = make_float3(u * 2.2f + 0.25f * _sinf(1.1f * t + 0.8f * v), v * 2.2f + 0.18f * _sinf(1.7f * t + 0.9f * u), 0.35f * t);
+        const float n = 0.55f * a_noise(q, 31) + 0.30f * a_noise(make_float3(q.x * 2.3f + 5.0f, q.y * 2.3f, q.z * 1.6f), 32) + 0.15f * a_noise(make_float3(q.x * 5.1f, q.y * 5.1f + 9.0f, q.z * 2.0f), 33);
+        const float e = 0.03f + 0.35f * w;
+        return g_smooth(0.56f - e, 0.56f + e, n) * 1.5f;
+    }
+    if (S.gobo == GB_CLOUDS)
+    {
+        const float3 q = make_float3(u * 0.9f + 0.12f * S.gMove * S.time, v * 0.9f, 0.05f * S.gMove * S.time);
+        const float n = 0.6f * a_noise(q, 41) + 0.27f * a_noise(make_float3(q.x * 2.1f, q.y * 2.1f + 4.0f, q.z), 42) + 0.13f * a_noise(make_float3(q.x * 4.3f + 2.0f, q.y * 4.3f, q.z), 43);
+        const float e = 0.07f + 0.25f * w;
+        return g_smooth(0.54f - e, 0.54f + e, n) * 1.6f;
+    }
+    if (S.gobo == GB_SLITS)                                 // planks with gaps of uneven width
+    {
+        const float x = u * 3.0f + 0.2f * S.gMove * S.time, c = _floorf(x);
+        const float wide = 0.05f + 0.16f * g_rand((int)c, 3, 0, 51);
+        return a_box(x - c - 0.5f + 0.4f * (g_rand((int)c, 4, 0, 52) - 0.5f), wide, _fminf(3.0f * w, wide)) * (0.5f + 0.8f * g_rand((int)c, 5, 0, 53));
+    }
+    if (S.gobo == GB_HOLES)                                 // rusty roof: one round hole per cell
+    {
+        const float x = u * 2.0f + 0.1f * S.gMove * S.time, y = v * 2.0f, cx = _floorf(x), cy = _floorf(y);
+        const float r = 0.05f + 0.13f * g_rand((int)cx, (int)cy, 0, 61);
+        const float dx = x - cx - 0.5f - 0.5f * (g_rand((int)cx, (int)cy, 0, 62) - 0.5f), dy = y - cy - 0.5f - 0.5f * (g_rand((int)cx, (int)cy, 0, 63) - 0.5f);
+        return a_box(_sqrtf(dx * dx + dy * dy), r, _fminf(2.0f * w, r)) * 1.4f;
+    }
+    if (S.gobo == GB_FAN)                                   // five blades in a round opening
+    {
+        const float r = _sqrtf(u * u + v * v);
+        const float a = g_frac(a_atan2(v, u) * 5.0f / (2.0f * G_PI) + S.gMove * S.time * 1.2f) - 0.5f;
+        const float blade = g_smooth(0.24f - 0.6f * w / _fmaxf(r, 0.15f) - 0.01f, 0.24f + 0.6f * w / _fmaxf(r, 0.15f) + 0.01f, _fabs(a));
+        return a_box(r, 1.0f, w) * _mix(blade, 0.0f, g_smooth(0.16f + w, 0.16f - w, r));
+    }
+    return 1.0f;
+}
+
+// Light arriving at p, without its colour: opening, beam edge and distance.
+typedef struct { float3 L; float vis, path; } ALit;         // L: direction to the light, path: way through the haze
+__DEVICE__ ALit a_light(AScene S, float3 p)
+{
+    ALit r;
+    if (S.type == LT_SUN)
+    {
+        r.L = S.sun; r.path = 0.0f; r.vis = 1.0f;
+        if (S.gobo == GB_NONE) return r;
+        const float u = a_dot(p, S.right), v = a_dot(p, S.over);
+        r.vis = a_open(S, u / S.gScale, v / S.gScale, _fmaxf(S.gSoft * 0.25f, S.gStep));
+        return r;
+    }
+    float3 q = make_float3(p.x - S.pos.x, p.y - S.pos.y, p.z - S.pos.z);
+    const float d2 = _fmaxf(a_dot(q, q), 1.0e-4f), d = _sqrtf(d2);
+    r.L = a_scl(q, -1.0f / d); r.path = d; r.vis = 0.0f;
+    float i = S.power / (d2 + 0.01f);
+    const float c = a_dot(q, S.fwd) / d;
+    if (S.type == LT_BEAM)
+    {
+        i *= g_smooth(S.cosOut, S.cosIn, c);
+        if (i <= 0.0f) return r;
+    }
+    if (S.gobo != GB_NONE)
+    {
+        if (S.type == LT_BEAM)                              // the pattern sits in the gate and fills the beam
+        {
+            const float z = _fmaxf(c * d, 1.0e-3f) * S.tanC;
+            i *= a_open(S, a_dot(q, S.right) / z / S.gScale, a_dot(q, S.over) / z / S.gScale, S.gSoft * 0.25f);
+        }
+        else                                                // a lamp behind a wall with openings, one metre in front of it
+        {
+            const float z = c * d;
+            if (z <= 0.02f * d) return r;
+            i *= a_open(S, a_dot(q, S.right) / z / S.gScale, a_dot(q, S.over) / z / S.gScale, S.gSoft * 0.25f) * g_smooth(0.02f, 0.2f, c);
+        }
+    }
+    r.vis = i;
+    return r;
+}
+
+__DEVICE__ float3 a_kelvin(float k)                         // light colour with a brightest channel of 1
+{
+    const float t = k * 0.01f;
+    float r = 1.0f, g, b = 1.0f;
+    if (t <= 66.0f)
+    {
+        g = 0.390081579f * _logf(t) - 0.631841444f;
+        b = t <= 19.0f ? 0.0f : 0.543206789f * _logf(t - 10.0f) - 1.19625409f;
+    }
+    else
+    {
+        r = 1.29293619f * _powf(t - 60.0f, -0.1332047592f);
+        g = 1.12989086f * _powf(t - 60.0f, -0.0755148492f);
+    }
+    return make_float3(_powf(_clampf(r, 0.0f, 1.0f), 2.2f), _powf(_clampf(g, 0.0f, 1.0f), 2.2f), _powf(_clampf(b, 0.0f, 1.0f), 2.2f));
+}
+
+__DEVICE__ float3 a_px(AScene S, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, float x, float y)     // linear light, nearest pixel, frame units
+{
+    const int ix = max(0, min((int)_floorf(0.5f * (float)S.W + x * S.hh), S.W - 1));
+    const int iy = max(0, min((int)_floorf(0.5f * (float)S.H - y * S.hh), S.H - 1));
+    const float3 c = g_toLin(G_PIX(ix, iy, S.H), S.space);
+    return make_float3(_fmaxf(c.x, 0.0f), _fmaxf(c.y, 0.0f), _fmaxf(c.z, 0.0f));
+}
+
+// Distance along the ray (in units of the ray's z) to whatever the camera filmed there.
+__DEVICE__ float a_sceneDepth(AScene S, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB, float x, float y)
+{
+    if (S.depth == DP_FLAT) return S.farM;
+    const float3 d = a_ray(S, x, y);
+    const float du = a_dot(d, S.up);
+    float t = du < -1.0e-4f ? _fminf(S.camH / -du, S.farM) : S.farM;
+    if (S.depth == DP_AUTO)                                // dark things tend to stand in front of the bright background
+    {
+        float l = 0.0f, w = 0.0f;                           // the same points for every pixel: a guess must not add grain
+        for (int i = 0; i < 40; i++)
+        {
+            const float q = ((float)i + 0.5f) / 40.0f, r = 0.11f * _sqrtf(q), a = 2.39996323f * (float)i, k = _expf(-2.5f * q);
+            l += k * _sqrtf(_fminf(a_luma(a_px(S, p_TexR, p_TexG, p_TexB, x + r * _cosf(a), y + r * _sinf(a))), 1.0f));
+            w += k;
+        }
+        t *= 0.6f + 0.4f * g_smooth(0.05f, 0.5f, l / w);
+    }
+    return _fmaxf(t, S.nearM);
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
+{
+    const float3 src = G_PIX(p_X, p_Y, p_Height);
+    const int ql = ui_quality == QL_DRAFT ? 0 : (ui_quality == QL_STANDARD ? 1 : (ui_quality == QL_HIGH ? 2 : 3));
+    const int frame = TIMELINE_FRAME_INDEX;
+
+    AScene S;
+    S.W = p_Width; S.H = p_Height; S.space = ui_space; S.type = ui_type; S.gobo = ui_gobo; S.optic = ui_optic;
+    S.hh = 0.5f * (float)p_Height; S.asp = (float)p_Width / (float)p_Height;
+    S.k = 18.0f / S.asp / ui_mm;              // full frame gate, 36 mm wide
+    S.time = (float)frame / 24.0f;
+    S.depth = ui_depth; S.nearM = _fminf(ui_near, ui_far); S.farM = _fmaxf(ui_near, ui_far);
+    S.octaves = ql == 0 ? 2 : (ql == 3 ? 4 : 3);
+    S.up = a_nrm(make_float3(0.0f, 1.0f, -ui_hor * S.k));
+    S.g = _clampf(ui_g, -0.95f, 0.95f);
+    S.camH = ui_camH; S.hgt = ui_hgt; S.nAmt = ui_nAmt; S.nSize = ui_nSize; S.wind = ui_wind; S.turb = ui_turb;
+    S.optA = ui_optA; S.drop = ui_drop;
+    {   // density is a visual scale: squared, so that thin haze is easy to dial in
+        const float s = 0.22f * ui_dens * ui_dens;
+        S.sigma = make_float3(s * _mix(1.0f, 0.62f, ui_rayl), s, s * _mix(1.0f, 1.75f, ui_rayl));
+    }
+
+    const float x = ((float)p_X + 0.5f - 0.5f * (float)p_Width) / S.hh;
+    const float y = (0.5f * (float)p_Height - (float)p_Y - 0.5f) / S.hh;
+
+    // --- one look at the whole picture: average colour, and the brightest area if wanted
+    float3 avg = make_float3(0.0f, 0.0f, 0.0f);
+    float lx = ui_lx * S.asp, ly = ui_ly;
+    if (ui_auto || (ui_amb > 0.0f && ui_ambM > 0.0f))
+    {
+        float bw = 0.0f, bx = 0.0f, by = 0.0f;
+        for (int j = 0; j < 14; j++)
+            for (int i = 0; i < 24; i++)
+            {
+                const float qx = (((float)i + 0.5f) / 12.0f - 1.0f) * S.asp, qy = 1.0f - ((float)j + 0.5f) / 7.0f;
+                const float3 c = a_px(S, p_TexR, p_TexG, p_TexB, qx, qy);
+                avg = a_mad(avg, c, 1.0f / 336.0f);
+                float w = _fminf(a_luma(c), 4.0f);
+                w = w * w; w = w * w + 1.0e-9f;
+                bw += w; bx += w * qx; by += w * qy;
+            }
+        if (ui_auto) { lx = bx / bw; ly = by / bw; }
+    }
+
+    // --- the light
+    const float3 toLight = a_ray(S, lx, ly);
+    S.sun = a_nrm(toLight);
+    S.pos = a_scl(toLight, ui_ldist);
+    {
+        const float3 aim = a_scl(a_ray(S, ui_aimX * S.asp, ui_aimY), ui_aimD);
+        S.fwd = S.type == LT_SUN ? a_scl(S.sun, -1.0f) : a_nrm(make_float3(aim.x - S.pos.x, aim.y - S.pos.y, aim.z - S.pos.z));
+        const float3 ref = _fabs(a_dot(S.fwd, S.up)) > 0.98f ? make_float3(1.0f, 0.0f, 0.0f) : S.up;
+        S.right = a_nrm(a_crs(ref, S.fwd));
+        S.over = a_crs(S.fwd, S.right);
+        const float hc = _clampf(0.5f * ui_cone, 1.0f, 80.0f) * G_PI / 180.0f;
+        S.cosOut = _cosf(hc * (1.0f + 0.15f * ui_coneS)); S.cosIn = _cosf(hc * (1.0f - 0.85f * ui_coneS) * 0.97f);
+        S.tanC = _tanf(hc);
+        const float a = ui_gRot * G_PI / 180.0f;
+        S.gs = _sinf(a); S.gc = _cosf(a);
+    }
+    S.gScale = ui_gScale; S.gSoft = ui_gSoft; S.gMove = ui_gMove; S.gStep = 0.0f;
+    // lamps are set by the light they give half way to the scene, so moving them does not change the exposure wildly
+    S.power = 0.25f * ui_ldist * ui_ldist * (S.type == LT_BEAM ? 1.3f : 0.35f) + 0.5f;
+    const float3 lamp = a_scl(a_mul(a_kelvin(ui_kelvin), make_float3(ui_lightC.r, ui_lightC.g, ui_lightC.b)), ui_int * (S.type == LT_SUN ? 0.38f : 1.0f));
+    const float3 albedo = make_float3(ui_fogC.r, ui_fogC.g, ui_fogC.b);
+
+    // --- the camera ray
+    const float3 dz = a_ray(S, x, y);
+    const float len = _sqrtf(a_dot(dz, dz));
+    const float3 dir = a_scl(dz, 1.0f / len);
+    const float s1 = g_rand(p_X, p_Y, frame, 1), s2 = g_rand(p_X, p_Y, frame, 2);
+    float zs = a_sceneDepth(S, p_TexR, p_TexG, p_TexB, x, y);
+
+    const float tmax = zs * len;
+    // interleaved gradient noise: neighbouring pixels take evenly spread positions, so the eye averages them
+    const float ign = g_frac(52.9829189f * g_frac(0.06711056f * (float)(p_X + 5 * (frame & 63)) + 0.00583715f * (float)(p_Y + 3 * (frame & 63))));
+
+    if (ui_view == VW_DEPTH)
+    {
+        const float v = 1.0f - _clampf(_logf(zs / S.nearM) / _logf(_fmaxf(S.farM / S.nearM, 1.01f)), 0.0f, 1.0f);
+        const float3 dc = make_float3(v, v, v);
+        return dc;
+    }
+
+    // --- march: light scattered towards the camera from every step of the ray
+    const float3 amb = a_scl(make_float3(_mix(0.18f, avg.x, ui_ambM), _mix(0.18f, avg.y, ui_ambM), _mix(0.18f, avg.z, ui_ambM)), ui_amb);
+    float3 scat = make_float3(0.0f, 0.0f, 0.0f), tr = make_float3(1.0f, 1.0f, 1.0f);
+    if (ui_dens > 0.0f)
+    {
+        const int simple = S.nAmt <= 0.0f && S.gobo == GB_NONE;
+        const int fine = S.gobo != GB_NONE && S.type == LT_SUN;  // thin shafts crossing the view need closer steps
+        const int N = ql == 0 ? (fine ? 32 : 16) : (ql == 1 ? (simple ? 24 : (fine ? 128 : 48)) : (ql == 2 ? (fine ? 192 : 96) : (fine ? 320 : 192)));
+        // Lamps: steps are placed at equal angles seen from the lamp, dense where it is bright.
+        // The sun: steps grow with distance.
+        const float tc = a_dot(S.pos, dir);
+        const float3 off = make_float3(S.pos.x - dir.x * tc, S.pos.y - dir.y * tc, S.pos.z - dir.z * tc);
+        const float D = _sqrtf(a_dot(off, off)) + 0.05f;
+        const float a0 = a_atan2(-tc, D), a1 = a_atan2(tmax - tc, D);
+        const int local = S.type != LT_SUN;
+        const float sunPhase = a_phase(a_dot(dir, S.sun), S.g);
+        const float cs = a_dot(dir, S.sun), across = fine ? 0.45f * _sqrtf(_fmaxf(0.0f, 1.0f - cs * cs)) / S.gScale : 0.0f;
+        float t0 = 0.0f;
+        for (int i = 0; i < N; i++)
+        {
+            float t1, tm;
+            const float u1 = ((float)i + 1.0f) / (float)N, um = ((float)i + ign) / (float)N;
+            if (local)
+            {
+                const float e1 = tc + D * _tanf(_mix(a0, a1, u1)), em = tc + D * _tanf(_mix(a0, a1, um));
+                t1 = _mix(e1, tmax * u1, 0.35f); tm = _mix(em, tmax * um, 0.35f);
+            }
+            else { t1 = tmax * u1 * (0.25f + 0.75f * u1); tm = tmax * um * (0.25f + 0.75f * um); }
+            const float dt = _fmaxf(t1 - t0, 0.0f);
+            t0 = t1;
+            const float3 p = a_scl(dir, tm);
+            S.gStep = across * dt;
+            const float rho = a_density(S, p);
+            if (rho <= 1.0e-5f) continue;
+            const ALit li = a_light(S, p);
+            float3 lit = amb;
+            if (li.vis > 0.0f)
+            {
+                const float ph = local ? a_phase(a_dot(dir, li.L), S.g) : sunPhase;
+                lit = a_mad(lit, local ? a_mul(lamp, a_exp(S.sigma, li.path)) : lamp, li.vis * ph);
+            }
+            // energy conserving step: exact for constant density inside the step
+            const float3 st = a_exp(S.sigma, rho * dt);
+            scat = make_float3(scat.x + tr.x * lit.x * (1.0f - st.x), scat.y + tr.y * lit.y * (1.0f - st.y), scat.z + tr.z * lit.z * (1.0f - st.z));
+            tr = a_mul(tr, st);
+        }
+        scat = a_mul(scat, albedo);
+    }
+    const float thick = 1.0f - tr.y;
+
+    if (ui_view == VW_HAZE)
+    {
+        const float3 tc3 = make_float3(thick, thick, thick);
+        return tc3;
+    }
+
+    S.gStep = 0.0f;
+    // --- rings in the sky: seen where the ray reaches the far distance
+    if (S.optic != OP_NONE && ui_optA > 0.0f)
+    {
+        const float3 o = a_optics(S, a_dot(dir, S.sun));
+        const float away = g_smooth(0.25f, 0.95f, zs / S.farM);
+        scat = a_mad(scat, a_mul(o, S.optic == OP_BOW ? a_scl(make_float3(1.0f, 1.0f, 1.0f), ui_int) : lamp), 0.14f * ui_optA * away);
+    }
+
+    // --- light shafts cut by the picture itself: every pixel looks along the line to the light and
+    //     counts how much open bright background it meets
+    if (ui_shaft > 0.0f)
+    {
+        const int N = ql == 0 ? 24 : (ql == 1 ? 72 : (ql == 2 ? 160 : 320));
+        const float vx = lx - x, vy = ly - y;
+        const float wide = 0.10f * ui_shSoft * ui_shSoft + 0.002f;          // the light has a size: shafts blur away from the edge that cuts them
+        float3 sum = make_float3(0.0f, 0.0f, 0.0f);
+        float ws = 0.0f;
+        for (int i = 0; i < N; i++)
+        {
+            const float u = ((float)i + ign) / (float)N;
+            const float s = u * _mix(0.35f, 1.0f, ui_shLen);
+            const float w = _expf(-2.2f * u / (0.25f + ui_shLen));
+            ws += w;
+            const float q = g_frac(s2 + (float)i * 0.6180340f) - 0.5f, q2 = g_frac(s1 + (float)i * 0.7548777f) - 0.5f;
+            const float px = x + vx * s + wide * s * 2.0f * q, py = y + vy * s + wide * s * 2.0f * q2;
+            if (_fabs(px) > S.asp || _fabs(py) > 1.0f) continue;            // nothing is known outside the frame
+            const float3 c = a_px(S, p_TexR, p_TexG, p_TexB, px, py);
+            float open = g_smooth(ui_thresh, ui_thresh + 0.25f, a_luma(c));
+
+            sum = a_mad(sum, a_mad(a_scl(c, 0.6f), lamp, 0.12f), w * open);
+        }
+        const float r2 = vx * vx + vy * vy;
+        const float reach = 1.0f / (1.0f + 0.9f * r2 / (0.15f + ui_shLen * ui_shLen));
+        const float medium = _mix(1.0f, _fminf(1.0f, 3.0f * thick), ui_dens > 0.0f ? 0.7f : 0.0f);      // thicker air shows them better
+        scat = a_mad(scat, a_mul(sum, a_mul(albedo, a_kelvin(ui_kelvin))), ui_shaft * reach * medium / ws);
+    }
+
+    // --- the scene behind the haze: dimmed, and softened by light that was scattered a little on its way
+    float3 base = g_toLin(src, ui_space);
+    const float3 lin0 = base;
+    if ((ui_diff > 0.0f || ui_halo > 0.0f) && (ui_dens > 0.0f))
+    {
+        const int N = ql == 0 ? 24 : (ql == 1 ? 96 : (ql == 2 ? 200 : 420));
+        float3 blur = make_float3(0.0f, 0.0f, 0.0f), halo = make_float3(0.0f, 0.0f, 0.0f);
+        float hw = 0.0f;
+        const float reach = 0.02f + 0.10f * _fminf(1.0f, 1.5f * thick);
+        for (int i = 0; i < N; i++)
+        {
+            const float u = ((float)i + s1) / (float)N, a = 2.39996323f * (float)i + 2.0f * G_PI * ign;
+            const float ca = _cosf(a), sa = _sinf(a);
+            if (ui_diff > 0.0f) blur = a_mad(blur, a_px(S, p_TexR, p_TexG, p_TexB, x + reach * u * ca, y + reach * u * sa), 1.0f / (float)N);
+            if (ui_halo > 0.0f)
+            {
+                const float r = 0.9f * u * u, w = u * u * u / (0.02f + r * r) * (1.0f - u);     // area of the ring times a 1/r glow
+                const float3 c = a_px(S, p_TexR, p_TexG, p_TexB, x + r * ca, y + r * sa);
+                halo = a_mad(halo, c, w * g_smooth(0.15f, 0.7f, _fmaxf(c.x, _fmaxf(c.y, c.z))));
+                hw += w;
+            }
+        }
+        if (ui_diff > 0.0f)
+        {
+            const float m = ui_diff * _fminf(1.0f, 1.6f * thick);
+            base = a_mad(a_scl(base, 1.0f - m), blur, m);
+        }
+        if (ui_halo > 0.0f) scat = a_mad(scat, a_mul(halo, albedo), 0.9f * ui_halo * _fminf(1.0f, 2.0f * thick) / _fmaxf(hw, 1.0e-6f));
+    }
+
+    // --- dust: single grains drifting through the light, out of focus when near the lens
+    if (ui_dust > 0.0f)
+    {
+        const int layers = ql == 0 ? 8 : (ql == 1 ? 14 : 20);
+        float3 grains = make_float3(0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < layers; i++)
+        {
+            const float z = 0.45f * _powf(14.0f, ((float)i + 0.5f) / (float)layers);
+            if (z > zs) break;
+            const float cell = 0.34f * z * S.k / _sqrtf(ui_dNum) * (0.8f + 0.5f * g_rand(i, 7, 0, 71));
+            const float t = S.time;
+            const float gx = (dz.x * z - (S.wind * 0.25f + 0.03f * (g_rand(i, 8, 0, 72) - 0.5f)) * t) / cell + 17.3f * (float)i;
+            const float gy = (dz.y * z + 0.012f * t) / cell + 5.7f * (float)i;
+            const int cx = (int)_floorf(gx), cy = (int)_floorf(gy);
+            const float a = g_rand(cx, cy, i, 73);
+            if (a > 0.62f) continue;
+            const float wob = 0.10f;
+            const float ox = 0.5f + 0.34f * (g_rand(cx, cy, i, 74) - 0.5f) + wob * _sinf(t * (0.4f + a) + 40.0f * a);
+            const float oy = 0.5f + 0.34f * (g_rand(cx, cy, i, 75) - 0.5f) + wob * _cosf(t * (0.3f + 0.8f * a) + 70.0f * a);
+            const float own = 0.0016f * ui_dSize * (0.5f + 1.3f * a), blur = 0.0120f * _fabs(1.0f / z - 1.0f / ui_dFocus) / S.k * 0.36f;
+            const float pix = 0.8f / S.hh;
+            const float rad = _sqrtf(own * own + blur * blur + pix * pix);              // screen radius
+            const float rc = _fminf(rad * z * S.k / cell, 0.22f);                       // in cells
+            const float dx = gx - (float)cx - ox, dy = gy - (float)cy - oy;
+            const float e = _sqrtf(dx * dx + dy * dy) / rc;
+            if (e > 1.3f) continue;
+            const float3 p = a_scl(dz, z);
+            const ALit li = a_light(S, p);
+            if (li.vis <= 0.0f) continue;
+            const float glint = 0.55f + 0.45f * _sinf(t * (1.5f + 3.0f * a) + 90.0f * a);
+            const float edge = g_smooth(1.25f, _fmaxf(0.75f - 0.3f * pix / rad, 0.1f), e);
+            const float flux = _fminf(own * own / (rad * rad), 1.0f);
+            const float ph = a_phase(a_dot(dir, li.L), _fminf(S.g, 0.7f));
+            grains = a_mad(grains, lamp, edge * (0.035f + flux) * glint * _fminf(li.vis, 4.0f) * _fminf(0.35f + ph, 5.0f));
+        }
+        scat = a_mad(scat, grains, 1.3f * ui_dust);
+    }
+
+    // --- together
+    const float3 dim = make_float3(_mix(1.0f, tr.x, ui_ext), _mix(1.0f, tr.y, ui_ext), _mix(1.0f, tr.z, ui_ext));
+    base = a_mul(base, dim);
+    float3 lin;
+    if (ui_view == VW_LIGHT) lin = scat;
+    else
+    {
+        // film-like shoulder: added light fills the room left up to white and never more;
+        // holding all colours back together keeps the hue of a strong light
+        const float sp = _fmaxf(scat.x, _fmaxf(scat.y, scat.z)), bp = _fmaxf(base.x, _fmaxf(base.y, base.z));
+        const float r = ui_roll * 0.94f, all = 1.0f / (1.0f + r * sp / _fmaxf(1.02f - bp, 0.3f));
+        lin = make_float3(base.x + scat.x * _mix(1.0f / (1.0f + r * scat.x / _fmaxf(1.02f - base.x, 0.3f)), all, 0.65f),
+                          base.y + scat.y * _mix(1.0f / (1.0f + r * scat.y / _fmaxf(1.02f - base.y, 0.3f)), all, 0.65f),
+                          base.z + scat.z * _mix(1.0f / (1.0f + r * scat.z / _fmaxf(1.02f - base.z, 0.3f)), all, 0.65f));
+        // a trace of noise below one 8-bit step keeps smooth fog from banding
+        const float nz = (g_rand(p_X, p_Y, frame, 91) + g_rand(p_X, p_Y, frame, 92) - 1.0f) * 0.004f;
+        lin = make_float3(lin.x + nz * _fminf(scat.x, 0.5f), lin.y + nz * _fminf(scat.y, 0.5f), lin.z + nz * _fminf(scat.z, 0.5f));
+    }
+
+    if (ui_mix < 1.0f) lin = a_mad(a_scl(lin, ui_mix), lin0, 1.0f - ui_mix);
+    const float3 res = g_fromLin(lin, ui_space);
+    const int broken = isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z);
+    const float3 fin = broken ? src : res;
+    return fin;
+}

@@ -138,115 +138,180 @@
 				},
 				Input27 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "cat",
+					Source = "curv",
 					Page = "Focus",
 				},
 				Input28 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "ring",
+					Source = "cat",
 					Page = "Focus",
 				},
 				Input29 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "blades",
+					Source = "ring",
 					Page = "Focus",
 				},
 				Input30 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "boost",
+					Source = "onion",
 					Page = "Focus",
 				},
 				Input31 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "caL",
+					Source = "fringe",
 					Page = "Focus",
 				},
 				Input32 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "caA",
+					Source = "blades",
 					Page = "Focus",
 				},
 				Input33 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "thresh",
-					Page = "Flare",
+					Source = "boost",
+					Page = "Focus",
 				},
 				Input34 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "streak",
-					Page = "Flare",
+					Source = "caL",
+					Page = "Focus",
 				},
 				Input35 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "sLen",
-					Page = "Flare",
+					Source = "caA",
+					Page = "Focus",
 				},
 				Input36 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "sThick",
+					Source = "thresh",
 					Page = "Flare",
 				},
 				Input37 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "coat",
+					Source = "streak",
 					Page = "Flare",
 				},
 				Input38 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "coatCRed",
+					Source = "sLen",
 					Page = "Flare",
 				},
 				Input39 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "coatCGreen",
+					Source = "sThick",
 					Page = "Flare",
 				},
 				Input40 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "coatCBlue",
+					Source = "sLines",
 					Page = "Flare",
 				},
 				Input41 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "ghost",
+					Source = "sGap",
 					Page = "Flare",
 				},
 				Input42 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "glow",
+					Source = "sCore",
 					Page = "Flare",
 				},
 				Input43 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "veil",
+					Source = "sRain",
 					Page = "Flare",
 				},
 				Input44 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
-					Source = "vig",
+					Source = "coat",
 					Page = "Flare",
 				},
 				Input45 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
+					Source = "coatCRed",
+					Page = "Flare",
+				},
+				Input46 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "coatCGreen",
+					Page = "Flare",
+				},
+				Input47 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "coatCBlue",
+					Page = "Flare",
+				},
+				Input48 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "ghost",
+					Page = "Flare",
+				},
+				Input49 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "cghost",
+					Page = "Flare",
+				},
+				Input50 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "glow",
+					Page = "Flare",
+				},
+				Input51 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "veil",
+					Page = "Flare",
+				},
+				Input52 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "vig",
+					Page = "Flare",
+				},
+				Input53 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "lamp",
+					Page = "Flare",
+				},
+				Input54 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "LampPos",
+					Page = "Flare",
+				},
+				Input55 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "lampCRed",
+					Page = "Flare",
+				},
+				Input56 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "lampCGreen",
+					Page = "Flare",
+				},
+				Input57 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
+					Source = "lampCBlue",
+					Page = "Flare",
+				},
+				Input58 = InstanceInput {
+					SourceOp = "ZolaqAnamorphic1",
 					Source = "bars",
 					Page = "Output",
 				},
-				Input46 = InstanceInput {
+				Input59 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
 					Source = "space",
 					Page = "Output",
 				},
-				Input47 = InstanceInput {
+				Input60 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
 					Source = "quality",
 					Page = "Output",
 				},
-				Input48 = InstanceInput {
+				Input61 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
 					Source = "mix",
 					Page = "Output",
 				},
-				Input49 = InstanceInput {
+				Input62 = InstanceInput {
 					SourceOp = "ZolaqAnamorphic1",
 					Source = "view",
 					Page = "Output",

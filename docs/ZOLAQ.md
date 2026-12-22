@@ -4,7 +4,7 @@ Anamorfik lensin optikasını modelləşdirən orijinal DCTL plugin. Presetlər 
 
 ![Presetlər](images/zolaq.png)
 
-Sol yuxarıda orijinal kadr, sonra soldan sağa 00-dan 10-a qədər presetlər.
+Sol yuxarıda orijinal kadr, sonra soldan sağa 00-dan 15-ə qədər presetlər.
 
 ## Lens necə modelləşdirilib
 
@@ -18,6 +18,12 @@ Sol yuxarıda orijinal kadr, sonra soldan sağa 00-dan 10-a qədər presetlər.
 | Silindr sensora nisbətən əyilibsə, kadr sürüşür | Cylinder Misalignment |
 | Parlaq işıq silindrdən üfüqi yayılır, rəngini örtük verir | Streak, Coating |
 | Linzalararası əkslər mərkəzə görə güzgülənir | Oval Ghosts |
+| İki silindr arasındakı əks yalnız üfüqi güzgülənir, işığın sətrində qalır | Cylinder Ghosts |
+| Bir işıq bir neçə paralel xətt verə bilir | Streak Lines, Line Spacing |
+| Streak-in özəyi ağdır, quyruğu örtüyün rəngindədir və ya rənglərə ayrılır | White Core, Streak Rainbow |
+| Fokus səthi düz deyil, əyridir | Field Curvature |
+| Bokeh-in haşiyəsi rənglənir, içində incə halqalar olur | Bokeh Edge Color, Bokeh Texture |
+| Kadrdan kənardakı lampa da flare verir | Extra Lamp, Lamp X, Lamp Y |
 
 ## Presetlər
 
@@ -34,6 +40,11 @@ Sol yuxarıda orijinal kadr, sonra soldan sağa 00-dan 10-a qədər presetlər.
 | 08 Close Focus Mumps | Yaxın plan, güclü mumps |
 | 09 Rear Zoom | Arxa silindr, dairəvi bokeh |
 | 10 Depth From Alpha | Dərinliyi alfa kanalından oxuyur |
+| 11 Rainbow Streak | Rənglərə ayrılan üç xətt, ağ özək |
+| 12 Headlight Lines | Maşın faraları üçün yeddi nazik xətt |
+| 13 Off Frame Lamp | Kadrdan kənar lampanın streak və ghost-ları |
+| 14 Curved Field | Əyri fokus sahəsi, kənarda güclü ovallar |
+| 15 Textured Ovals | Halqalı və rəngli haşiyəli oval bokeh |
 
 ## Vacib parametrlər
 
@@ -48,7 +59,9 @@ Sol yuxarıda orijinal kadr, sonra soldan sağa 00-dan 10-a qədər presetlər.
 
 | Draft | Standard | Final Render |
 |---|---|---|
-| 50-80 ms | 130-155 ms | 0.55-0.65 s |
+| 55-100 ms | 130-180 ms | 0.55-0.65 s |
+
+Çoxxətli streak (11, 12, 13 presetləri) daha yavaşdır: Standard 270-520 ms, Final 0.9-1.5 s.
 
 Resolve-dan kənarda ölçülüb. Resolve GPU-nu eyni vaxtda istifadə edəndə daha yavaş ola bilər.
 
@@ -66,5 +79,7 @@ Resolve-dan kənarda ölçülüb. Resolve GPU-nu eyni vaxtda istifadə edəndə 
 - [Anamorphic format, Wikipedia: mumps, flare, silindrik perspektiv](https://en.wikipedia.org/wiki/Anamorphic_format)
 - [ASC Shot Craft: The Entrance Pupil of the Lens](https://theasc.com/articles/shot-craft-the-entrance-pupil-of-the-lens)
 - [Panavision: Disproportionate Breathing](https://www.panavision.com/highlights/highlights-detail/the-five-pillars-of-anamorphic-disproportionate-breathing)
+
+Modelin izahı, düsturlar və ölçmələr: [ARASDIRMA.md](ARASDIRMA.md).
 
 Effektlərin gücü (məsələn, mumps və breathing əmsalları) bədii seçimdir, konkret lensdən ölçülməyib.

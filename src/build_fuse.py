@@ -1,4 +1,4 @@
-"""Builds Fusion Fuse versions of Bullur and Zolaq.
+"""Builds Fusion Fuse versions of Bullur, Zolaq and Duman.
 
 The optical code is the very same template the DCTLs are made from; this file
 only adds a Fusion host layer: an Inspector with tabs and nests, viewer
@@ -7,12 +7,13 @@ import re
 from pathlib import Path
 
 import build
+import build_duman
 import build_zolaq
 import motion
 import ui_extras as UX
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "3.0"
+VERSION = "4.0"
 ASPECT = 16.0 / 9.0      # frame aspect assumed when presets are converted to screen units
 
 UI_RE = re.compile(r"^DEFINE_UI_PARAMS\((\w+), ([^,]+), (\w+), (.*)\)$", re.M)
@@ -86,15 +87,43 @@ SPECS = {
                       ("Geometry", ["barX", "barY", "bar4", "cyl", "mumps", "breath", "rot", "fill"])]),
             ("Focus", [("Defocus", ["defocus", "mode", "FocusCenter", "FocusSize", "ff"]),
                        ("Depth Map", ["DepthFrom", "dFocus", "dRange", "dInv"]),
-                       ("Bokeh", ["astig", "edge", "cat", "ring", "blades", "boost"]),
+                       ("Bokeh", ["astig", "edge", "curv", "cat", "ring", "onion", "fringe", "blades", "boost"]),
                        ("Color Fringing", ["caL", "caA"])]),
-            ("Flare", [("Streak", ["thresh", "streak", "sLen", "sThick", "coat", "coatC"]),
-                       ("Ghosts and Glow", ["ghost", "glow", "veil", "vig"])]),
+            ("Flare", [("Streak", ["thresh", "streak", "sLen", "sThick", "sLines", "sGap", "sCore", "sRain", "coat", "coatC"]),
+                       ("Ghosts and Glow", ["ghost", "cghost", "glow", "veil", "vig"]),
+                       ("Extra Lamp", ["lamp", "LampPos", "lampC"])]),
             ("Output", [("Output", ["bars", "space", "quality", "mix", "view"])]),
         ],
         env_label="Depth",
     ),
+    "Duman": dict(
+        cls="DumanAtmosphere", name="DUMAN Atmosphere", icon="DMN", category="Fuses\\DUMAN",
+        desc="Atmospheric light: haze, shafts, beams, dust and sky optics",
+        kernel="DumanKernel", params="DumanParams",
+        pages=[
+            ("Light", [("Source", ["type", "LightPos", "auto", "ldist", "int", "kelvin", "lightC"]),
+                       ("Beam", ["AimPos", "aimD", "cone", "coneS"]),
+                       ("Shaped Light", ["gobo", "gScale", "gSoft", "gRot", "gMove"]),
+                       ("Shafts From Picture", ["shaft", "shLen", "shSoft", "thresh"])]),
+            ("Air", [("Haze", ["dens", "g", "ext", "amb", "ambM", "fogC", "rayl", "hgt"]),
+                     ("Smoke", ["nAmt", "nSize", "wind", "turb"]),
+                     ("Diffusion", ["diff", "halo"])]),
+            ("Particles", [("Dust", ["dust", "dNum", "dSize", "dFocus"]),
+                           ("Sky Rings", ["optic", "optA", "drop"])]),
+            ("Scene", [("Distance", ["depth", "DepthFrom", "dInv", "near", "far"]),
+                       ("Camera", ["mm", "hor", "camH"])]),
+            ("Output", [("Output", ["roll", "space", "quality", "mix", "view"])]),
+        ],
+        env_label="Depth",
+    ),
 }
+BUILDERS = {"Bullur": build, "Zolaq": build_zolaq, "Duman": build_duman}
+
+
+def first_dctl(plugin):
+    b = BUILDERS[plugin]
+    first = next(iter(b.PRESETS))
+    return b.render(first) if plugin == "Bullur" else b.render(first, fuse=True)
 
 
 def presets_for(plugin):
@@ -110,11 +139,15 @@ def presets_for(plugin):
             out[n] = v
         return out
     out = {}
-    base = parse_ui(build_zolaq.render(next(iter(build_zolaq.PRESETS)), fuse=True))
-    defaults = {c["var"][3:]: c["default"] for c in base}
-    for n in build_zolaq.PRESETS:
-        v = {**defaults, **build_zolaq.BASE, **build_zolaq.PRESETS[n]}
-        v.pop("depth", None)
+    b = BUILDERS[plugin]
+    defaults = {c["var"][3:]: c["default"] for c in parse_ui(first_dctl(plugin))}
+    if plugin == "Zolaq":
+        defaults = {k: v for k, v in defaults.items() if not isinstance(v, list)}
+    for n in b.PRESETS:
+        v = {**defaults, **b.BASE, **b.PRESETS[n]}
+        v.pop("depth" if plugin == "Zolaq" else "alpha", None)
+        if isinstance(v.get("gobo"), str):
+            v["gobo"] = build_duman.OPEN[v["gobo"]]
         out[n] = v
     return out
 
@@ -124,7 +157,10 @@ def screen_values(plugin, v):
     if plugin == "Bullur":
         return dict(Center=(0.5 + v["posX"] / (2 * ASPECT), 0.5 + v["posY"] / 2),
                     Size=v["size"] / (v["dist"] * ASPECT))
-    return dict(FocusCenter=(0.5 + v["fx"] / 2, 0.5 + v["fy"] / 2), FocusSize=v["fs"] / ASPECT)
+    pt = lambda a, b: (0.5 + v[a] / 2, 0.5 + v[b] / 2)
+    if plugin == "Duman":
+        return dict(LightPos=pt("lx", "ly"), AimPos=pt("aimX", "aimY"))
+    return dict(FocusCenter=pt("fx", "fy"), FocusSize=v["fs"] / ASPECT, LampPos=pt("lx", "ly"))
 
 
 # ------------------------------------------------------------------ kernel
@@ -260,6 +296,13 @@ def lua_special(plugin, name, base, sv):
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
         INP_Default = {sv['FocusSize']!r}, INP_MinScale = 0.01, INP_MaxScale = 1.2, INP_MinAllowed = 0.005, INP_MaxAllowed = 3.0,
     }})"""
+    if name in ("LightPos", "AimPos", "LampPos"):
+        x, y = sv[name]
+        label, style = {"LightPos": ("Light Position", "Circle"), "AimPos": ("Beam Aims At", "NormalCross"), "LampPos": ("Lamp Position", "Circle")}[name]
+        return f"""    I.{name} = self:AddInput("{label}", "{name}", {{
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = {x!r}, INP_DefaultY = {y!r}, CHC_Style = "{style}", PC_GrabPriority = 3,
+    }})"""
     if name == "UseEnv":
         return """    I.UseEnv = self:AddInput("Use Environment Input", "UseEnv", {
         LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1,
@@ -298,9 +341,9 @@ def lua_special(plugin, name, base, sv):
     raise KeyError(name)
 
 
-SPECIAL = {"Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom",
+SPECIAL = {"Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom", "LightPos", "AimPos", "LampPos",
            "MotionFile", "MotionKind", "MotionAmount", "MotionOffset", "MotionLoop"}
-REPLACED = {"Bullur": {"posX", "posY", "size"}, "Zolaq": {"fx", "fy", "fs"}}
+REPLACED = {"Bullur": {"posX", "posY", "size"}, "Zolaq": {"fx", "fy", "fs", "lx", "ly"}, "Duman": {"lx", "ly", "aimX", "aimY"}}
 
 
 def lua_process_lines(plugin, ui):
@@ -328,7 +371,13 @@ def lua_process_lines(plugin, ui):
               "    p.ui_posX = (center.X - 0.5) * 2.0 * aspect + 2.0 * mo.x",
               "    p.ui_posY = (center.Y - 0.5) * 2.0 + 2.0 * mo.y",
               "    p.ui_size = I.Size:GetValue(req).Value * I.dist:GetValue(req).Value * aspect"]
+    elif plugin == "Duman":
+        L += ["    local lp, ap = I.LightPos:GetValue(req), I.AimPos:GetValue(req)",
+              "    p.ui_lx, p.ui_ly = (lp.X - 0.5) * 2.0, (lp.Y - 0.5) * 2.0",
+              "    p.ui_aimX, p.ui_aimY = (ap.X - 0.5) * 2.0, (ap.Y - 0.5) * 2.0"]
     else:
+        L += ["    local lp = I.LampPos:GetValue(req)",
+              "    p.ui_lx, p.ui_ly = (lp.X - 0.5) * 2.0, (lp.Y - 0.5) * 2.0"]
         L += ["    local fc = I.FocusCenter:GetValue(req)",
               "    p.ui_fx = (fc.X - 0.5) * 2.0",
               "    p.ui_fy = (fc.Y - 0.5) * 2.0",
@@ -344,7 +393,11 @@ def lua_presets(plugin, ui, presets):
         vals = []
         for c in ui:
             k = c["var"][3:]
-            if k in REPLACED[plugin] or c["kind"] == "DCTLUI_COLOR_PICKER" or k not in v:
+            if k in REPLACED[plugin] or k not in v:
+                continue
+            if c["kind"] == "DCTLUI_COLOR_PICKER":
+                if plugin == "Duman":               # its looks have colours of their own
+                    vals += [f"{k}_{ch} = {lua_num(float(x))}" for ch, x in zip("rgb", v[k])]
                 continue
             if k in ("quality", "space", "view", "mix", "bars"):
                 continue                        # presets leave the render and colour settings alone
@@ -357,12 +410,7 @@ def lua_presets(plugin, ui, presets):
 
 def build_fuse(plugin):
     spec = SPECS[plugin]
-    if plugin == "Bullur":
-        first = next(iter(build.PRESETS))
-        dctl = build.render(first)
-    else:
-        first = next(iter(build_zolaq.PRESETS))
-        dctl = build_zolaq.render(first, fuse=True)
+    first, dctl = next(iter(BUILDERS[plugin].PRESETS)), first_dctl(plugin)
     ui = parse_ui(dctl)
     by_var = {c["var"][3:]: c for c in ui}
     presets = presets_for(plugin)
@@ -414,7 +462,7 @@ def build_fuse(plugin):
     if plugin == "Bullur":
         create.append("""    I.Size:SetAttrs({ INPID_PreviewControl = "RectangleControl", RCP_Center = I.Center, RCP_Angle = I.roll, RCD_LockAspect = 1.0 })
     I.roll:SetAttrs({ INPID_PreviewControl = "AngleControl", ACP_Center = I.Center, ACP_Radius = I.Size, PC_GrabPriority = 1 })""")
-    else:
+    elif plugin == "Zolaq":
         create.append("""    I.FocusSize:SetAttrs({ INPID_PreviewControl = "RectangleControl", RCP_Center = I.FocusCenter, RCD_LockAspect = 1.0 })""")
 
     help_ = UX.HELP[plugin]
@@ -441,7 +489,8 @@ def build_fuse(plugin):
     surprise = "\n".join(f"        {k} = {e}," for k, e in UX.SURPRISE[plugin].items())
     reset = ('    I.Center:SetSource(Point(0.5, 0.5), time)\n    I.tiltX:SetSource(Number(0), time)\n'
              '    I.tiltY:SetSource(Number(0), time)\n    I.roll:SetSource(Number(0), time)') if plugin == "Bullur" else \
-            '    I.FocusCenter:SetSource(Point(0.5, 0.5), time)'
+            ('    I.FocusCenter:SetSource(Point(0.5, 0.5), time)\n    I.LampPos:SetSource(Point(0.8, 0.75), time)' if plugin == "Zolaq" else
+             '    I.LightPos:SetSource(Point(0.5, 0.5), time)\n    I.AimPos:SetSource(Point(0.5, 0.2), time)')
     ui_lua = f"""
 -- Controls that only matter for some settings hide themselves: (control, rule).
 -- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.

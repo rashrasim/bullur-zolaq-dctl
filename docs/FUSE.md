@@ -1,6 +1,6 @@
 # Fuse versiyaları: tam idarəetmə paneli
 
-BÜLLUR və ZOLAQ Fusion **Fuse** kimi də gəlir. Optik kod DCTL versiyası ilə eynidir, nəticə də piksel-piksel eynidir. Fərq idarəetmədədir.
+BÜLLUR, ZOLAQ və DUMAN Fusion **Fuse** kimi də gəlir. Optik kod DCTL versiyası ilə eynidir, nəticə də piksel-piksel eynidir. Fərq idarəetmədədir.
 
 | | DCTL | Fuse |
 |---|---|---|
@@ -9,7 +9,7 @@ BÜLLUR və ZOLAQ Fusion **Fuse** kimi də gəlir. Optik kod DCTL versiyası il�
 | Şüşəni / fokusu yerləşdirmək | Rəqəmlə | Viewer-də siçanla sürükləyərək |
 | Presetlər | Hər biri ayrıca fayl | Açılan siyahı və **Load Look** düyməsi |
 | Animasiya | Hazır animasiya rejimləri | Hazır rejimlər, istənilən parametrə keyframe, hərəkət faylı (CSV) |
-| İkinci giriş | Yoxdur | BÜLLUR: ətraf mühit klipi. ZOLAQ: dərinlik xəritəsi |
+| İkinci giriş | Yoxdur | BÜLLUR: ətraf mühit klipi. ZOLAQ və DUMAN: dərinlik xəritəsi |
 | Keyfiyyət | Əl ilə | **Auto**: viewer-də Standard, renderdə Final |
 
 ## Panel
@@ -19,14 +19,14 @@ BÜLLUR və ZOLAQ Fusion **Fuse** kimi də gəlir. Optik kod DCTL versiyası il�
 - **Düymələr:** qısa seçimlər açılan siyahı yox, yan-yana düymələrdir: Layout, Beyond Frame, View, Quality, Cylinder Position, Coating, Defocus Area.
 - **Kömək:** siçanı istənilən parametrin üzərinə gətirin, Resolve-un status sətrində Azərbaycanca izahı görünəcək.
 - **Surprise Me:** hər basışda təsadüfi, amma məntiqli bir görünüş qurur. Forma, material, massiv, naxış, örtük və işıq dəyişir. Bəyəndiyiniz görünüşü keyframe ilə saxlaya bilərsiniz.
-- **Reset Placement:** BÜLLUR-da şüşəni mərkəzə qaytarır və əyilməni sıfırlayır, ZOLAQ-da fokus sahəsini mərkəzə qaytarır.
+- **Reset Placement:** BÜLLUR-da şüşəni mərkəzə qaytarır və əyilməni sıfırlayır, ZOLAQ-da fokus sahəsini, DUMAN-da işığı mərkəzə qaytarır.
 
 Edit səhifəsindəki effektlərdə bütün idarəetmə elementləri görünür, ağıllı gizlətmə yalnız Fusion səhifəsində işləyir.
 
 ## Harada tapmaq olar
 
-- **Edit səhifəsi:** Effects → Fusion Effects → **BULLUR Glass** və ya **ZOLAQ Anamorphic**. Klipin üzərinə atın, Inspector-da tablar görünəcək.
-- **Fusion səhifəsi:** Shift+Space (Select Tool) → `BULLUR` və ya `ZOLAQ` yazın. Və ya: Add Tool → Fuses → BULLUR / ZOLAQ.
+- **Edit səhifəsi:** Effects → Fusion Effects → **BULLUR Glass**, **ZOLAQ Anamorphic** və ya **DUMAN Atmosphere**. Klipin üzərinə atın, Inspector-da tablar görünəcək.
+- **Fusion səhifəsi:** Shift+Space (Select Tool) → `BULLUR`, `ZOLAQ` və ya `DUMAN` yazın. Və ya: Add Tool → Fuses → BULLUR / ZOLAQ / DUMAN.
 
 Viewer-də vidjetləri görmək üçün aləti seçin. Edit səhifəsində isə viewer-in aşağı sol küncündəki menyudan **Fusion Overlay** seçin.
 
@@ -60,7 +60,17 @@ Tablar: **Glass** (forma, yerləşdirmə, massiv), **Optics** (material, kamera 
 - **Kvadrat (Focus Size):** kəskin sahənin ölçüsü.
 - **Depth girişi:** dərinlik xəritəsini (ağ yaxın, qara uzaq) ikinci girişə qoşun və **Defocus Area → Depth Map** seçin. "Depth From → Alpha of Main Input" seçilsə, əsas klipin alfa kanalından oxuyur.
 
+- **Dairə (Lamp Position):** Extra Lamp yandırılanda lampanı sürükləyin, kadrdan kənara da çıxara bilərsiniz.
+
 Tablar: **Lens**, **Focus**, **Flare**, **Output**.
+
+## DUMAN: viewer-də idarə
+
+- **Dairə (Light Position):** günəşi, lampanı və ya projektoru sürükləyin. Kadrdan kənarda da işləyir.
+- **Xaç (Beam Aims At):** şüanın baxdığı yer. Light Type → Beam seçiləndə görünür.
+- **Depth girişi:** dərinlik xəritəsini ikinci girişə qoşun və **Scene → Scene Depth → Map** seçin.
+
+Tablar: **Light**, **Air**, **Particles**, **Scene**, **Output**. Təfərrüat: [DUMAN.md](DUMAN.md).
 
 ## Presetlər
 
@@ -70,7 +80,7 @@ Ekran ölçüləri presetlərdə 16:9 kadra görə hesablanıb. Başqa nisbətd�
 
 ## Necə yoxlanılıb
 
-- **Kernel:** Fusion-un GPU interfeysini təqlid edən mühitdə CUDA ilə kompilyasiya olunub. Hər presetdə nəticə DCTL ilə bit-bit eynidir, Fusion-un aşağıdan yuxarı sətir sırası da nəzərə alınıb.
+- **Kernel:** Fusion-un GPU interfeysini təqlid edən mühitdə CUDA ilə kompilyasiya olunub. Hər plugindən seçilmiş 8–9 presetdə nəticə DCTL ilə eynidir (ən böyük fərq 1.4 × 10⁻⁶), Fusion-un aşağıdan yuxarı sətir sırası da nəzərə alınıb.
 - **Lua hissəsi:** Resolve-un öz LuaJIT-ində (`fuscript.exe`), Fusion API-sini təqlid edən stub-larla işlədilib. Panel qurulur, **Load Look** hər preset üçün GPU-ya DCTL ilə eyni ədədləri ötürür, ikinci giriş ölçüyə uyğunlaşdırılır.
 - **Edit şablonları:** oxunur və hər girişi Fuse-dakı mövcud bir idarəetmə elementinə qoşulur.
 

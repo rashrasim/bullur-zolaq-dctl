@@ -1,5 +1,5 @@
 @echo off
-rem Installs Bullur and Zolaq: DCTL files (Color page), Fuses (Fusion page)
+rem Installs Bullur, Zolaq and Duman: DCTL files (Color page), Fuses (Fusion page)
 rem and Edit page effect templates.
 rem Optional argument: a test folder; LUT and Fusion folders are made inside it.
 setlocal
@@ -16,7 +16,7 @@ if not exist "%LUT%\" (
   echo Is DaVinci Resolve installed?
   goto fail
 )
-for %%P in (Bullur Zolaq) do (
+for %%P in (Bullur Zolaq Duman) do (
   if not exist "%LUT%\%%P\" mkdir "%LUT%\%%P"
   copy /y "%~dp0%%P\*.dctl" "%LUT%\%%P\" >nul || goto copyfail
   echo Installed %%P DCTL
@@ -29,8 +29,8 @@ echo Installed Fuses and Edit page effects
 echo.
 echo Restart DaVinci Resolve. Then:
 echo   Color page  - Effects - ResolveFX Color - DCTL
-echo   Fusion page - Add Tool - Fuses - BULLUR / ZOLAQ
-echo   Edit page   - Effects - Fusion Effects - BULLUR Glass / ZOLAQ Anamorphic
+echo   Fusion page - Add Tool - Fuses - BULLUR / ZOLAQ / DUMAN
+echo   Edit page   - Effects - Fusion Effects - BULLUR Glass / ZOLAQ Anamorphic / DUMAN Atmosphere
 if "%~1"=="" if not defined NOPAUSE pause
 exit /b 0
 :copyfail

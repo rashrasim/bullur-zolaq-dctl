@@ -1,0 +1,338 @@
+{
+	Tools = ordered() {
+		DUMAN_Atmosphere = GroupOperator {
+			Inputs = ordered() {
+				MainInput1 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "Input",
+				},
+				Input1 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "Preset",
+					Page = "Light",
+				},
+				Input2 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "Load",
+					Page = "Light",
+				},
+				Input3 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "Surprise",
+					Page = "Light",
+				},
+				Input4 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "ResetPos",
+					Page = "Light",
+				},
+				Input5 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "type",
+					Page = "Light",
+				},
+				Input6 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "LightPos",
+					Page = "Light",
+				},
+				Input7 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "auto",
+					Page = "Light",
+				},
+				Input8 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "ldist",
+					Page = "Light",
+				},
+				Input9 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "int",
+					Page = "Light",
+				},
+				Input10 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "kelvin",
+					Page = "Light",
+				},
+				Input11 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "lightCRed",
+					Page = "Light",
+				},
+				Input12 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "lightCGreen",
+					Page = "Light",
+				},
+				Input13 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "lightCBlue",
+					Page = "Light",
+				},
+				Input14 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "AimPos",
+					Page = "Light",
+				},
+				Input15 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "aimD",
+					Page = "Light",
+				},
+				Input16 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "cone",
+					Page = "Light",
+				},
+				Input17 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "coneS",
+					Page = "Light",
+				},
+				Input18 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "gobo",
+					Page = "Light",
+				},
+				Input19 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "gScale",
+					Page = "Light",
+				},
+				Input20 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "gSoft",
+					Page = "Light",
+				},
+				Input21 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "gRot",
+					Page = "Light",
+				},
+				Input22 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "gMove",
+					Page = "Light",
+				},
+				Input23 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "shaft",
+					Page = "Light",
+				},
+				Input24 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "shLen",
+					Page = "Light",
+				},
+				Input25 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "shSoft",
+					Page = "Light",
+				},
+				Input26 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "thresh",
+					Page = "Light",
+				},
+				Input27 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "dens",
+					Page = "Air",
+				},
+				Input28 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "g",
+					Page = "Air",
+				},
+				Input29 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "ext",
+					Page = "Air",
+				},
+				Input30 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "amb",
+					Page = "Air",
+				},
+				Input31 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "ambM",
+					Page = "Air",
+				},
+				Input32 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "fogCRed",
+					Page = "Air",
+				},
+				Input33 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "fogCGreen",
+					Page = "Air",
+				},
+				Input34 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "fogCBlue",
+					Page = "Air",
+				},
+				Input35 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "rayl",
+					Page = "Air",
+				},
+				Input36 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "hgt",
+					Page = "Air",
+				},
+				Input37 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "nAmt",
+					Page = "Air",
+				},
+				Input38 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "nSize",
+					Page = "Air",
+				},
+				Input39 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "wind",
+					Page = "Air",
+				},
+				Input40 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "turb",
+					Page = "Air",
+				},
+				Input41 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "diff",
+					Page = "Air",
+				},
+				Input42 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "halo",
+					Page = "Air",
+				},
+				Input43 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "dust",
+					Page = "Particles",
+				},
+				Input44 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "dNum",
+					Page = "Particles",
+				},
+				Input45 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "dSize",
+					Page = "Particles",
+				},
+				Input46 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "dFocus",
+					Page = "Particles",
+				},
+				Input47 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "optic",
+					Page = "Particles",
+				},
+				Input48 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "optA",
+					Page = "Particles",
+				},
+				Input49 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "drop",
+					Page = "Particles",
+				},
+				Input50 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "depth",
+					Page = "Scene",
+				},
+				Input51 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "DepthFrom",
+					Page = "Scene",
+				},
+				Input52 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "dInv",
+					Page = "Scene",
+				},
+				Input53 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "near",
+					Page = "Scene",
+				},
+				Input54 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "far",
+					Page = "Scene",
+				},
+				Input55 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "mm",
+					Page = "Scene",
+				},
+				Input56 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "hor",
+					Page = "Scene",
+				},
+				Input57 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "camH",
+					Page = "Scene",
+				},
+				Input58 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "roll",
+					Page = "Output",
+				},
+				Input59 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "space",
+					Page = "Output",
+				},
+				Input60 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "quality",
+					Page = "Output",
+				},
+				Input61 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "mix",
+					Page = "Output",
+				},
+				Input62 = InstanceInput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "view",
+					Page = "Output",
+				},
+			},
+			Outputs = {
+				MainOutput1 = InstanceOutput {
+					SourceOp = "DumanAtmosphere1",
+					Source = "Output",
+				}
+			},
+			ViewInfo = GroupInfo { Pos = { 0, 0 } },
+			Tools = ordered() {
+				DumanAtmosphere1 = Fuse.DumanAtmosphere {
+					CtrlWShown = false,
+					NameSet = true,
+					ViewInfo = OperatorInfo { Pos = { 0, 0 } },
+					Version = 200
+				}
+			},
+		}
+	},
+	ActiveTool = "DUMAN_Atmosphere"
+}

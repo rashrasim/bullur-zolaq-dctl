@@ -28,20 +28,20 @@ def check(name, ok, info=""):
 
 
 def preset_texts(plugin):
-    if plugin == "Bullur":
-        return {n: build.render(n) for n in build.PRESETS}
-    return {n: build_zolaq.render(n) for n in build_zolaq.PRESETS}
+    b = BF.BUILDERS[plugin]
+    return {n: b.render(n) for n in b.PRESETS}
 
 
 def expected_params(plugin):
     """What the kernel must receive for each preset, from the DCTL builders."""
-    ui = BF.parse_ui(BF.build_zolaq.render(next(iter(build_zolaq.PRESETS)), fuse=True) if plugin == "Zolaq"
-                     else build.render(next(iter(build.PRESETS))))
+    ui = BF.parse_ui(BF.first_dctl(plugin))
     rows = []
     for name, v in BF.presets_for(plugin).items():
         vals = {}
         for c in ui:
             k = c["var"][3:]
+            if c["kind"] == "DCTLUI_COLOR_PICKER" and plugin == "Duman":
+                vals.update({f"{c['var']}_{ch}": float(x) for ch, x in zip("rgb", v[k])})
             if c["kind"] == "DCTLUI_COLOR_PICKER" or k == "quality":
                 continue
             vals[c["var"]] = float(v[k])
@@ -205,6 +205,8 @@ def run_gpu(plugin):
                 for k, d in zip("rgb", c["default"]):
                     vals[f"{c['var']}_{k}"] = d
         vals.update(ui_quality=1, imgW=w, imgH=h, frame=0, useEnv=0, depthChan=3)
+        if plugin == "Duman":
+            vals.setdefault("ui_dInv", 1)
         if plugin == "Zolaq":
             for k, d in (("ui_dFocus", 0.5), ("ui_dRange", 0.5), ("ui_dInv", 1)):
                 vals.setdefault(k, d)
@@ -216,7 +218,7 @@ def run_gpu(plugin):
 
     # second input: Bullur sees it beyond the frame, Zolaq reads it as depth
     white = H.make(b"white", w, h)
-    n = list(texts)[6 if plugin == "Bullur" else 10]
+    n = list(texts)[{"Bullur": 6, "Zolaq": 10, "Duman": 19}[plugin]]
     ui = BF.parse_ui(texts[n])
     vals = {c["var"]: c["default"] for c in ui if c["kind"] != "DCTLUI_COLOR_PICKER"}
     for c in ui:
@@ -231,6 +233,12 @@ def run_gpu(plugin):
         on = fuse_render(plugin, decl, mod, vals, img, white, w, h)
         d = H.compare(on, off, w, h)
         check("Bullur environment input reaches the glass", d["mean"] > 1e-3 and d["changed"] == 0, f"mean change {d['mean']:.4f}")
+    elif plugin == "Duman":
+        vals.update(ui_shaft=0, ui_view=3, useEnv=1)
+        near = fuse_render(plugin, decl, mod, vals, img, white, w, h)
+        far = fuse_render(plugin, decl, mod, {**vals, "ui_dInv": 0}, img, white, w, h)
+        a, b = H.pixel(near, w, 640, 200)[0], H.pixel(far, w, 640, 200)[0]
+        check("Duman depth input: near is clear, far is hazy", a < 0.35 * b, f"{a:.3f} vs {b:.3f}")
     else:
         for k in ("barX", "barY", "bar4", "cyl", "mumps", "breath", "astig", "edge", "cat", "ring", "boost", "caL", "caA",
                   "streak", "ghost", "glow", "veil", "vig"):

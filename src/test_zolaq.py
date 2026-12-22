@@ -13,7 +13,8 @@ ROOT = build.ROOT
 W, HH = 1920, 1080
 fails = []
 OFF = dict(ui_barX=0, ui_barY=0, ui_bar4=0, ui_cyl=0, ui_mumps=0, ui_breath=0, ui_defocus=0, ui_mode=0, ui_astig=0, ui_edge=0, ui_cat=0,
-           ui_ring=0, ui_boost=0, ui_caL=0, ui_caA=0, ui_streak=0, ui_ghost=0, ui_glow=0, ui_veil=0, ui_vig=0, ui_bars=0)
+           ui_ring=0, ui_boost=0, ui_caL=0, ui_caA=0, ui_streak=0, ui_ghost=0, ui_glow=0, ui_veil=0, ui_vig=0, ui_bars=0,
+           ui_curv=0, ui_onion=0, ui_fringe=0, ui_sLines=1, ui_sCore=0, ui_sRain=0, ui_cghost=0, ui_lamp=0)
 
 
 def check(name, ok, info=""):
@@ -133,6 +134,44 @@ def flare(t):
     check("blur and glow conserve energy", H.compare(fl, white, W, HH)["max"] < 2e-3)
 
 
+def extras(t):
+    """Streak lines, rainbow, cylinder ghosts, extra lamp, bokeh colour and field curvature."""
+    R = lambda src, **ov: H.render(t, src, W, HH, **{**OFF, "ui_space": 2, "ui_thresh": .5, **ov})[0]
+    one = dots([(700, 400)], r=6)
+    F = dict(ui_view=2, ui_quality=3)
+    s = R(dots([(700, 400)], r=1), ui_streak=3.0, ui_sLines=5, ui_sGap=12.0, **F)
+    col = [H.pixel(s, W, 800, y)[2] for y in range(340, 461)]
+    peaks = [y + 340 for y in range(1, 120) if col[y] > col[y - 1] and col[y] >= col[y + 1] and col[y] > 1e-5]
+    check("five streak lines, brightest through the lamp", len(peaks) == 5 and max(range(121), key=lambda i: col[i]) + 340 == 400, str(peaks))
+    r = R(one, ui_streak=1.0, ui_sRain=1.0, ui_coat=2, **F)
+    row = [grab(r, 700, 1900, 400, 401)][0][0]
+    ratio = [row[i * 4 + 2] / max(row[i * 4], 1e-9) for i in (30, 1000)]
+    check("rainbow streak ends blue", ratio[1] > 2 * ratio[0], f"blue/red {ratio[0]:.2f} near, {ratio[1]:.2f} far")
+    g = R(one, ui_cghost=3.0, **F)
+    cx, cy, wx, wy, _ = moments(g, 1150, 1240, 300, 500)
+    check("cylinder ghost stays on the lamp's row", abs(cx - (960 + 260 / 1.1)) < 8 and abs(cy - 400) < 3 and wy > 2.5 * wx, f"at ({cx:.0f}, {cy:.0f}), {wy / wx:.2f} times taller")
+    black = dots([])
+    lamp = dict(ui_lamp=1.0, ui_lx=1.2, ui_ly=.5, ui_streak=1.0, ui_ghost=1.0, ui_cghost=1.0)
+    a = R(black, **lamp, **F)
+    row = H.pixel(a, W, 1800, 270), H.pixel(a, W, 1800, 330)
+    check("lamp outside the frame still streaks across it", row[0][2] > 5 * row[1][2] and row[0][2] > .02, f"{row[0][2]:.3f} / {row[1][2]:.3f}")
+    b = R(black, **{**lamp, "ui_lx": 0.0, "ui_ly": 0.0, "ui_ghost": 0, "ui_cghost": 0}, **F)
+    check("lamp flare is symmetric", abs(H.pixel(b, W, 700, 540)[2] / H.pixel(b, W, 1219, 540)[2] - 1) < 1e-3)
+    q = H.compare(R(black, **lamp, ui_view=2, ui_quality=0), a, W, HH)["max"]
+    check("lamp flare has no sampling noise", q < 1e-6, f"draft against final {q:.1e}")
+    white = H.make(b"white", W, HH)
+    f = R(white, ui_defocus=.8, ui_fringe=1.0, ui_onion=1.0, ui_curv=1.0, ui_ring=.5, ui_caA=1.0)
+    check("bokeh colour, texture and curvature keep white white", H.compare(f, white, W, HH)["max"] < 2e-3)
+    mid = dots([(960, 540)], r=3, value=4.0)
+    fr = R(mid, ui_defocus=.8, ui_fringe=1.0, ui_quality=3)
+    c0, c1 = H.pixel(fr, W, 960, 540), H.pixel(fr, W, 960, 540 - 47)
+    check("background bokeh has a green rim", c1[1] / max(c1[0], 1e-9) > 1.25 * c0[1] / max(c0[0], 1e-9), f"green/red centre {c0[1] / max(c0[0], 1e-9):.2f}, rim {c1[1] / max(c1[0], 1e-9):.2f}")
+    two = dots([(960, 540), (1800, 540)])
+    cu = R(two, ui_curv=1.0, ui_fill=0, ui_quality=3)
+    m0, m1 = moments(cu, 900, 1020, 480, 600), moments(cu, 1700, 1900, 440, 640)
+    check("field curvature blurs the edge, not the centre", m1[3] > 5 * m0[3], f"{m0[3]:.1f} -> {m1[3]:.1f}px")
+
+
 def stress(texts):
     w, h = 480, 270
     small = H.make(b"scene", w, h)
@@ -186,8 +225,9 @@ def presets(texts):
         tiles.append(H.to8(r, W, HH, 3))
         H.save_png(out / f"{name}.png", H.to8(r, W, HH), W, HH)
     tw, th = W // 3, HH // 3
-    sheet = b"".join(tiles[a * 3 + b][y * tw * 3:(y + 1) * tw * 3] for a in range(4) for y in range(th) for b in range(3))
-    H.save_png(out / "zolaq_sheet.png", sheet, tw * 3, th * 4)
+    rows = (len(tiles) + 2) // 3
+    sheet = b"".join((tiles[a * 3 + b] if a * 3 + b < len(tiles) else bytes(tw * th * 3))[y * tw * 3:(y + 1) * tw * 3] for a in range(rows) for y in range(th) for b in range(3))
+    H.save_png(out / "zolaq_sheet.png", sheet, tw * 3, th * rows)
 
 
 def timing(texts):
@@ -202,7 +242,7 @@ if __name__ == "__main__":
     part = sys.argv[1] if len(sys.argv) > 1 else "all"
     texts = {n: (ROOT / "Zolaq" / f"{n}.dctl").read_text() for n in build.PRESETS}
     base = texts["Zolaq 00 Anamorphic 2x"]
-    jobs = dict(lens=lambda: lens(base), flare=lambda: flare(base), stress=lambda: stress(texts), presets=lambda: presets(texts), timing=lambda: timing(texts))
+    jobs = dict(lens=lambda: lens(base), flare=lambda: flare(base), extras=lambda: extras(base), stress=lambda: stress(texts), presets=lambda: presets(texts), timing=lambda: timing(texts))
     for k, f in jobs.items():
         if part in ("all", k):
             f()

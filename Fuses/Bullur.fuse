@@ -1,5 +1,5 @@
 --[[
-  BULLUR Glass v3.0
+  BULLUR Glass v4.0
   Ray traced optical glass in front of the lens.
   GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
   The optical model is the same code as the DCTL version of this plugin.
@@ -1804,7 +1804,7 @@ function ResetPlacement(time)
 end
 
 function Create()
-    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#7fd3ff\"><b>B&Uuml;LLUR</b></font><br><font color=\"#9aa4ad\">optical glass &middot; v3.0</font></center>", "PresetLabel", {
+    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#7fd3ff\"><b>B&Uuml;LLUR</b></font><br><font color=\"#9aa4ad\">optical glass &middot; v4.0</font></center>", "PresetLabel", {
         LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
     })
     I.Preset = self:AddInput("Look", "Preset", { INPS_StatusText = "Hazır görünüş. Seçib Load Look düyməsini basın.",
