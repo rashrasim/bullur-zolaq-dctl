@@ -1,5 +1,7 @@
 # Fuse versiyaları: tam idarəetmə paneli
 
+> **DUMAN 3** ayrıca plugindir və yalnız Fuse kimi var: [DUMAN.md](DUMAN.md). Bu səhifədə "DUMAN" əvvəlki versiyadır ([DUMAN_DCTL.md](DUMAN_DCTL.md)).
+
 BÜLLUR, ZOLAQ, DUMAN, SINMA və TİKİŞ Fusion **Fuse** kimi də gəlir. İkisinin təlimatı ayrıcadır: [SINMA.md](SINMA.md) keçiddir, [TIKIS.md](TIKIS.md) isə iki şəkli birləşdirir. Optik kod DCTL versiyası ilə eynidir, nəticə də piksel-piksel eynidir. Fərq idarəetmədədir.
 
 | | DCTL | Fuse |
@@ -25,8 +27,8 @@ Edit səhifəsindəki effektlərdə bütün idarəetmə elementləri görünür,
 
 ## Harada tapmaq olar
 
-- **Edit səhifəsi:** Effects → Fusion Effects → **BULLUR Glass**, **ZOLAQ Anamorphic** və ya **DUMAN Atmosphere**. Klipin üzərinə atın, Inspector-da tablar görünəcək.
-- **Fusion səhifəsi:** Shift+Space (Select Tool) → `BULLUR`, `ZOLAQ`, `DUMAN`, `SINMA` və ya `TIKIS` yazın. Və ya: Add Tool → Fuses.
+- **Edit səhifəsi:** Effects → Fusion Effects → **BULLUR Glass**, **ZOLAQ Anamorphic**, **DUMAN 3**, **DUMAN 3 AI Depth** və ya **DUMAN Atmosphere**. Klipin üzərinə atın, Inspector-da tablar görünəcək.
+- **Fusion səhifəsi:** Shift+Space (Select Tool) → `BULLUR`, `ZOLAQ`, `DUMAN 3`, `DUMAN`, `SINMA` və ya `TIKIS` yazın. Və ya: Add Tool → Fuses.
 - **TİKİŞ** yalnız Fusion və Color səhifəsindədir, çünki Edit effekti ikinci şəkli qəbul etmir.
 
 Viewer-də vidjetləri görmək üçün aləti seçin. Edit səhifəsində isə viewer-in aşağı sol küncündəki menyudan **Fusion Overlay** seçin.
@@ -65,13 +67,13 @@ Tablar: **Glass** (forma, yerləşdirmə, massiv), **Optics** (material, kamera 
 
 Tablar: **Lens**, **Focus**, **Flare**, **Output**.
 
-## DUMAN: viewer-də idarə
+## DUMAN 2: viewer-də idarə
 
 - **Dairə (Light Position):** günəşi, lampanı və ya projektoru sürükləyin. Kadrdan kənarda da işləyir.
 - **Xaç (Beam Aims At):** şüanın baxdığı yer. Light Type → Beam seçiləndə görünür.
 - **Depth girişi:** dərinlik xəritəsini ikinci girişə qoşun və **Scene → Scene Depth → Map** seçin.
 
-Tablar: **Light**, **Air**, **Particles**, **Scene**, **Output**. Təfərrüat: [DUMAN.md](DUMAN.md).
+Tablar: **Light**, **Air**, **Particles**, **Scene**, **Output**. Təfərrüat: [DUMAN_DCTL.md](DUMAN_DCTL.md).
 
 ## TİKİŞ: viewer-də idarə
 

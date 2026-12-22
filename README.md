@@ -5,19 +5,32 @@ DaVinci Resolve Studio üçün beş orijinal plugin. Hər biri iki formada gəli
 - **DCTL:** Color səhifəsi üçün. SINMA-da isə Edit səhifəsində keçid.
 - **Fuse:** Fusion və Edit səhifələri üçün. Tablı panel, viewer-də siçanla sürükləmə, bir düymə ilə yüklənən presetlər və ikinci giriş var. Təfərrüat: [docs/FUSE.md](docs/FUSE.md).
 
-Hər iki forma eyni GPU kodunu işlədir və eyni nəticəni verir. Əlavə proqram lazım deyil.
+Hər iki forma eyni GPU kodunu işlədir və eyni nəticəni verir. DUMAN 3 istisnadır: o, yalnız Fuse-dur, çünki bir neçə GPU mərhələsi istəyir. Əlavə proqram lazım deyil.
 
 | Plugin | Nə edir | Təlimat |
 |---|---|---|
 | **BÜLLUR** | Kameranın qarşısındakı şüşəni raytracing ilə simulyasiya edir: lens filtri və ya 3D obyekt kimi prizma, kaleydoskop, yivli şüşə, brilyant, yağış damlası, çat. 41 preset | [docs/BULLUR.md](docs/BULLUR.md) |
 | **ZOLAQ** | Anamorfik lensi simulyasiya edir: oval bokeh, streak, ghost, barrel, mumps, breathing, kadrdan kənar lampa. Yeni: patentdən hesablanmış lens. 21 preset | [docs/ZOLAQ.md](docs/ZOLAQ.md) |
-| **DUMAN** | Atmosferik işıq: çən, tüstü, günəş şüaları, projektor, toz, buz halqası, göy qurşağı. Yeni: real damcılar və metrlə görünüş məsafəsi. 25 preset | [docs/DUMAN.md](docs/DUMAN.md) |
+| **DUMAN 3** | Yeni, sıfırdan qurulub. Dərinliyə görə həcmli hava, tüstü, şüalar və kölgə salan lampa. Qabaqdakı adam təmiz qalır. 13 görünüş, Edit və Fusion | [docs/DUMAN.md](docs/DUMAN.md) |
+| **DUMAN 2** | Color səhifəsi üçün atmosferik işıq: çən, günəş şüaları, projektor, buz halqası, göy qurşağı. 25 preset | [docs/DUMAN_DCTL.md](docs/DUMAN_DCTL.md) |
 | **SINMA** | Prizma keçidləri: bir tərəfi kəskin qalan çəkilmə, kadrdan keçən şüşə, rəng-rəng kəsim. 12 preset | [docs/SINMA.md](docs/SINMA.md) |
 | **TİKİŞ** | Görünməyən birləşmə: kadra əlavə olunan obyektin kənarını, işığını, havasını və qrenini səhnəyə uyğunlaşdırır. 12 preset | [docs/TIKIS.md](docs/TIKIS.md) |
 
 **Araşdırma məqaləsi:** [Şüşə, silindr, duman, prizma və tikiş: beş kino effektinin fizikası](docs/ARASDIRMA.md). Düsturlar, hesablama sistemi, ölçmələr, mənbələr və kodu davam etdirmək üçün yol.
 
 ## Yeniliklər (dekabr 2026)
+
+### DUMAN 3: sıfırdan
+
+Əvvəlki DUMAN kadrın üstünə çəkilmiş pərdə kimi görünürdü. Yenisi kadrı kiçik 3D səhnəyə çevirir:
+
+- **Duman məsafəyə görədir.** Qabaqdakı adam təmiz qalır, arxa plan havada itir.
+- **Rəng kadrdan gəlir.** Hava səhnənin öz işığını götürür, lampalar dumanda məsafəsinə görə parıldayır.
+- **Tüstü 3D-dir.** Burulur, axır, linzaya yaxın olanda fokusdan çıxır.
+- **İşığı insan kəsir.** Şüalar və əlavə lampa dumanda kölgə verir.
+- **Dərinlik üç yolla:** adamı bir xaçla göstərmək, Resolve Studio-nun AI Depth Map-i (hazır effekt) və ya öz xəritəniz.
+
+4K-da Standard keyfiyyət RTX 3050-də bir kadra 49–56 ms çəkir (Resolve-dan kənarda, AI dərinliyin vaxtı daxil deyil).
 
 ### TİKİŞ: görünməyən birləşmə
 
@@ -44,7 +57,7 @@ Kəsimin üstündən şüşə keçir. Üç rejim var:
 
 Həm keçid kimi, həm də kəsimin üstündəki Adjustment Clip-də işləmək üçün qurulub.
 
-### DUMAN: atmosferik işıq
+### DUMAN 2: atmosferik işıq (Color səhifəsi)
 
 Kadrın qarşısına həcmli hava qoyur və işığın bu havada necə yayıldığını hesablayır. 20 preset var:
 
@@ -55,7 +68,7 @@ Kadrın qarşısına həcmli hava qoyur və işığın bu havada necə yayıldı
 
 Bir preset də dərinliyi alfa kanalından oxuyur.
 
-Plugin insanı özü tanımır, ona görə duman onun üstünə də düşür. Bunun qarşısını almaq üçün dərinlik xəritəsini ikinci girişə qoşun.
+Bu versiya insanı özü tanımır, ona görə duman onun üstünə də düşür. Bunu DUMAN 3 həll edir.
 
 ### ZOLAQ: daha dəqiq anamorfik model
 
@@ -101,9 +114,11 @@ Quraşdırma faylı üç yerə köçürür: `Support\LUT` (DCTL), `Support\Fusio
 
 ## İstifadə
 
-**Edit və Fusion səhifəsi:** Effects → Fusion Effects → **BULLUR Glass**, **ZOLAQ Anamorphic** və ya **DUMAN Atmosphere**. Fusion səhifəsində isə Add Tool → Fuses. Bax: [docs/FUSE.md](docs/FUSE.md).
+**Edit və Fusion səhifəsi:** Effects → Fusion Effects → **BULLUR Glass**, **ZOLAQ Anamorphic**, **DUMAN 3**, **DUMAN 3 AI Depth** və ya əvvəlki **DUMAN Atmosphere**. Fusion səhifəsində isə Add Tool → Fuses. Bax: [docs/FUSE.md](docs/FUSE.md).
 
 **SINMA keçidi:** Edit səhifəsində Effects → Video Transitions → Fusion Transitions → **SINMA Prism**. Bax: [docs/SINMA.md](docs/SINMA.md).
+
+**DUMAN 3:** klipə atın, **Depth** səhifəsində **Subject** xaçını adamın başına qoyun, **Output**-da rəng fəzasını seçin. AI variantından əvvəl layihəni yadda saxlayın. Bax: [docs/DUMAN.md](docs/DUMAN.md).
 
 **TİKİŞ:** Fusion səhifəsində Shift+Space → **TIKIS Join**. Əsas girişə fonu, ikinci girişə kəsilmiş obyekti qoşun. Bax: [docs/TIKIS.md](docs/TIKIS.md).
 
@@ -116,13 +131,13 @@ Quraşdırma faylı üç yerə köçürür: `Support\LUT` (DCTL), `Support\Fusio
 
 ## Tələblər
 
-- DaVinci Resolve **Studio** (DCTL effekti pulsuz versiyada yoxdur).
+- DaVinci Resolve **Studio** (DCTL effekti və AI Depth Map pulsuz versiyada yoxdur).
 - NVIDIA CUDA ilə RTX 3050-də yoxlanılıb. AMD, Intel və Mac-da sınaqdan keçməyib.
-- SINMA, DUMAN, TİKİŞ və ZOLAQ-ın yeni hissələri Resolve-dan kənar testlərdən keçib, Resolve-un içində hələ yoxlanmayıb.
+- DUMAN 3, SINMA, DUMAN 2, TİKİŞ və ZOLAQ-ın yeni hissələri Resolve-dan kənar testlərdən keçib, Resolve-un içində hələ yoxlanmayıb.
 
 ## Tərtibatçılar üçün
 
-`src/*.template.dctl` optik modeldir. `src/build.py`, `src/build_zolaq.py`, `src/build_duman.py`, `src/build_sinma.py` və `src/build_tikis.py` DCTL presetlərini, `src/build_fuse.py` isə Fuse-ları və Edit şablonlarını yaradır. Testlər Python 3 və quraşdırılmış Resolve tələb edir:
+`src/*.template.dctl` optik modeldir. `src/build.py`, `src/build_zolaq.py`, `src/build_duman.py`, `src/build_sinma.py` və `src/build_tikis.py` DCTL presetlərini, `src/build_fuse.py` isə Fuse-ları və Edit şablonlarını yaradır. DUMAN 3 ayrıca `src/duman3` qovluğundadır. Testlər Python 3 və quraşdırılmış Resolve tələb edir:
 
 ```
 python src/build.py
@@ -131,6 +146,7 @@ python src/build_duman.py
 python src/build_sinma.py
 python src/build_tikis.py
 python src/build_fuse.py
+python src/duman3/build.py
 python src/test_bullur.py optics
 python src/test_zolaq.py lens
 python src/test_duman.py physics
@@ -138,8 +154,9 @@ python src/test_sinma.py ends neutral motion
 python src/test_tikis.py join
 python src/test_fuse.py gpu Bullur
 python src/test_fuse.py lua Zolaq
+python src/duman3/test_duman3.py
 ```
 
 ## Silmək
 
-LUT qovluğundakı `Bullur`, `Zolaq`, `Duman`, `Sinma` və `Tikis` qovluqlarını, `Fusion\Fuses` içindəki `Bullur.fuse`, `Zolaq.fuse`, `Duman.fuse`, `Sinma.fuse` və `Tikis.fuse` fayllarını və `Fusion\Templates\Edit\Effects` içindəki `BULLUR Glass.setting`, `ZOLAQ Anamorphic.setting`, `DUMAN Atmosphere.setting` və `SINMA Prism.setting` fayllarını silin. `Fusion\Templates\Edit\Transitions` içindəki `SINMA Prism.setting` faylını da silin.
+LUT qovluğundakı `Bullur`, `Zolaq`, `Duman`, `Sinma` və `Tikis` qovluqlarını, `Fusion\Fuses` içindəki `Bullur.fuse`, `Zolaq.fuse`, `Duman.fuse`, `Duman3.fuse`, `Sinma.fuse` və `Tikis.fuse` fayllarını və `Fusion\Templates\Edit\Effects` içindəki `BULLUR Glass.setting`, `ZOLAQ Anamorphic.setting`, `DUMAN Atmosphere.setting`, `DUMAN 3.setting`, `DUMAN 3 AI Depth.setting` və `SINMA Prism.setting` fayllarını silin. `Fusion\Templates\Edit\Transitions` içindəki `SINMA Prism.setting` faylını da silin.

@@ -1,92 +1,86 @@
-# DUMAN: atmosferik işıq
+# DUMAN 3: həcmli hava, işıq və tüstü
 
-Çəkilmiş kadrın qarşısına real həcmli hava qoyur: çən, tüstü, günəş şüaları, proyektor işığı, toz, buz halqası və göy qurşağı. İşıq kameradan çıxan hər şüa boyunca addım-addım toplanır, ona görə şüalar perspektivdə düzgün açılır.
+Kadrın içinə həcmli hava qoyur. Duman insanın **arxasından** başlayır, məsafə ilə qalınlaşır, rəngini kadrın öz işığından götürür. Kadrdakı lampalar dumanda parıldayır, qabaqdakı adam isə işığı kəsir və dumanda kölgə salır.
 
-![Gündüz presetləri](images/duman.png)
+![DUMAN 3 görünüşləri](images/duman3.jpg)
 
-Sol yuxarıda orijinal test kadrı, sonra soldan sağa 00-dan 19-a qədər presetlər. Gecə kadrında bir neçəsi:
+Hər sıranın solunda orijinal test səhnəsi, sonra görünüşlər. Səhnələr kompüterdə qurulub, real çəkiliş deyil.
 
-![Gecə presetləri](images/duman_night.png)
-
-## Real Droplets: real damcılar
-
-![Real Droplets presetləri](images/duman2.jpg)
-
-Sol yuxarıda orijinal kadr, sonra 20-dən 24-ə qədər presetlər.
-
-**Air Model → Real Droplets** seçiləndə havanın sıxlığını yox, iki aydın kəmiyyəti verirsiniz:
-
-- **Visibility m:** nə qədər uzağı görmək olar. 60 m qalın duman, 200 m duman, 1000 m və yuxarı yüngül çən.
-- **Particle Size um:** damcının ölçüsü. 0.4 tüstü (rəngli, mavi çalarlı), 1.2 hazer, 10 duman (neytral, işığın ətrafında sıx parıltı).
-- **Multiple Scatter:** işığın dumanda dəfələrlə səpələnməsi. 1 fiziki qiymətdir, 0 söndürür.
-
-İşığın bucaq üzrə səpələnməsi su damcısının dəqiq hesabına (Mie) uyğunlaşdırılıb. Köhnə 20 preset **Original**-da qalıb və dəyişməyib.
+DUMAN 3 sıfırdan yazılıb. İşıqlı dumanın necə görünməli olduğunu öyrənmək üçün Greyscale Labs-ın [Nano X](https://greyscalelabs.com/nano) plugininin açıq səhifəsini və təlimatını oxuduq. Kod, görünüşlər və ad bizimdir.
 
 ## Tez başlanğıc
 
-1. **Edit:** Effects → Fusion Effects → **DUMAN Atmosphere** effektini klipə atın.
-2. **Look** siyahısından preset seçib **Load Look** basın.
-3. **Input Gamma**-nı klipə uyğun qoyun.
-4. İşığın dairəsini viewer-də sürükləyin. Kadrdan kənara da çıxara bilərsiniz.
-5. **Haze Density** ilə havanı, **Light Intensity** ilə şüanı tənzimləyin.
+Fuse Resolve-un **Edit** və **Fusion** səhifələrində işləyir.
 
-Color səhifəsində eyni presetlər DCTL siyahısının `Duman` qovluğundadır.
+1. **Edit:** Effects → Fusion Effects → **DUMAN 3** effektini klipə atın. **Fusion:** Shift+Space → `DUMAN 3`.
+2. **Look** siyahısından görünüş seçib **Load Look** basın.
+3. **Output → Colour Space** klipin rəng fəzası ilə eyni olmalıdır. Səhv seçilsə, qalan hər şey səhv görünəcək.
+4. Dərinliyi verin. Bu, ən vacib addımdır, aşağıda izah olunub.
+   Edit səhifəsində xaçları görmək üçün viewer-in aşağı sol küncündəki menyudan **Fusion Overlay** seçin.
+5. **Haze → Density** ilə havanı artırın, **Clear Distance** ilə qabaqdakı adamı təmiz saxlayın.
 
-## Presetlər
+## Dərinlik: üç yol
 
-| Preset | Nə üçün |
-|---|---|
-| 00 Morning Haze | Yumşaq səhər çəni, başlanğıc nöqtəsi |
-| 01 Tall Windows | Hündür pəncərələrdən düşən işıq, toz |
-| 02 Forest Rays | Yarpaqların arasından şüalar |
-| 03 Broken Clouds | Buludlardan enən geniş şüalar |
-| 04 Noir Blinds | Jalüz və siqaret tüstüsü |
-| 05 Street Lamp Fog | Dumanda sarı küçə lampası |
-| 06 Stage Beam | Səhnə projektoru |
-| 07 Film Projector | Kinozal proyektoru, titrəyən şüalar |
-| 08 Ground Mist | Yerə yaxın sürünən duman |
-| 09 Golden Dust | Qızılı saat, uçan toz |
-| 10 Moonlight | Mavi ay işığı |
-| 11 Thick Fog | Qalın duman |
-| 12 Neon Haze | Kadrdakı lampaların dumanda parıltısı |
-| 13 Deep Water | Su altında işıq |
-| 14 Ice Halo | Günəşin ətrafında 22° buz halqası |
-| 15 Rainbow Mist | İkiqat göy qurşağı |
-| 16 Lamp Corona | Rəngli damla tacı |
-| 17 Turning Fan | Fırlanan ventilyatorun arxasında işıq |
-| 18 Old Barn | Köhnə damın deşiklərindən şüalar |
-| 19 Depth From Alpha | Dərinliyi alfa kanalından oxuyur |
-| 20 Real Hazer Windows | Hazer işləyən otaq, pəncərədən işıq |
-| 21 Real Street Fog | Dumanda küçə lampası, 60 m görünüş |
-| 22 Real Smoke Beam | Tüstüdə projektor |
-| 23 Real Morning Mist | Səhər çəni, 260 m görünüş |
-| 24 Real Backlight Haze | Arxadan işıq, yarpaqların arasından |
-
-## Vacib parametrlər
-
-- **Light Type:** Sun şüaları paralel, Lamp nöqtə işığı, Beam konus verir. Beam üçün **Beam Aims At** xaçını hədəfə qoyun.
-- **Light Passes Through:** işığı nə kəsir. **Opening Size** ölçünü, **Opening Motion** yarpaqların yellənməsini və ya fanın sürətini verir.
-- **Picture Shafts:** kadrın öz parlaq yerlərindən çıxan şüalar. Ağac və insan onları kəsir.
-- **Follow Brightest Area:** işıq kadrın ən parlaq yerini özü izləyir. Kadrda bir neçə bərabər işıq varsa, söndürüb dairəni əl ilə qoyun.
-- **Scene Depth:** ən yaxşı nəticə dərinlik xəritəsi ilədir. Studio-nun **Depth Map** effektinin çıxışını ikinci girişə qoşun və **Map** seçin. Xəritə yoxdursa, qapalı məkanda **Flat**, açıq havada **Estimate** və ya **Ground** işlədin.
-- **Forward Scatter:** böyük dəyər işığı günəşin ətrafında toplayır.
-- **Camera Lens mm:** göy qurşağı və halqalar real bucaqlardadır, ona görə lensi düzgün yazın.
-- **Highlight Rolloff:** log görüntüdə azaldın.
-
-## Sürət (RTX 3050, 1920x1080, bir kadr)
-
-| Draft | Standard | Final Render |
+| Yol | Nə vaxt | Necə |
 |---|---|---|
-| 50-70 ms | 85-150 ms | 0.32-0.41 s |
+| **Adamı əl ilə göstərmək** | Tez nəticə, bir adam qabaqda | **DUMAN 3** effekti, **Depth** səhifəsi: **Subject** xaçını adamın başına qoyun, **Head Size** ilə başın hündürlüyünü verin. Tracker qoşmaq olar. Qabaqda heç kim yoxdursa, Head Size = 0 |
+| **AI dərinlik** | Çox adam, otaq, mürəkkəb kadr | **DUMAN 3 AI Depth** effekti. İçində Resolve Studio-nun Depth Map node-u var |
+| **Öz xəritəniz** | Fusion səhifəsində | İstənilən dərinlik xəritəsini **Depth** girişinə qoşun və ya alfa kanalında verin |
 
-Resolve-dan kənarda ölçülüb.
+**AI variantından əvvəl layihəni yadda saxlayın.** Depth Map yavaşdır və 8 GB kartda böyük kadrda Resolve-u bağlaya bilər.
 
-## Məhdudiyyətlər
+Nəyin nə qədər uzaqda sayıldığını görmək üçün **Output → View → Depth** seçin: ağ yaxın, qara uzaqdır.
 
-- Dərinlik xəritəsi olmadan duman insanın qarşısına da düşür: plugin obyekti tanımır.
-- Şüalar səhnədəki əşyaların üzərinə işıq salmır, yalnız havanı işıqlandırır.
-- Kadrdan kənardakı parlaq yer Picture Shafts yaratmır. Bunun üçün **Light Passes Through** işlədin.
-- Fuse Resolve-un içində hələ sınaqdan keçməyib, yalnız ondan kənar testlərdən keçib.
-- Yalnız NVIDIA CUDA ilə yoxlanılıb.
+## Görünüşlər
 
-Fizikası, düsturlar və ölçmələr: [ARASDIRMA.md](ARASDIRMA.md).
+| Görünüş | Nə üçün |
+|---|---|
+| Clean Depth | Hamar, yüngül hava. Başlanğıc nöqtəsi |
+| Room Haze | Otaqda hazer |
+| Night Street | Gecə küçə, lampaların ətrafında parıltı |
+| Morning Forest | Səhər meşəsi, ağacların arasından şüalar |
+| Window Shafts | Pəncərədən düşən şüalar və toz |
+| Stage Beam | Səhnə projektoru |
+| Backlight | Arxadan lampa, insanın kölgəsi dumanda |
+| Smoke Machine | Tüstü maşını |
+| Cigarette | Nazik, burulan siqaret tüstüsü |
+| Ground Fog | Yerə yatan duman |
+| Thick Fog | Qalın duman |
+| Golden Dust | Qızılı işıq, uçan toz |
+| Barely There | Güclə görünən hava |
+
+Görünüş yükləyəndə **Depth** və **Output** ayarlarınız dəyişmir.
+
+## Səhifələr
+
+- **Haze:** sıxlıq, haradan başladığı, havanın növü (mist, haze, smoke, dust) və rəngi. **Colour → From Scene** ən təbii nəticəni verir. **Fog on the Ground** dumanı yerə yatırır, bunun üçün **Horizon**-u kadrın üfüqünə qoyun.
+- **Lights:** kadrdakı lampaların dumandakı parıltısı. **View → Light Sources** hansı işıqların tapıldığını göstərir. Ağ köynək lampa sayılırsa, **Ignore Near Lights** artırın.
+- **Smoke:** tüstünün forması və hərəkəti. Tüstü 3D-dir, yaxın və uzaq qatlar fərqli sürətlə keçir. Kamera hərəkət edirsə, **Anchor**-a tracker qoşun ki, tüstü səhnədə qalsın.
+- **Rays:** kadrın parlaq yerlərindən çıxan şüalar. **Source** nöqtəsini pəncərənin və ya günəşin olduğu tərəfə, lazım gəlsə kadrdan kənara qoyun.
+- **Lamp:** çəkilişdə olmayan lampa. **Position** və **Distance** onu səhnənin içinə qoyur, **Shadows** qabaqdakı adamların kölgəsini verir, **Light on Scene** adamı və divarı da işıqlandırır.
+- **Depth:** məsafələr, kənarların dəqiqliyi, titrəyən xəritəni sakitləşdirmək (**Calm Flicker**).
+- **Output:** rəng fəzası, mərhələləri göstərən görünüşlər, qren, toz, keyfiyyət. **Air to Alpha** havanın miqdarını alfa kanalına yazır.
+
+## Sürət
+
+RTX 3050, bir kadr, dərinlik xəritəsi verilib. Resolve-dan kənarda ölçülüb, AI Depth Map-in öz vaxtı daxil deyil.
+
+| Kadr | Draft | Standard | Final |
+|---|---|---|---|
+| 1920×1080 | 17–18 ms | 34–37 ms | 91–107 ms |
+| 3840×2160 | 34–39 ms | 49–56 ms | 105–125 ms |
+
+**Quality → Auto** işləyərkən Standard, renderdə Final seçir.
+
+## Nə etmir
+
+- **Kameranın 3D hərəkətini bərpa etmir.** Tüstünü səhnəyə bağlamaq üçün tracker və **Dolly** animasiyası lazımdır.
+- **Dərinliksiz möcüzə yoxdur.** Əl ilə göstəriləndə yalnız bir adam ayrılır, onun forması baş və çiyin kimi qəbul edilir. Əl, saç və əşyalar üçün AI dərinlik daha dəqiqdir.
+- **Color səhifəsində işləmir.** Orada köhnə DUMAN-ın DCTL presetləri var: [DUMAN_DCTL.md](DUMAN_DCTL.md).
+- **Resolve-un içində hələ yoxlanmayıb.** Testlər Fuse-un öz kodunu Resolve-dan kənarda, NVIDIA kartda işlədir. AMD, Intel və Mac yoxlanmayıb.
+
+## Köhnə DUMAN
+
+Əvvəlki **DUMAN Atmosphere** effekti və 25 Color preseti dəyişməyib, köhnə layihələr açılır. Buz halqası, göy qurşağı və metrlə görünüş məsafəsi yalnız ondadır: [DUMAN_DCTL.md](DUMAN_DCTL.md).
+
+Mühərrik necə qurulub və necə ölçülüb: [ARASDIRMA.md](ARASDIRMA.md#duman-3-sıfırdan-qurulan-mühərrik).

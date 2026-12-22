@@ -20,7 +20,7 @@ Bu məqalə altı suala cavab axtarır:
 | [Hesablama sistemi](#hesablama-sistemi) | Bir kernel, iki plugin növü, avtomatik testlər |
 | [1. BÜLLUR](#1-büllur-lensin-qarşısındakı-şüşə) | Lensin qarşısındakı şüşə |
 | [2. ZOLAQ](#2-zolaq-anamorfik-lens) | Anamorfik lens, patentdən hesablama |
-| [3. DUMAN](#3-duman-atmosferdə-işıq) | Atmosferdə işıq, real damcılar |
+| [3. DUMAN](#3-duman-atmosferdə-işıq) | Atmosferdə işıq, real damcılar, [sıfırdan qurulan DUMAN 3](#duman-3-sıfırdan-qurulan-mühərrik) |
 | [4. SINMA](#4-sinma-prizma-keçidi) | Prizma keçidi |
 | [5. TİKİŞ](#5-tikiş-görünməyən-birləşmə) | Görünməyən birləşmə |
 | [6. Sürət](#6-sürət-şəkli-dəyişmədən) | Şəkli dəyişmədən sürətləndirmə |
@@ -382,6 +382,49 @@ Bu düzəliş lampa ətrafındakı sonsuz bərabər dumana uyğunlaşdırılıb.
 
 Köhnə 20 presetin hamısı bit-bit eyni qalıb, sürət də dəyişməyib. Yeni rejim: `Air Model → Real Droplets`, presetlər 20–24.
 
+### DUMAN 3: sıfırdan qurulan mühərrik
+
+DUMAN 2-nin fizikası düzgün idi, görüntüsü isə peşəkar deyildi. Səbəbi düsturda yox, **quruluşda** idi: bir kernel kadrın üstünə hava qoyurdu, kadrın içində nəyin harada olduğunu bilmirdi. Duman insanın üzünə düşürdü, rəngi kadrdan gəlmirdi, tüstü düz naxış kimi görünürdü.
+
+Yaxşı nəticənin nədən ibarət olduğunu görmək üçün Greyscale Labs-ın Nano X plugininin açıq sənədlərini oxuduq [[O] səhifə](https://greyscalelabs.com/nano), [[O] təlimat](https://download.greyscalelabs.com/nano/Nano%20-%20Reference%20Guide.pdf), [[O] buraxılış qeydləri](https://greyscalelabs.com/nano-release-notes). Çıxardığımız nəticə: hava dərinliyə görə olmalı, rəngini səhnədən almalı, işığı isə qabaqdakı obyekt kəsməlidir. Kodunu görməmişik, aşağıdakı hesab özümüzündür.
+
+**Mərhələlər.** DCTL bir keçidlidir, Fuse isə bir neçə GPU keçidini ardıcıl işlədə bilir. DUMAN 3 kadrı kiçik 3D səhnəyə çevirir:
+
+| Mərhələ | Nə edir |
+|---|---|
+| Prep | Kadrı xətti işığa çevirir, hər pikselə məsafə verir |
+| Guess, Spread, Join | Xəritə yoxdursa: adamın yeri əl ilə göstərilir, kənarı kadrın rəngləri tapır |
+| Refine, Steady | Məsafənin kənarını şəklin kənarına oturdur, titrəməni sakitləşdirir |
+| Seed, Pyramid | Kadrın lampalarını və havanın rəngini tapır, hər ölçüdə bulanıq surətini saxlayır |
+| Rays | Şüalar: 3 keçid × 8 nöqtə = 512 nöqtəyə bərabər, küysüz |
+| March | Həcm: tüstü, sönmə, parıltı, lampa və kölgələr, addım-addım |
+| Clean, Final | Küyü təmizləyir, tam ölçüyə qaytarır, qreni və tozu qoyur |
+
+**Məsafə.** AI xəritəsi məsafəni yox, onun tərsini verir **[H]**. Ona görə xəritənin qiyməti `d` (1 = yaxın) belə çevrilir:
+
+$$z = \frac{1}{1 + d\,(1/z_{\min} - 1)}$$
+
+**Tüstü.** Küy özü yalnız ləkə verir. Tüstüyə oxşaması üçün nöqtə əvvəlcə burulan axınla sürüşdürülür. İki küyün meyllərinin vektor hasili `∇a × ∇b` heç yerdə sıxılmayan axındır, real maye kimi burulur **[H]**. Nazik pərdələr küyün sıfırdan keçdiyi yerlərdir: `exp(−(2.6n)²)`. Hansı ölçünün nə qədər olması seçimdir **[S]**.
+
+**Lampanın parıltısı.** Lampadan `z_l` məsafədəki hava onun önündə işıqlanır. Hava lampadan uzaqlaşdıqca işıq kadrda daha geniş yayılır. Ona görə hər addım piramidanın başqa pilləsini oxuyur. Bir kadr üçün bütün işıqlar eyni qiymətə başa gəlir.
+
+**Parlaq göy.** İlk versiyada gündüz göyü dərhal ağarırdı: ümumi işıq və parıltı bir-birinin üstünə gəlirdi, halbuki ümumi işığın içində parıltı da var. İndi ikisi `√(a² + g²)` ilə birləşir **[S]**. Bərabər göydə dumandan çıxan işıq dumana girənə yaxın olur.
+
+| Ölçmə | Nəticə |
+|---|---|
+| Koschmieder qanunu, 4 məsafə | fərq 0.1%-dən az |
+| Bərabər göyün parlaqlığı dumandan sonra | 1.12 dəfə |
+| Qabaqdakı adamın orta dəyişməsi / arxa planın | 0.0008 / 0.155 (otaq), 0.0002 / 0.202 (küçə) |
+| Əl ilə göstərilən adam, xəritəsiz | 0.0002, göy 0.26 |
+| Loq fəzaları və xətti eyni işığı verir | siqnalda fərq 0.001-dən az |
+| Dərinlikdə küy, Calm Flicker ilə | 0.0213-dən 0.0111-ə |
+| 60 təsadüfi panel, qüsurlu piksellər | sonsuz və ya boş qiymət yoxdur |
+| 4K, Standard, RTX 3050 | 49–56 ms (DUMAN 2: 668 ms) |
+
+**Səhvlərimiz.** Dərinliyi kəskinlikdən və parlaqlıqdan təxmin etməyə iki dəfə cəhd etdik. Real kadrlarda ikisi də uduzdu: saç və eynək dumanda qalırdı. Onu atıb yerinə bir xaç qoyduq, istifadəçi adamı özü göstərir. İkinci dərs testdən gəldi: "heç nə sıçramır" testi iki dəfə yalandan qırmızı yandı, çünki hamar hərəkəti də sıçrayış sayırdı. İndi test eyni ölçməni kadrın səkkizdə birində təkrarlayır. Hərəkət onda kiçilir, sıçrayış isə olduğu kimi qalardı.
+
+Test mühiti: `src/duman3/record.lua` əsl Fuse-u işlədir və hansı keçidlərin çağırıldığını yazır, `run.py` həmin keçidləri GPU-da oynadır. Beləcə Lua hissəsi ilə kernellər birlikdə yoxlanılır.
+
 ---
 
 ## 4. SINMA: prizma keçidi
@@ -537,6 +580,7 @@ Kodu davam etdirmək istəyən üçün işlək yol:
 | `src/test_*.py` | Ölçmələr |
 | `src/lens_lab/` | Lens şüa hesabı, örtük, uyğunlaşdırma |
 | `src/air_lab/` | Mie, Monte Karlo, uyğunlaşdırma |
+| `src/duman3/` | DUMAN 3: kernellər, panel, yığma, test səhnələri və testlər |
 
 **DCTL tələləri, vaxtımızı alanlar:**
 
@@ -555,6 +599,7 @@ Kodu davam etdirmək istəyən üçün işlək yol:
 - ZOLAQ bütün kadrı bir əmsalla dartır. Real lensdə üz və arxa plan fərqli enlənir, bunun üçün hər qatı ayrıca dartmaq lazımdır.
 - Silindr ghost-larının real lensdə streak üzərində düzülməsi yalnız hesablamadır.
 - DUMAN-ın Original rejimi tək səpələnməni hesablayır. Real Droplets rejimi təkrar səpələnməni üç oktava ilə verir, tipik səhvi 1.2–1.4 dəfədir. Damcılar təmiz su sayılır: toz və his başqa cür səpir.
+- DUMAN 3-də sıxlıq metrlə deyil, tüstünün forması və parıltının gücü isə seçimdir. AI dərinlikli effektin Resolve-un içində düzgün qoşulması yoxlanmayıb.
 - TİKİŞ-də yayılmanın forması və qrenin tona görə dəyişməsi seçimdir, konkret kameradan ölçülməyib.
 - Dərinlik xəritəsi olmayanda səhnənin məsafəsi təxmin edilir. Tünd obyekt yaxın sayılır və bu, bəzən səhvdir.
 - Animal Logic-in anamorfik flare işini ([PDF](https://animallogic.com/wp-content/uploads/2023/06/Physical-Based-Lens-Flare-Rendering.pdf)) fayl böyük olduğu üçün oxuya bilmədik. Hullin və başqalarının [lens flare işi](https://resources.mpi-inf.mpg.de/lensflareRendering/pdf/flare.pdf) də yalnız xülasədən tanışdır. Növbəti addım bu ikisini oxumaqdır.
@@ -571,6 +616,8 @@ python src/test_zolaq.py extras
 python src/test_zolaq.py traced
 python src/test_duman.py physics
 python src/test_duman.py real
+python src/duman3/test_duman3.py physics spaces scene motion
+python src/duman3/test_duman3.py timing
 python src/test_tikis.py join
 python src/test_tikis.py light
 python src/test_tikis.py grain
@@ -602,6 +649,7 @@ python src/air_lab/octaves.py src/air_lab/knots.json mc.json             oktaval
 
 - [US 2014/0300973 A1: müasir anamorfik lens](https://patents.google.com/patent/US20140300973A1/en), cədvəl 1
 - [US 6310731 B1: silindrləri öndə olan lens](https://patents.google.com/patent/US6310731B1/en), nümunə 1
+- Greyscale Labs, Nano X: [səhifə](https://greyscalelabs.com/nano), [təlimat](https://download.greyscalelabs.com/nano/Nano%20-%20Reference%20Guide.pdf), [buraxılış qeydləri](https://greyscalelabs.com/nano-release-notes)
 - [Jendersie və d'Eon: An Approximate Mie Scattering Function for Fog and Cloud Rendering, 2023](https://research.nvidia.com/labs/rtr/approximate-mie/publications/approximate-mie.pdf)
 
 **Yalnız axtarış xülasəsi**

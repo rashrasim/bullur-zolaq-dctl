@@ -1,0 +1,841 @@
+// DUMAN 3: a volumetric air engine for Resolve, written from scratch.
+//
+// The picture is turned into a small 3D scene (colour + distance), its own lights are found and spread
+// through the air, and the air is marched in 3D from the lens to every surface. Passes, in order:
+//
+//   Prep     frame + depth  -> working picture: linear colour, distance in alpha
+//   Guess, Spread, Join   (no depth map) -> distance from a marked person, the floor and the colours of the frame
+//   Refine   distance snapped to the edges of the picture (joint bilateral, a-trous)
+//   Seed     two maps at half size: colour of the air | lights of the shot with their distance
+//   Pyramid  both maps blurred at every scale, packed in one atlas
+//   Rays     light smeared away from its source in three passes of 8 taps = 512 samples, no noise
+//   March    the volume: density field, extinction, air light, glow of the lights, 3D lamp with shadows
+//   Clean    removes the march jitter without crossing depth edges
+//   Final    full size: joint upsampling, extinction, scattering, grain, dust, relight, views
+//
+// Coordinates follow Fusion: y = 0 is the bottom row. "z" is distance from the lens, 1 = farthest thing.
+// Lines that start with //@ split this file into sections; build.py joins the ones a pass needs.
+
+//@common
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+
+//@cubic
+// cubic B-spline: the smoothest way to enlarge a small map, no blocks and no stars
+__DEVICE__ float4 cub(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float f = x - (float)ix, g = y - (float)iy;
+    float wx[4], wy[4];
+    wx[0] = (1.0f - f) * (1.0f - f) * (1.0f - f) / 6.0f; wx[1] = (4.0f - 6.0f * f * f + 3.0f * f * f * f) / 6.0f;
+    wx[3] = f * f * f / 6.0f; wx[2] = 1.0f - wx[0] - wx[1] - wx[3];
+    wy[0] = (1.0f - g) * (1.0f - g) * (1.0f - g) / 6.0f; wy[1] = (4.0f - 6.0f * g * g + 3.0f * g * g * g) / 6.0f;
+    wy[3] = g * g * g / 6.0f; wy[2] = 1.0f - wy[0] - wy[1] - wy[3];
+    float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++)
+        {
+            const float4 c = tex(t, ox, oy, w, h, ix - 1 + i, iy - 1 + j);
+            const float k = wx[i] * wy[j];
+            s.x += k * c.x; s.y += k * c.y; s.z += k * c.z; s.w += k * c.w;
+        }
+    return s;
+}
+
+//@atlas
+// Level k of a map lies at (ax, ay) with size (w, h); its exact width is aw / 2^k, also when that is not whole.
+typedef struct { int x, y, w, h; float fw, fh; } Lev;
+__DEVICE__ Lev level(int aw, int ah, int k)
+{
+    Lev L;
+    L.x = 0; L.y = 0; L.w = aw; L.h = ah; L.fw = (float)aw; L.fh = (float)ah;
+    int y = 0;
+    for (int i = 1; i <= k; i++)
+    {
+        if (i > 1) y += L.h + 1;
+        L.w = (L.w + 1) / 2; L.h = (L.h + 1) / 2;
+        L.fw *= 0.5f; L.fh *= 0.5f;
+        L.x = aw + 1; L.y = y;
+    }
+    return L;
+}
+// distance in pixels between the two maps in the atlas
+__DEVICE__ int half_x(int aw) { return aw + (aw + 1) / 2 + 2; }
+
+//@space
+__DEVICE__ float to_lin(float v, int s)
+{
+    if (s == 0) return v;
+    if (s == 1) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == 2) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == 3) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == 4) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == 5) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == 6) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == 7) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == 8) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+__DEVICE__ float from_lin(float x, int s)
+{
+    if (s == 0) return x;
+    if (s == 1) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == 2) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == 3) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == 4) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == 5) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == 6) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == 7) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == 8) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 lin3(float4 c, int s) { return v3(to_lin(c.x, s), to_lin(c.y, s), to_lin(c.z, s)); }
+
+//@depth
+// value of the depth map (1 = near) to distance: AI maps hold 1 / distance, so this is the inverse
+__DEVICE__ float distance_of(float d, __CONSTANTREF__ DumanParams *P)
+{
+    if (P->depthWhite == 1) d = 1.0f - d;
+    d = sat1((d - P->farLimit) / _fmaxf(P->nearLimit - P->farLimit, 0.001f));
+    if (P->depthCurve != 1.0f) d = _powf(d, P->depthCurve);
+    return 1.0f / (1.0f + d * (1.0f / _fmaxf(P->nearest, 0.01f) - 1.0f));
+}
+
+//@noise
+typedef struct { float v, x, y, z; } DN;
+__DEVICE__ unsigned int hash3(int x, int y, int z)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)z * 2798796415u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    return (h >> 22) ^ h;
+}
+__DEVICE__ float h01(unsigned int h, int k)
+{
+    h = (h + (unsigned int)k * 2654435769u) * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    return (float)(((h >> 22) ^ h) >> 8) * (1.0f / 16777216.0f);
+}
+// Gradient noise with its exact slope. Every lattice gradient turns between two directions (ca, sa), so the
+// pattern keeps changing shape for ever without sliding or popping.
+__DEVICE__ DN dnoise(float px, float py, float pz, float ca, float sa)
+{
+    const float ex = _floorf(px), ey = _floorf(py), ez = _floorf(pz);
+    const int ix = (int)ex, iy = (int)ey, iz = (int)ez;
+    const float fx = px - ex, fy = py - ey, fz = pz - ez;
+    const float ux = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f), dx = 30.0f * fx * fx * (fx * (fx - 2.0f) + 1.0f);
+    const float uy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f), dy = 30.0f * fy * fy * (fy * (fy - 2.0f) + 1.0f);
+    const float uz = fz * fz * fz * (fz * (fz * 6.0f - 15.0f) + 10.0f), dz = 30.0f * fz * fz * (fz * (fz - 2.0f) + 1.0f);
+    DN r;
+    r.v = 0.0f; r.x = 0.0f; r.y = 0.0f; r.z = 0.0f;
+    const float q = 3.2f / 511.5f;                     // brings the spread of the noise close to 1
+    for (int c = 0; c < 8; c++)
+    {
+        const int cx = c & 1, cy = (c >> 1) & 1, cz = c >> 2;
+        const unsigned int h = hash3(ix + cx, iy + cy, iz + cz);
+        unsigned int k = h * 1664525u + 1013904223u;
+        k ^= k >> 15;
+        const float gx = q * (((float)(h & 1023u) - 511.5f) * ca + ((float)(k & 1023u) - 511.5f) * sa);
+        const float gy = q * (((float)((h >> 10) & 1023u) - 511.5f) * ca + ((float)((k >> 10) & 1023u) - 511.5f) * sa);
+        const float gz = q * (((float)((h >> 20) & 1023u) - 511.5f) * ca + ((float)((k >> 20) & 1023u) - 511.5f) * sa);
+        const float val = gx * (fx - (float)cx) + gy * (fy - (float)cy) + gz * (fz - (float)cz);
+        const float wx = cx ? ux : 1.0f - ux, wy = cy ? uy : 1.0f - uy, wz = cz ? uz : 1.0f - uz;
+        const float w = wx * wy * wz;
+        r.v += w * val;
+        r.x += w * gx + (cx ? dx : -dx) * wy * wz * val;
+        r.y += w * gy + (cy ? dy : -dy) * wx * wz * val;
+        r.z += w * gz + (cz ? dz : -dz) * wx * wy * val;
+    }
+    return r;
+}
+
+//@air
+// Which way this air bends the colours: extinction ~ wavelength^-a. Mist 0, haze 1.3, smoke 2, dust -0.4
+__DEVICE__ float3 air_colour(int type)
+{
+    if (type == 1) return v3(0.856f, 1.0f, 1.261f);
+    if (type == 2) return v3(0.787f, 1.0f, 1.429f);
+    if (type == 3) return v3(1.049f, 1.0f, 0.931f);
+    return v3(1.0f, 1.0f, 1.0f);
+}
+// colour of black body light, luminance 1
+__DEVICE__ float3 kelvin(float k)
+{
+    const float t = _clampf(k, 1500.0f, 20000.0f) * 0.01f;
+    float r, g, b;
+    if (t <= 66.0f)
+    {
+        r = 1.0f;
+        g = _clampf(0.3900815788f * _logf(t) - 0.6318414438f, 0.0f, 1.0f);
+        b = t <= 19.0f ? 0.0f : _clampf(0.5432067891f * _logf(t - 10.0f) - 1.1962540891f, 0.0f, 1.0f);
+    }
+    else
+    {
+        r = _clampf(1.2929361861f * _powf(t - 60.0f, -0.1332047592f), 0.0f, 1.0f);
+        g = _clampf(1.1298908609f * _powf(t - 60.0f, -0.0755148492f), 0.0f, 1.0f);
+        b = 1.0f;
+    }
+    float3 c = v3(_powf(r, 2.2f), _powf(g, 2.2f), _powf(b, 2.2f));
+    const float l = 1.0f / lum3(c);
+    return v3(c.x * l, c.y * l, c.z * l);
+}
+__DEVICE__ float3 lamp_tint(int mode, float temp, float r, float g, float b, float3 scene)
+{
+    if (mode == 1) return kelvin(temp);
+    float3 c = mode == 2 ? v3(r, g, b) : scene;
+    const float l = _fmaxf(lum3(c), 1e-5f);
+    return v3(c.x / l, c.y / l, c.z / l);
+}
+// the colour the air takes: from the shot itself, a temperature or a chosen colour
+__DEVICE__ float3 tint_air(float3 s, __CONSTANTREF__ DumanParams *P)
+{
+    const float l = lum3(s);
+    float3 c = s;
+    if (P->airColor > 0)
+    {
+        const float3 t = lamp_tint(P->airColor, P->airTemp, P->airTint_r, P->airTint_g, P->airTint_b, s);
+        c = v3(t.x * l, t.y * l, t.z * l);
+    }
+    return v3(_fmaxf(l + (c.x - l) * P->airSat, 0.0f), _fmaxf(l + (c.y - l) * P->airSat, 0.0f), _fmaxf(l + (c.z - l) * P->airSat, 0.0f));
+}
+
+//@pass Prep src depth
+__KERNEL__ void DumanPrep(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ src, __TEXTURE2D__ depth, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int x0 = (int)((float)x * (float)P->sw / (float)P->dw), y0 = (int)((float)y * (float)P->sh / (float)P->dh);
+        const int x1 = icl((int)((float)(x + 1) * (float)P->sw / (float)P->dw), x0 + 1, P->sw), y1 = icl((int)((float)(y + 1) * (float)P->sh / (float)P->dh), y0 + 1, P->sh);
+        float3 s = v3(0.0f, 0.0f, 0.0f);
+        float a = 0.0f;
+        for (int j = y0; j < y1; j++)
+            for (int i = x0; i < x1; i++)
+            {
+                const float4 c = _tex2DVec4(src, icl(i, 0, P->sw - 1), icl(j, 0, P->sh - 1));
+                const float3 l = lin3(c, P->space);
+                s.x += _clampf(l.x, 0.0f, 64.0f); s.y += _clampf(l.y, 0.0f, 64.0f); s.z += _clampf(l.z, 0.0f, 64.0f);
+                a += c.w;
+            }
+        const float n = 1.0f / (float)((x1 - x0) * (y1 - y0));
+        float z = 1.0f;
+        if (P->depthMode == 1)
+        {
+            const float4 d = bil(depth, 0, 0, P->zw, P->zh, ((float)x + 0.5f) * (float)P->zw / (float)P->dw, ((float)y + 0.5f) * (float)P->zh / (float)P->dh);
+            z = distance_of((d.x + d.y + d.z) / 3.0f, P);
+        }
+        else if (P->depthMode == 2)
+            z = distance_of(a * n, P);
+        _tex2DVec4Write(dst, x, y, v4(s.x * n, s.y * n, s.z * n, z));
+    }
+}
+
+//@pass Guess low
+// No depth map: the person is where the Subject control says (a head with shoulders under it), the floor comes nearer
+// towards the bottom, the rest is far. Only the middle of the shape and the places well outside it are sure; the
+// seam between them is left open, and Spread closes it along the colours of the picture.
+__KERNEL__ void DumanGuess(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float u = ((float)x + 0.5f) / (float)P->dw, v = ((float)y + 0.5f) / (float)P->dh;
+        const float place = 0.30f * (1.0f - v) * (1.0f - v);
+        float in = 0.0f, out = 1.0f;
+        if (P->subjectSize > 0.0f)
+        {
+            const float r = 0.5f * P->subjectSize, px = _fabs((u - P->subjectX) * P->aspect), py = v - P->subjectY;
+            const float ex = px / (0.80f * r), ey = py / (1.20f * r);
+            float q = _sqrtf(ex * ex + ey * ey);
+            if (py < 0.0f) q = _fminf(q, px / (r * (0.62f + 1.65f * ramp(0.9f, 2.6f, -py / r))) + 0.25f * ramp(-0.6f * r, 0.0f, py));
+            in = 1.0f - ramp(0.62f, 0.90f, q); out = ramp(1.05f, 1.45f, q);
+        }
+        const float c = in + 0.6f * out + 0.004f;
+        _tex2DVec4Write(dst, x, y, v4((in + (c - in) * place) / c, c, 0.0f, 1.0f));
+    }
+}
+
+//@pass Spread low cue
+__KERNEL__ void DumanSpread(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ low, __TEXTURE2D__ cue, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y);
+        const float r0 = _sqrtf(_fmaxf(c.x, 0.0f)), g0 = _sqrtf(_fmaxf(c.y, 0.0f)), b0 = _sqrtf(_fmaxf(c.z, 0.0f));
+        float v = 0.0f, k1 = 0.0f, k0 = 0.0f;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 a = tex(low, 0, 0, P->dw, P->dh, x + i * P->lv, y + j * P->lv), q = tex(cue, 0, 0, P->dw, P->dh, x + i * P->lv, y + j * P->lv);
+                const float dr = _sqrtf(_fmaxf(a.x, 0.0f)) - r0, dg = _sqrtf(_fmaxf(a.y, 0.0f)) - g0, db = _sqrtf(_fmaxf(a.z, 0.0f)) - b0;
+                const float k = _expf(-0.12f * (float)(i * i + j * j) - 45.0f * (dr * dr + dg * dg + db * db)) + 2e-4f;
+                v += k * q.y * q.x; k1 += k * q.y; k0 += k;
+            }
+        _tex2DVec4Write(dst, x, y, v4(v / _fmaxf(k1, 1e-9f), k1 / k0, 0.0f, 1.0f));
+    }
+}
+
+//@pass Join low cue
+__KERNEL__ void DumanJoin(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ low, __TEXTURE2D__ cue, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y);
+        const float d = _tex2DVec4(cue, x, y).x;
+        _tex2DVec4Write(dst, x, y, v4(c.x, c.y, c.z, distance_of(P->depthWhite == 1 ? 1.0f - d : d, P)));
+    }
+}
+
+//@pass Refine low
+// Joint bilateral filter on a growing grid: distance may only change where the picture changes.
+__KERNEL__ void DumanRefine(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y);
+        const float r0 = _sqrtf(_fmaxf(c.x, 0.0f)), g0 = _sqrtf(_fmaxf(c.y, 0.0f)), b0 = _sqrtf(_fmaxf(c.z, 0.0f));
+        const float ks = 30.0f + 900.0f * P->edgeSnap * P->edgeSnap;
+        float s = 0.0f, w = 0.0f;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 a = tex(low, 0, 0, P->dw, P->dh, x + i * P->lv, y + j * P->lv);
+                const float dr = _sqrtf(_fmaxf(a.x, 0.0f)) - r0, dg = _sqrtf(_fmaxf(a.y, 0.0f)) - g0, db = _sqrtf(_fmaxf(a.z, 0.0f)) - b0;
+                // Grow Subject: distances mix as powers, so near (or far) wins at the edge
+                const float k = _expf(-0.22f * (float)(i * i + j * j) - ks * (dr * dr + dg * dg + db * db) - P->grow * 14.0f * (a.w - c.w)) + 1e-6f;
+                s += k * a.w; w += k;
+            }
+        _tex2DVec4Write(dst, x, y, v4(c.x, c.y, c.z, _clampf(s / w, 0.01f, 1.0f)));
+    }
+}
+
+//@pass Steady low prev next
+// Depth maps flicker from frame to frame. Where the picture itself did not change, neither may the distance.
+__KERNEL__ void DumanSteady(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ low, __TEXTURE2D__ prev, __TEXTURE2D__ next, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y), a = _tex2DVec4(prev, x, y), b = _tex2DVec4(next, x, y);
+        const float l = _sqrtf(lum3(v3(c.x, c.y, c.z)) + 1e-4f);
+        const float da = _sqrtf(lum3(v3(a.x, a.y, a.z)) + 1e-4f) - l, db = _sqrtf(lum3(v3(b.x, b.y, b.z)) + 1e-4f) - l;
+        const float za = a.w - c.w, zb = b.w - c.w, r = 40.0f * c.w * c.w + 1e-4f;
+        const float wa = P->steady * _expf(-900.0f * da * da) / (1.0f + za * za * 400.0f / r), wb = P->steady * _expf(-900.0f * db * db) / (1.0f + zb * zb * 400.0f / r);
+        _tex2DVec4Write(dst, x, y, v4(c.x, c.y, c.z, (c.w + wa * a.w + wb * b.w) / (1.0f + wa + wb)));
+    }
+}
+
+//@pass Seed low
+__KERNEL__ void DumanSeed(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int hx = half_x(P->aw), side = x >= hx ? 1 : 0, lx = side ? x - hx : x;
+        float4 o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (lx < P->aw && y < P->ah)
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                const float4 c = tex(low, 0, 0, P->lw, P->lh, 2 * lx + (k & 1), 2 * y + (k >> 1));
+                const float l = lum3(v3(c.x, c.y, c.z));
+                if (side == 0)
+                {   // colour of the air: what is far and bright counts most
+                    const float w = 0.25f * (0.02f + c.w * c.w) * (0.05f + l / (l + 0.35f));
+                    o.x += w * c.x; o.y += w * c.y; o.z += w * c.z; o.w += w;
+                }
+                else
+                {   // lights of the shot; clipped ones get back some of the energy the camera lost
+                    const float m = _fmaxf(c.x, _fmaxf(c.y, c.z));
+                    float w = ramp(P->threshold * (1.0f - 0.6f * P->knee), P->threshold + 0.02f + 0.5f * P->knee * (1.0f - 0.5f * P->threshold), m);
+                    if (P->ignoreNear > 0.0f) w *= ramp(P->ignoreNear * 0.7f, P->ignoreNear * 1.3f, c.w);
+                    const float hot = ramp(0.75f, 1.0f, m);
+                    w *= 0.25f * (1.0f + 5.0f * P->recover * hot * hot);
+                    o.x += w * c.x; o.y += w * c.y; o.z += w * c.z; o.w += w * l * c.w;
+                }
+            }
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+
+//@pass Pyramid atlas
+// Adds level lv of both maps to the atlas: binomial 6 x 6 filter, half the size of the level before.
+__KERNEL__ void DumanPyramid(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ atlas, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int hx = half_x(P->aw), ox = x >= hx ? hx : 0;
+        const Lev L = level(P->aw, P->ah, P->lv), M = level(P->aw, P->ah, P->lv - 1);
+        const int lx = x - ox - L.x, ly = y - L.y;
+        float4 o = _tex2DVec4(atlas, x, y);
+        if (lx >= 0 && ly >= 0 && lx < L.w && ly < L.h)
+        {
+            float b[6];
+            b[0] = 1.0f; b[1] = 5.0f; b[2] = 10.0f; b[3] = 10.0f; b[4] = 5.0f; b[5] = 1.0f;
+            o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+            for (int j = 0; j < 6; j++)
+                for (int i = 0; i < 6; i++)
+                {
+                    const float4 c = tex(atlas, ox + M.x, M.y, M.w, M.h, 2 * lx + i - 2, 2 * ly + j - 2);
+                    const float w = b[i] * b[j] * (1.0f / 1024.0f);
+                    o.x += w * c.x; o.y += w * c.y; o.z += w * c.z; o.w += w * c.w;
+                }
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+
+//@pass Rays maps
+// Light leaves its source in straight lines and is stopped by what stands in front of it. Each pass adds eight
+// copies along the line; three passes make 512 even samples.
+__KERNEL__ void DumanRays(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ maps, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int ox = P->lv == 0 ? half_x(P->aw) : 0;
+        const float px = (float)x + 0.5f, py = (float)y + 0.5f, H = (float)P->ah;
+        const float sx = P->rayX * (float)P->aw, sy = P->rayY * H;
+        const float ang = P->rayAngle * 0.01745329252f;
+        float dx = sx - px, dy = sy - py;
+        if (P->rayMode == 1) { dx = _cosf(ang) * H * 1.2f; dy = _sinf(ang) * H * 1.2f; }
+        const float unit = P->rayLength * (P->lv == 0 ? 1.0f / 512.0f : (P->lv == 1 ? 1.0f / 64.0f : 1.0f / 8.0f));
+        const float fall = _expf(-(3.2f + 6.0f * P->rayDecay) * unit / _fmaxf(P->rayLength, 1e-3f));
+        float4 o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float w = 1.0f, ws = 0.0f;
+        for (int i = 0; i < 8; i++)
+        {
+            const float qx = px + dx * unit * (float)i, qy = py + dy * unit * (float)i;
+            const float in = (qx > -1.0f && qy > -1.0f && qx < (float)P->aw + 1.0f && qy < H + 1.0f) ? w : 0.0f;
+            const float4 c = bil(maps, ox, 0, P->aw, P->ah, qx, qy);
+            o.x += in * c.x; o.y += in * c.y; o.z += in * c.z;
+            ws += w; w *= fall;
+        }
+        ws = 1.0f / ws;
+        if (P->lv == 2 && P->rayBreak > 0.0f)
+        {   // leaves, clouds, blinds: gaps that follow the direction of the light and drift slowly
+            const float len = _sqrtf(dx * dx + dy * dy) + 1e-3f;
+            const float a = P->rayMode == 1 ? (px * dy - py * dx) / len / H * 9.0f : 0.0f;
+            const float cx = P->rayMode == 1 ? a : dx / len * 7.0f, cy = P->rayMode == 1 ? 0.0f : dy / len * 7.0f;
+            const DN n = dnoise(cx + 5.3f, cy + 1.7f, P->time * 0.12f + P->seed, 1.0f, 0.0f), m = dnoise(cx * 2.7f, cy * 2.7f + 9.1f, P->time * 0.2f, 1.0f, 0.0f);
+            const float g = ramp(-0.5f, 0.7f, n.v + 0.5f * m.v);
+            const float br = P->rayBreak * (P->rayMode == 1 ? 1.0f : ramp(0.05f, 0.7f, len / H));     // no star right at the source
+            ws *= 1.0f - br + br * 1.7f * g;
+        }
+        _tex2DVec4Write(dst, x, y, v4(o.x * ws, o.y * ws, o.z * ws, 1.0f));
+    }
+}
+
+//@volume
+// How dense the air is at a point, relative to its mean: pockets, folded sheets of smoke and fine detail, all
+// carried by a divergence-free flow (cross product of two noise slopes), so it curls like a real fluid.
+__DEVICE__ float air_texture(float X, float Y, float Z, float t, __CONSTANTREF__ DumanParams *P)
+{
+    const float f = 7.0f / _fmaxf(P->texScale, 0.05f), T = P->time;
+    float x = X * f - P->flowX * T, y = Y * f - P->flowY * T, z = Z * f * 0.32f - P->flowZ * T + P->seed * 7.31f;
+    const float a = P->evolve * T, c1 = _cosf(a), s1 = _sinf(a), c2 = _cosf(a * 1.7f), s2 = _sinf(a * 1.7f);
+    float e = 0.0f;
+    if (P->pockets > 0.0f)
+    {
+        const DN n = dnoise(x * 0.42f + 11.3f, y * 0.55f + 4.1f, z * 0.42f, c1, s1);
+        e += P->pockets * 0.95f * n.v;
+    }
+    if (P->swirl > 0.0f)
+    {
+        const DN a1 = dnoise(x * 0.75f + 3.1f, y * 0.75f, z * 0.75f, c1, s1), b1 = dnoise(x * 0.75f + 17.7f, y * 0.75f + 5.9f, z * 0.75f, c1, s1);
+        x += P->swirl * 0.30f * (a1.y * b1.z - a1.z * b1.y); y += P->swirl * 0.30f * (a1.z * b1.x - a1.x * b1.z); z += P->swirl * 0.30f * (a1.x * b1.y - a1.y * b1.x);
+        const DN a2 = dnoise(x * 1.9f + 8.4f, y * 1.9f, z * 1.9f + 2.2f, c2, s2), b2 = dnoise(x * 1.9f, y * 1.9f + 21.3f, z * 1.9f, c2, s2);
+        x += P->swirl * 0.08f * (a2.y * b2.z - a2.z * b2.y); y += P->swirl * 0.08f * (a2.z * b2.x - a2.x * b2.z); z += P->swirl * 0.08f * (a2.x * b2.y - a2.y * b2.x);
+    }
+    const float near = ramp(0.0f, 0.02f + 0.55f * P->softNear, t);      // close to the lens the texture is out of focus
+    if (P->wisps > 0.0f)
+    {
+        const DN n = dnoise(x * 0.9f, y * 1.25f + 31.0f, z * 0.9f, c1, s1), m = dnoise(x * 2.2f + 7.0f, y * 2.7f, z * 2.2f, c2, s2);
+        const float p = n.v * 2.6f, q = m.v * 2.2f;
+        e += P->wisps * (0.25f + 0.75f * near) * (1.75f * _expf(-p * p) - 0.62f + near * (0.85f * _expf(-q * q) - 0.36f));
+    }
+    if (P->detail > 0.0f)
+    {
+        const DN n = dnoise(x * 2.6f, y * 2.6f + 13.0f, z * 2.6f, c2, s2), m = dnoise(x * 5.7f + 3.0f, y * 5.7f, z * 5.7f, c2, s2);
+        e += P->detail * near * (0.55f * n.v + 0.32f * m.v);
+    }
+    return _expf(_clampf(P->texAmount * 2.4f * e, -6.0f, 2.4f));
+}
+__DEVICE__ float air_density(float X, float Y, float Z, float t, __CONSTANTREF__ DumanParams *P)
+{
+    float d = P->startSoft > 0.0f ? ramp(P->start, P->start + 0.6f * P->startSoft + 1e-3f, t) : (t >= P->start ? 1.0f : 0.0f);
+    if (d <= 0.0f) return 0.0f;
+    if (P->ground > 0.0f)
+    {
+        const float h = Y + 0.06f - (P->horizon - 0.5f) * P->tanf * t;          // height above the floor
+        d *= 1.0f - P->ground + P->ground * 4.0f * _expf(-_fmaxf(h, 0.0f) / (0.005f + 0.16f * P->layer * P->layer));
+    }
+    return d;
+}
+
+// light around a source, not on it: a large bright surface keeps its own brightness
+__DEVICE__ float ring(float a, float b, float c, float self)
+{
+    return 0.6f * _fmaxf(a - 0.8f * self, 0.0f) + _fmaxf(b - 0.8f * self, 0.0f) + _fmaxf(c - 0.8f * self, 0.0f);
+}
+
+//@pass March low atlas
+__KERNEL__ void DumanMarch(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ low, __TEXTURE2D__ atlas, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float u = ((float)x + 0.5f) / (float)P->dw, v = ((float)y + 0.5f) / (float)P->dh;
+        const float z = _tex2DVec4(low, x, y).w;
+        const int hx = half_x(P->aw);
+        const Lev top = level(P->aw, P->ah, P->levels - 1);
+
+        // --- light along this line of sight: every blur level of the light map, once
+        float3 G[12];
+        float zs = 0.0f, zl = 0.0f;
+        for (int k = 0; k < P->levels; k++)
+        {
+            const Lev L = level(P->aw, P->ah, k);
+            const float4 c = cub(atlas, hx + L.x, L.y, L.w, L.h, u * L.fw, v * L.fh);
+            G[k] = v3(c.x, c.y, c.z);
+            if (k >= 2) { const float w = _exp2f(-0.8f * (float)k); zs += w * c.w; zl += w * lum3(G[k]); }
+        }
+        zl = zl > 1e-7f ? _clampf(zs / zl, 0.02f, 1.0f) : 1.0f;
+        const float4 mean = _tex2DVec4(atlas, hx + top.x, top.y);
+        const float bal = 1.0f / (1.0f + 2.0f * lum3(v3(mean.x, mean.y, mean.z)));      // a white sky must not flood the frame
+
+        // --- colour of the air: near this place in the frame, and in the whole frame
+        const int ka = icl(P->levels - 4, 0, 11);
+        const Lev A = level(P->aw, P->ah, ka);
+        const float4 a0 = cub(atlas, A.x, A.y, A.w, A.h, u * A.fw, v * A.fh), a1 = _tex2DVec4(atlas, top.x, top.y);
+        const float k0 = P->airLocal / _fmaxf(a0.w, 1e-6f), k1 = (1.0f - P->airLocal) / _fmaxf(a1.w, 1e-6f);
+        float3 amb = v3(a0.x * k0 + a1.x * k1, a0.y * k0 + a1.y * k1, a0.z * k0 + a1.z * k1);
+        // a lamp clipped to white has lost its colour; the light it leaves around itself still shows it
+        const float al = _fmaxf(lum3(amb), 1e-6f);
+        const float3 hue = v3(0.4f + 0.6f * amb.x / al, 0.4f + 0.6f * amb.y / al, 0.4f + 0.6f * amb.z / al);
+        amb = v3(amb.x * P->ambient, amb.y * P->ambient, amb.z * P->ambient);
+
+        // --- the lamp
+        const float tf = P->tanf, asp = P->aspect;
+        const float Lz = P->lampZ, Lx = (P->lampX - 0.5f) * asp * tf * Lz, Ly = (P->lampY - 0.5f) * tf * Lz;
+        const float Bx = (P->aimX - 0.5f) * asp * tf * P->aimZ - Lx, By = (P->aimY - 0.5f) * tf * P->aimZ - Ly, Bz = P->aimZ - Lz;
+        const float bl = 1.0f / _fmaxf(_sqrtf(Bx * Bx + By * By + Bz * Bz), 1e-4f);
+        const float cone = _cosf(0.01745329252f * 0.5f * P->beamAngle), reach = 0.02f + 0.5f * P->lampReach * P->lampReach;
+        const float3 warm = P->lampMode > 0 ? lamp_tint(P->lampColor, P->lampTemp, P->lampTint_r, P->lampTint_g, P->lampTint_b,
+            lum3(v3(mean.x, mean.y, mean.z)) > 1e-5f ? v3(mean.x, mean.y, mean.z) : v3(a1.x, a1.y, a1.z)) : v3(0.0f, 0.0f, 0.0f);
+        const float lampE = 0.55f * P->lampPower * reach * reach;
+
+        // --- march
+        const int N = P->quality == 0 ? 18 : (P->quality == 1 ? 30 : 52), M = P->quality == 0 ? 6 : (P->quality == 1 ? 10 : 16);
+        const float dx = (u - 0.5f) * asp * tf, dy = (v - 0.5f) * tf;
+        const float wx = (P->anchorX - 0.5f) * asp * tf, wy = (P->anchorY - 0.5f) * tf;
+        const float ray = _sqrtf(1.0f + dx * dx + dy * dy);
+        const float ig = 52.9829189f * ((0.06711056f * (float)x + 0.00583715f * (float)y) - _floorf(0.06711056f * (float)x + 0.00583715f * (float)y));
+        const float jit = ig - _floorf(ig);
+        const float sigma = 3.0f * P->density * P->density + 0.6f * P->density;
+        const float rs = _exp2f(2.0f + 5.0f * P->spread);
+        const float kmax = (float)(P->levels - 2);
+        float tau = 0.0f, e0 = _fminf(P->start, z) * 0.98f;
+        const float base = e0;
+        float3 S = v3(0.0f, 0.0f, 0.0f), G0 = v3(0.0f, 0.0f, 0.0f), Q = v3(0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < N && sigma > 0.0f; i++)
+        {
+            const float r = (float)(i + 1) / (float)N;
+            const float e1 = base + (z - base) * (0.35f * r + 0.65f * r * r), ds = (e1 - e0) * ray;
+            const float t = e0 + (e1 - e0) * jit;
+            e0 = e1;
+            const float X = dx * t, Y = dy * t;
+            const float shape = air_density(X - wx * t, Y - wy * t, t - P->dolly, t, P);
+            if (shape <= 0.0f) continue;
+            const float puff = P->texAmount > 0.0f ? air_texture(X - wx * t, Y - wy * t, t - P->dolly, t, P) : 1.0f;
+            const float d = sigma * shape * puff;
+            const float step = d * ds, tr = _expf(-tau), got = tr * (1.0f - _expf(-step));    // light this slab sends to the lens
+            const float lit = 1.0f + P->texAmount * 0.55f * (_fminf(puff, 2.2f) - 1.0f);        // thick smoke catches more light than thin
+            float3 J = amb;
+            // glow: a light at distance zl lights the air in front of it, the farther away the wider and weaker
+            if (P->glow > 0.0f || P->halo > 0.0f)
+            {
+                const float q = (zl - t) / zl;
+                const float back = q >= 0.0f ? 1.0f : _expf(6.0f * q) * 0.35f;
+                const float aq = _fabs(q), k = _fminf(_log2f(1.0f + aq * rs) + 0.6f, kmax);
+                const int ik = (int)k;
+                const float fk = k - (float)ik, w = back * P->glow * bal;
+                const float3 g = v3(w * hue.x * (G[ik].x + (G[ik + 1].x - G[ik].x) * fk), w * hue.y * (G[ik].y + (G[ik + 1].y - G[ik].y) * fk), w * hue.z * (G[ik].z + (G[ik + 1].z - G[ik].z) * fk));
+                // the ambient light already holds a part of the glow: the stronger of the two rules, they do not add up,
+                // so in an even bright sky the light scattered in equals the light scattered out
+                J = v3(_sqrtf(amb.x * amb.x + g.x * g.x), _sqrtf(amb.y * amb.y + g.y * g.y), _sqrtf(amb.z * amb.z + g.z * g.z));
+            }
+            G0.x += got * lit * J.x; G0.y += got * lit * J.y; G0.z += got * lit * J.z;
+            if (P->lampMode > 0)
+            {
+                const float ax = X - Lx, ay = Y - Ly, az = t - Lz, d2 = ax * ax + ay * ay + az * az, dl = _sqrtf(d2) + 1e-4f;
+                float E = lampE / (d2 + 0.04f * reach * reach) * _expf(-dl / reach * 0.35f - 0.5f * d * dl);
+                if (P->lampMode == 2)
+                {
+                    const float co = (ax * Bx + ay * By + az * Bz) * bl / dl;
+                    E *= ramp(cone - 0.02f - 0.35f * P->beamSoft * (1.0f - cone), cone + 0.35f * P->beamSoft * (1.0f - cone), co) * 3.0f;
+                    if (E > 0.0f && P->rayBreak > 0.0f)
+                    {
+                        const float ka2 = 5.0f / _fmaxf(_sqrtf(1.0f - cone * cone), 0.05f);
+                        const DN n = dnoise(ax / dl * ka2 + 2.7f, ay / dl * ka2, az / dl * ka2 + P->time * 0.15f, 1.0f, 0.0f);
+                        E *= 1.0f - P->rayBreak + P->rayBreak * 1.7f * ramp(-0.4f, 0.6f, n.v);
+                    }
+                }
+                // forward scattering: brightest when the air lies between the lamp and the lens
+                const float cs = (ax * X + ay * Y + az * t) / (dl * t * ray + 1e-6f), g = 0.62f;
+                const float ph = _fminf(0.45f + 0.55f * (1.0f - g * g) / _powf(_fmaxf(1.0f + g * g + 2.0f * g * cs, 1e-3f), 1.5f), 3.2f);
+                E *= ph;
+                if (P->lampShadow > 0.0f && E > 1e-4f)
+                {
+                    float block = 0.0f;
+                    for (int m = 0; m < M; m++)
+                    {
+                        const float s = ((float)m + jit) / (float)M, hz = t - az * s;
+                        if (hz < 0.01f) break;
+                        const float hu = (X - ax * s) / (hz * tf * asp) + 0.5f, hv = (Y - ay * s) / (hz * tf) + 0.5f;
+                        if (hu < 0.0f || hv < 0.0f || hu > 1.0f || hv > 1.0f) break;
+                        const float sz = tex(low, 0, 0, P->dw, P->dh, (int)(hu * (float)P->dw), (int)(hv * (float)P->dh)).w;
+                        const float in = hz - sz;                 // behind a surface, but not behind its back
+                        if (in < 0.10f + 0.6f * sz) block += ramp(0.04f, 0.30f, in / hz);
+                    }
+                    E *= _expf(-block * P->lampShadow * 14.0f / (float)M);
+                }
+                S.x += got * E * warm.x; S.y += got * E * warm.y; S.z += got * E * warm.z;
+            }
+            tau += step;
+        }
+        const float T = _expf(-tau);
+        // halo: the tight ring of light around a source, made in the thin air right at it
+        const float hw = 0.5f * P->halo * (1.0f - T) * ramp(0.4f, 0.95f, z / zl);
+        Q = v3(hw * ring(G[1].x, G[2].x, G[3].x, G[0].x), hw * ring(G[1].y, G[2].y, G[3].y, G[0].y), hw * ring(G[1].z, G[2].z, G[3].z, G[0].z));
+        float3 air = v3(G0.x + bal * hue.x * Q.x, G0.y + bal * hue.y * Q.y, G0.z + bal * hue.z * Q.z);
+        air = tint_air(air, P);
+        // thin air scatters some colours more than others; thick air is white again
+        const float3 kc = air_colour(P->airType);
+        air.x *= 1.0f + (kc.x - 1.0f) * T; air.y *= 1.0f + (kc.y - 1.0f) * T; air.z *= 1.0f + (kc.z - 1.0f) * T;
+        _tex2DVec4Write(dst, x, y, v4(air.x + S.x, air.y + S.y, air.z + S.z, T));
+    }
+}
+
+//@pass Clean vol low
+__KERNEL__ void DumanClean(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ vol, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float z = _tex2DVec4(low, x, y).w;
+        float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float w = 0.0f;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 c = tex(vol, 0, 0, P->dw, P->dh, x + i * P->lv, y + j * P->lv);
+                const float dz = (tex(low, 0, 0, P->dw, P->dh, x + i * P->lv, y + j * P->lv).w - z) / z;
+                const float k = _expf(-0.35f * (float)(i * i + j * j)) / (1.0f + 900.0f * dz * dz);
+                s.x += k * c.x; s.y += k * c.y; s.z += k * c.z; s.w += k * c.w; w += k;
+            }
+        w = 1.0f / w;
+        _tex2DVec4Write(dst, x, y, v4(s.x * w, s.y * w, s.z * w, s.w * w));
+    }
+}
+
+//@pass Final src low vol rays atlas
+__KERNEL__ void DumanFinal(__CONSTANTREF__ DumanParams *P, __TEXTURE2D__ src, __TEXTURE2D__ low, __TEXTURE2D__ vol, __TEXTURE2D__ rays, __TEXTURE2D__ atlas, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 o = _tex2DVec4(src, x, y);
+        float3 C = lin3(o, P->space);
+        const float u = ((float)x + 0.5f) / (float)P->dw, v = ((float)y + 0.5f) / (float)P->dh;
+
+        // --- joint upsampling: a coarse sample counts when its colour is the colour of this pixel
+        const float gx = u * (float)P->lw - 0.5f, gy = v * (float)P->lh - 0.5f;
+        const int ix = (int)_floorf(gx), iy = (int)_floorf(gy);
+        const float cr = _sqrtf(_fmaxf(C.x, 0.0f)), cg = _sqrtf(_fmaxf(C.y, 0.0f)), cb = _sqrtf(_fmaxf(C.z, 0.0f));
+        float4 V = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float z = 0.0f, w = 0.0f, hot = 0.0f;
+        for (int j = -1; j <= 2; j++)
+            for (int i = -1; i <= 2; i++)
+            {
+                const float4 l = tex(low, 0, 0, P->lw, P->lh, ix + i, iy + j), c = tex(vol, 0, 0, P->lw, P->lh, ix + i, iy + j);
+                const float fx = (float)(ix + i) - gx, fy = (float)(iy + j) - gy;
+                const float dr = _sqrtf(l.x) - cr, dg = _sqrtf(l.y) - cg, db = _sqrtf(l.z) - cb;
+                const float k = _expf(-1.1f * (fx * fx + fy * fy) - 60.0f * _fminf(dr * dr + dg * dg + db * db, 0.12f));
+                V.x += k * c.x; V.y += k * c.y; V.z += k * c.z; V.w += k * c.w; z += k * l.w; w += k; hot += k * ramp(0.80f, 1.0f, _fmaxf(l.x, _fmaxf(l.y, l.z)));
+            }
+        w = 1.0f / w;
+        V.x *= w; V.y *= w; V.z *= w; V.w *= w; z *= w; hot *= w;
+        const float T = sat1(V.w), veil = 1.0f - T;
+
+        // --- the lamp also lights the scene
+        if (P->lampMode > 0 && P->relight > 0.0f)
+        {
+            const float tf = P->tanf, asp = P->aspect, px = 1.0f / (float)P->lh;
+            const int lx = icl((int)(gx + 0.5f), 1, P->lw - 2), ly = icl((int)(gy + 0.5f), 1, P->lh - 2);
+            const float zx = 0.5f * (_tex2DVec4(low, lx + 1, ly).w - _tex2DVec4(low, lx - 1, ly).w) / px, zy = 0.5f * (_tex2DVec4(low, lx, ly + 1).w - _tex2DVec4(low, lx, ly - 1).w) / px;
+            const float X = (u - 0.5f) * asp * tf * z, Y = (v - 0.5f) * tf * z;
+            // a marked subject has no real shape, so it is lit as a flat figure; AI depth is, with its noise held back
+            const float body = P->depthMode == 0 || P->depthMode == 3 ? 0.0f : 1.0f;
+            float nx = body * _clampf(zx / (tf * z), -2.0f, 2.0f), ny = body * _clampf(zy / (tf * z), -2.0f, 2.0f), nz = -1.0f;
+            const float nl = 1.0f / _sqrtf(nx * nx + ny * ny + 1.0f);
+            const float Lz = P->lampZ, ax = (P->lampX - 0.5f) * asp * tf * Lz - X, ay = (P->lampY - 0.5f) * tf * Lz - Y, az = Lz - z;
+            const float d2 = ax * ax + ay * ay + az * az, dl = _sqrtf(d2) + 1e-4f, reach = 0.02f + 0.5f * P->lampReach * P->lampReach;
+            const float ndl = _fmaxf((nx * ax + ny * ay + nz * az) * nl / dl * 0.75f + 0.25f, 0.0f);
+            const float e = P->relight * P->lampPower * 2.5f * reach * reach / (d2 + 0.4f * reach * reach) * ndl, E = e / (1.0f + 0.25f * e);
+            const float3 c = lamp_tint(P->lampColor == 0 ? 1 : P->lampColor, P->lampColor == 0 ? 5200.0f : P->lampTemp, P->lampTint_r, P->lampTint_g, P->lampTint_b, v3(1.0f, 1.0f, 1.0f));
+            const float sh = P->space == 1 || P->space == 2 ? 1.0f : 0.0f;          // display-referred: lit things stop at white
+            C.x *= (1.0f + E * c.x) / (1.0f + sh * E * c.x * sat1(C.x)); C.y *= (1.0f + E * c.y) / (1.0f + sh * E * c.y * sat1(C.y)); C.z *= (1.0f + E * c.z) / (1.0f + sh * E * c.z * sat1(C.z));
+        }
+
+        // --- light that is scattered a little on its way softens what is far
+        float3 D = C;
+        if (P->diffusion > 0.0f && veil > 0.001f)
+        {
+            const float R = P->diffusion * (float)P->lh * 0.012f * veil + 0.6f;
+            float3 s = v3(0.0f, 0.0f, 0.0f);
+            float ws = 0.0f;
+            for (int i = 0; i < 20; i++)
+            {
+                const float r = R * _sqrtf(((float)i + 0.5f) / 20.0f), a = 2.39996323f * (float)i;
+                const float4 c = bil(low, 0, 0, P->lw, P->lh, gx + 0.5f + r * _cosf(a), gy + 0.5f + r * _sinf(a));
+                const float k = _expf(-1.5f * r * r / (R * R)) * ramp(0.55f, 0.9f, c.w / z);      // the subject does not bleed into the background
+                s.x += k * c.x; s.y += k * c.y; s.z += k * c.z; ws += k;
+            }
+            if (ws > 1e-3f)
+            {
+                const float m = _fminf(P->diffusion * 1.4f * veil, 1.0f) * _fminf(ws * 0.4f, 1.0f);
+                D.x += (s.x / ws - D.x) * m; D.y += (s.y / ws - D.y) * m; D.z += (s.z / ws - D.z) * m;
+            }
+        }
+
+        // --- extinction and scattering
+        const float3 kc = air_colour(P->airType);
+        const float at = P->attenuation;
+        const float Tr = _powf(T, at * kc.x), Tg = _powf(T, at * kc.y), Tb = _powf(T, at * kc.z);
+        float3 S = v3(V.x, V.y, V.z);
+        if (P->rayPower > 0.0f)
+        {
+            const float4 r = cub(rays, 0, 0, P->aw, P->ah, u * (float)P->aw, v * (float)P->ah);
+            const Lev top = level(P->aw, P->ah, P->levels - 1);
+            const float4 mean = _tex2DVec4(atlas, half_x(P->aw) + top.x, top.y);
+            const float g = P->rayPower * 2.0f * veil / (1.0f + 1.2f * lum3(v3(mean.x, mean.y, mean.z)));
+            const float3 q = tint_air(v3(r.x * g, r.y * g, r.z * g), P);
+            S.x += q.x; S.y += q.y; S.z += q.z;
+        }
+        // --- dust: specks between lens and scene, lit by the light that is really there
+        if (P->dust > 0.0f)
+        {
+            float d = 0.0f;
+            for (int k = 0; k < 3; k++)
+            {
+                const float t = k == 0 ? 0.07f : (k == 1 ? 0.16f : 0.34f);
+                if (t > z * 1.05f) break;
+                const float f = k == 0 ? 7.0f : (k == 1 ? 13.0f : 24.0f), sp = P->time * (0.05f + 0.02f * (float)k);
+                const float X = (u - P->anchorX) * P->aspect * f + P->flowX * sp * 1.3f, Y = (v - P->anchorY) * f + P->flowY * sp * 1.3f + 0.4f * sp;
+                for (int j = -1; j <= 1; j++)
+                    for (int i = -1; i <= 1; i++)
+                    {
+                        const int cx = (int)_floorf(X) + i, cy = (int)_floorf(Y) + j;
+                        const unsigned int h = hash3(cx, cy, 77 + k + (int)P->seed);
+                        if (h01(h, 1) > 0.35f + 0.4f * P->dust) continue;
+                        const float ph = 6.2831853f * h01(h, 2), wob = P->time * (0.25f + 0.5f * h01(h, 3));
+                        const float qx = (float)cx + 0.5f + 0.4f * (h01(h, 4) - 0.5f) + 0.28f * _sinf(wob + ph) - X, qy = (float)cy + 0.5f + 0.4f * (h01(h, 5) - 0.5f) + 0.28f * _cosf(wob * 0.8f + ph) - Y;
+                        const float sz = (k == 0 ? 0.075f : (k == 1 ? 0.034f : 0.022f)) * (0.35f + 1.1f * h01(h, 6) * h01(h, 7));
+                        const float q = _sqrtf(qx * qx + qy * qy) / sz;
+                        if (q > 1.3f) continue;
+                        const float glint = 0.35f + 0.65f * _powf(0.5f + 0.5f * _sinf(P->time * (0.8f + 2.0f * h01(h, 8)) + ph), 3.0f);
+                        d += (1.0f - ramp(0.55f, 1.25f, q)) * glint * (k == 0 ? 0.22f : (k == 1 ? 0.6f : 1.0f)) * h01(h, 9);
+                    }
+            }
+            const float l = 3.2f * P->dust * d;
+            S.x += l * (S.x + 0.02f * veil); S.y += l * (S.y + 0.02f * veil); S.z += l * (S.z + 0.02f * veil);
+        }
+
+        // a clipped lamp is far brighter than the picture says: haze takes from what was cut off first
+        const float full = 1.0f + 10.0f * P->recover * hot * hot * hot;
+        const float hr0 = Tr + (Tg - Tr) * hot, hb0 = Tb + (Tg - Tb) * hot;                          // and it goes out white, not yellow
+        const float3 added = S;
+        float3 R = v3(D.x * _fminf(hr0 * full, _fmaxf(hr0, 1.0f)), D.y * _fminf(Tg * full, _fmaxf(Tg, 1.0f)), D.z * _fminf(hb0 * full, _fmaxf(hb0, 1.0f)));
+        // on a display-referred picture light adds up to white and no further, softly
+        if (P->space == 1 || P->space == 2)
+        {
+            const float mr = _fmaxf(1.0f - R.x, 1e-3f), mg = _fmaxf(1.0f - R.y, 1e-3f), mb = _fmaxf(1.0f - R.z, 1e-3f);
+            S.x = mr * (1.0f - _expf(-S.x / mr)); S.y = mg * (1.0f - _expf(-S.y / mg)); S.z = mb * (1.0f - _expf(-S.z / mb));
+        }
+        R.x += S.x; R.y += S.y; R.z += S.z;
+
+        // --- grain sits on the film, not in the scene: haze must not wash it away
+        if (P->keepGrain > 0.0f && veil > 0.0f)
+        {
+            float3 m = v3(0.0f, 0.0f, 0.0f);
+            for (int j = -1; j <= 1; j++)
+                for (int i = -1; i <= 1; i++)
+                {
+                    const float4 c = tex(src, 0, 0, P->sw, P->sh, x + i, y + j);
+                    const float k = (i == 0 ? 0.5f : 0.25f) * (j == 0 ? 0.5f : 0.25f);
+                    m.x += k * c.x; m.y += k * c.y; m.z += k * c.z;
+                }
+            const float g = P->keepGrain * veil;
+            const float hr = o.x - m.x, hg = o.y - m.y, hb = o.z - m.z;
+            R.x = to_lin(from_lin(R.x, P->space) + g * hr / (1.0f + 1600.0f * hr * hr), P->space);
+            R.y = to_lin(from_lin(R.y, P->space) + g * hg / (1.0f + 1600.0f * hg * hg), P->space);
+            R.z = to_lin(from_lin(R.z, P->space) + g * hb / (1.0f + 1600.0f * hb * hb), P->space);
+        }
+
+        float a = o.w;
+        float4 out;
+        if (P->view == 1) { const float g = sat1((1.0f / z - 1.0f) / (1.0f / _fmaxf(P->nearest, 0.01f) - 1.0f)); out = v4(g, g, g, a); }
+        else if (P->view == 2)
+        {
+            const float4 g = cub(atlas, half_x(P->aw), 0, P->aw, P->ah, u * (float)P->aw, v * (float)P->ah);
+            out = v4(from_lin(0.04f * C.x + g.x * 0.5f, P->space), from_lin(0.04f * C.y + g.y * 0.5f, P->space), from_lin(0.04f * C.z + g.z * 0.5f, P->space), a);
+        }
+        else if (P->view == 3) out = v4(from_lin(added.x, P->space), from_lin(added.y, P->space), from_lin(added.z, P->space), a);
+        else if (P->view == 4) out = v4(veil, veil, veil, a);
+        else
+        {
+            const float m = P->amount;
+            C = lin3(o, P->space);
+            out = v4(from_lin(C.x + (R.x - C.x) * m, P->space), from_lin(C.y + (R.y - C.y) * m, P->space), from_lin(C.z + (R.z - C.z) * m, P->space), a);
+            // half a step of 10 bit noise: long soft gradients do not band
+            const unsigned int h = hash3(x, y, P->frame);
+            const float n = (h01(h, 1) + h01(h, 2) - 1.0f) * (P->space == 0 ? 0.0f : 1.0f / 1023.0f) * _fminf(veil * 20.0f, 1.0f) * m;      // linear is float: nothing to hide
+            out.x += n; out.y += n; out.z += n;
+            if (m <= 0.0f) out = o;
+        }
+        if (P->matte == 1) out.w = veil;
+        _tex2DVec4Write(dst, x, y, out);
+    }
+}
