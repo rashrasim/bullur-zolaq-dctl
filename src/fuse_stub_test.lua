@@ -188,6 +188,27 @@ if S.I.shape then
     set("light", 0); check(not shown("lightC"), "no light hides its colour")
     S.I.MotionFile.v = "x.csv"; S.NotifyChanged(S.I.MotionFile, { Value = "x.csv" }, 0); check(shown("MotionAmount"), "a motion file shows its controls")
     S.I.MotionFile.v = ""; S.NotifyChanged(S.I.MotionFile, { Value = "" }, 0); check(not shown("MotionAmount"), "no motion file hides its controls")
+elseif S.I.Progress then
+    set("mode", 0); check(shown("pLen") and not shown("gW") and not shown("sDelay") and shown("Before"), "pull shows its own controls")
+    set("mode", 1); check(shown("gW") and not shown("band") and not shown("After"), "glass shows its own controls")
+    set("mode", 2); check(shown("sDelay") and not shown("gW") and shown("After"), "spectrum shows its own controls")
+    set("neg", 0); check(not shown("negP"), "no negative hides its position")
+    set("neg", 2); check(shown("negP"), "a negative shows its position")
+    -- Progress driven by the Edit page: 0 on the first frame, 1 on the last one
+    for _, n in ipairs({ 4, 8, 13, 24 }) do
+        local keep = S.I.Progress.GetSource
+        local at = function(t) return math.max(0, math.min(1, t / (n - 1))) end
+        S.I.Progress.GetValue = function(s, r) return { Value = at(r.Time) } end
+        S.I.Progress.GetSource = function(s, t) return { Value = at(t) } end
+        for f = 0, n - 1 do
+            req.Time = f
+            S.Process(req)
+            check(NODE.set.ui_len == n, "length found " .. tostring(NODE.set.ui_len) .. " instead of " .. n)
+            check(math.abs(NODE.set.prog - (f + 0.5) / n) < 1e-6, "progress at the middle of frame " .. f)
+        end
+        S.I.Progress.GetValue, S.I.Progress.GetSource = nil, nil
+    end
+    req.Time = 7
 elseif S.I.LightPos then
     set("type", 0); check(not shown("cone") and not shown("ldist"), "a sun hides beam controls")
     set("type", 2); check(shown("cone") and shown("AimPos") and shown("ldist"), "a beam shows its controls")
@@ -224,7 +245,7 @@ for n = 1, 40 do
 end
 print("surprise looks 40")
 S.NotifyChanged(S.I.ResetPos, Number(1), 0)
-local c = S.I.Center or S.I.FocusCenter or S.I.LightPos
+local c = S.I.Center or S.I.FocusCenter or S.I.LightPos or S.I.Before
 check(c.x == 0.5 and c.y == 0.5, "Reset Placement centres the glass")
 
 req.IsQuick = function() return true end

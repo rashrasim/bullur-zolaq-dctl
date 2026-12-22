@@ -86,6 +86,8 @@ TEMPLATE_CHECK = r"""
 local ok, err = pcall(function()
 ordered = function() return function(t) return t end end
 local function ctor(name) return function(t) t.__ctor = name; return t end end
+LUTLookup, LUTBezier, Input = ctor('LUTLookup'), ctor('LUTBezier'), ctor('In')
+FuID = function(t) return t end
 GroupOperator, InstanceInput, InstanceOutput, GroupInfo, OperatorInfo = ctor('G'), ctor('I'), ctor('O'), ctor('GI'), ctor('OI')
 Fuse = setmetatable({}, { __index = function(_, k) return function(t) t.__fuse = k; return t end end })
 local f = assert(io.open(SETTING, 'r')); local txt = f:read('*a'); f:close()
@@ -97,7 +99,15 @@ for id in fuse:gmatch('self:AddInput%("[^"]*", "([%w_]+)"') do ids[id] = true en
 local cls = fuse:match('FuRegisterClass%("([%w_]+)"')
 local bad, n, group = 0, 0, nil
 for k, v in pairs(s.Tools) do group = v end
-for k, v in pairs(group.Tools) do assert(v.__fuse == cls, 'tool class mismatch') end
+for k, v in pairs(group.Tools) do
+    assert(v.__fuse == cls or v.__ctor == 'LUTLookup' or v.__ctor == 'LUTBezier', 'tool class mismatch')
+    for id, i in pairs(v.Inputs or {}) do                  -- every link inside the macro ends at a tool that exists
+        if v.__fuse then assert(ids[id], 'link to a missing control ' .. id) end
+        if i.SourceOp then assert(group.Tools[i.SourceOp], 'link from a missing tool ' .. i.SourceOp) end
+    end
+end
+if DRIVE then assert(group.Tools.SinmaTime.Inputs.Source.Value[1] == DRIVE and group.Tools[cls .. '1'].Inputs.Progress.SourceOp == 'SinmaTime', 'progress is not driven') end
+if DRIVE == 'Transition' then assert(group.Inputs.MainInput2.Source == 'NextShot') end
 for k, v in pairs(group.Inputs) do n = n + 1; if not ids[v.Source] then bad = bad + 1 end end
 assert(group.Outputs.MainOutput1.Source == 'Output' and group.Inputs.MainInput1.Source == 'Input')
 print(string.format('RESULT %d %d', n, bad))
@@ -108,15 +118,21 @@ if not ok then print('RESULT ERROR ' .. tostring(err)) end
 
 def run_template(plugin):
     """The Edit page macro must parse and point only at controls the Fuse creates."""
-    setting = ROOT / "Templates" / "Edit" / "Effects" / f"{BF.SPECS[plugin]['name']}.setting"
+    one_template(plugin, "Effects", "Duration" if plugin == "Sinma" else None)
+    if plugin == "Sinma":
+        one_template(plugin, "Transitions", "Transition")
+
+
+def one_template(plugin, folder, drive):
+    setting = ROOT / "Templates" / "Edit" / folder / f"{BF.SPECS[plugin]['name']}.setting"
     fuse = ROOT / "Fuses" / f"{plugin}.fuse"
     tmp = Path(tempfile.mkdtemp()) / "tpl.lua"
-    tmp.write_text(f"SETTING = [[{setting.as_posix()}]]\nFUSE = [[{fuse.as_posix()}]]\n" + TEMPLATE_CHECK, encoding="ascii")
+    tmp.write_text((f"DRIVE = '{drive}'\n" if drive else "") + f"SETTING = [[{setting.as_posix()}]]\nFUSE = [[{fuse.as_posix()}]]\n" + TEMPLATE_CHECK, encoding="ascii")
     r = subprocess.run([FUSCRIPT, "-l", "lua", str(tmp)], capture_output=True, text=True, timeout=60)
     line = next((l for l in (r.stdout + r.stderr).splitlines() if l.startswith("RESULT")), "RESULT none")
     parts = line.split()
     ok = len(parts) == 3 and parts[1].isdigit() and int(parts[1]) > 10 and parts[2] == "0"
-    check(f"{plugin} Edit page template", ok, line[7:])
+    check(f"{plugin} Edit page template in {folder}", ok, line[7:])
 
 
 # ------------------------------------------------------------------ GPU
@@ -185,7 +201,28 @@ def fuse_render(plugin, decl, mod, values, src, env, w, h):
     return flipped(out, w, h)
 
 
+def run_gpu_sinma():
+    """Both hosts, the DCTL transition and the Fuse, must give the same picture."""
+    from sinma_gpu import Transition
+    __import__("os").environ["HARNESS_NVRTC_OPTS"] = "--fmad=false"
+    decl, src = fuse_parts("Sinma")
+    mod, log = H.compile_module(PRELUDE + f"typedef struct {{\n{decl}\n}} SinmaParams;\n" + src)
+    check("Sinma kernel compiles in the Fuse dialect", True, log[:200])
+    w, h = 720, 1280
+    a, b = H.make(b"scene", w, h), H.make(b"ramp", w, h)
+    for n, t in preset_texts("Sinma").items():
+        vals = {c["var"]: c["default"] for c in BF.parse_ui(t)}
+        vals.update(ui_quality=1, imgW=w, imgH=h, frame=0, useEnv=1, depthChan=0)
+        T, worst = Transition(t), 0.0
+        for p in (0.0, 0.2, 0.45, 0.55, 0.8, 1.0):
+            r = H.compare(fuse_render("Sinma", decl, mod, {**vals, "prog": p}, a, b, w, h), T(a, b, w, h, p), w, h)
+            worst = max(worst, r["max"], float(r["bad"]))
+        check(f"Sinma Fuse = DCTL: {n}", worst < 2e-5, f"max difference {worst:.1e}")
+
+
 def run_gpu(plugin):
+    if plugin == "Sinma":
+        return run_gpu_sinma()
     # both sides without fused multiply-add, so equal code must give equal bits
     __import__("os").environ["HARNESS_NVRTC_OPTS"] = "--fmad=false"
     decl, src = fuse_parts(plugin)

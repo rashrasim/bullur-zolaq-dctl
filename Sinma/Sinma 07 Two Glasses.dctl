@@ -1,0 +1,303 @@
+// ============================================================================
+//  SINMA - Prism Transitions for DaVinci Resolve Studio       [Sinma 07 Two Glasses]
+//  A piece of glass passes the lens exactly on the cut. Three ways:
+//    Pull      one side of the frame stays sharp, the other is drawn out in bands
+//    Edge      a glass bar crosses the frame, the next shot is already behind it
+//    Spectrum  every colour of light cuts to the next shot at its own moment
+//  GENERATED FILE: edit src/sinma.template.dctl and run src/build_sinma.py
+// ============================================================================
+DEFINE_UI_PARAMS(ui_mode, Mode, DCTLUI_COMBO_BOX, 1, { MD_PULL, MD_EDGE, MD_SPEC }, { Pull, Glass Edge, Spectrum })
+DEFINE_UI_PARAMS(ui_str, Strength, DCTLUI_SLIDER_FLOAT, 0.6, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_dir, Direction, DCTLUI_SLIDER_FLOAT, 160.0, -180.0, 180.0, 0.5)
+DEFINE_UI_PARAMS(ui_curve, Timing, DCTLUI_COMBO_BOX, 0, { CV_HIT, CV_SOFT, CV_LATE }, { Hit, Soft, Burst At Cut })
+DEFINE_UI_PARAMS(ui_len, Length In Frames, DCTLUI_SLIDER_INT, 16, 2, 60, 1)
+DEFINE_UI_PARAMS(ui_rain, Rainbow, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_ax, Sharp Point X Before, DCTLUI_SLIDER_FLOAT, 0.45, 0.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_ay, Sharp Point Y Before, DCTLUI_SLIDER_FLOAT, 0.6, 0.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_bx, Sharp Point X After, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.005)
+DEFINE_UI_PARAMS(ui_by, Sharp Point Y After, DCTLUI_SLIDER_FLOAT, 0.6, 0.0, 1.0, 0.005)
+
+DEFINE_UI_PARAMS(ui_pLen, Pull Length, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_pSoft, Pull Edge Softness, DCTLUI_SLIDER_FLOAT, 0.35, 0.01, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_band, Pull Bands, DCTLUI_SLIDER_FLOAT, 9.0, 1.0, 40.0, 0.5)
+DEFINE_UI_PARAMS(ui_bandC, Band Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_bandH, Band Hardness, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_hi, Highlight Pull, DCTLUI_SLIDER_FLOAT, 0.4, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_ret, Return Side, DCTLUI_COMBO_BOX, 0, { RT_OPP, RT_SAME }, { Opposite, Same })
+
+DEFINE_UI_PARAMS(ui_gW, Glass Width, DCTLUI_SLIDER_FLOAT, 0.26, 0.05, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_gBend, Glass Bend, DCTLUI_SLIDER_FLOAT, 0.42, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_gSoft, Glass Edge Softness, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_gLit, Glass Edge Light, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_gNum, Glass Count, DCTLUI_SLIDER_INT, 2, 1, 3, 1)
+
+DEFINE_UI_PARAMS(ui_sDelay, Color Delay, DCTLUI_SLIDER_FLOAT, 0.95, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(ui_sSpread, Color Spread, DCTLUI_SLIDER_FLOAT, 0.37, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_sFace, Clear Area Size, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(ui_neg, Negative Frames, DCTLUI_SLIDER_INT, 0, 0, 8, 1)
+DEFINE_UI_PARAMS(ui_negP, Negative Position, DCTLUI_COMBO_BOX, 0, { NP_CUT, NP_BEFORE, NP_AFTER }, { On The Cut, Before Cut, After Cut })
+DEFINE_UI_PARAMS(ui_negM, Negative Mix, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(ui_flash, Exposure Kick, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(ui_seed, Variation, DCTLUI_SLIDER_INT, 0, 0, 99, 1)
+
+DEFINE_UI_PARAMS(ui_space, Input Gamma, DCTLUI_COMBO_BOX, 0, { CS_REC709, CS_SRGB, CS_LINEAR, CS_DI, CS_ACESCCT, CS_LOGC3, CS_LOGC4, CS_SLOG3, CS_VLOG, CS_LOG3G10 }, { Rec709 Gamma 2.4, sRGB, Linear, DaVinci Intermediate, ACEScct, ARRI LogC3, ARRI LogC4, Sony SLog3, Panasonic VLog, RED Log3G10 })
+DEFINE_UI_PARAMS(ui_quality, Quality, DCTLUI_COMBO_BOX, 1, { QL_DRAFT, QL_STANDARD, QL_HIGH, QL_FINAL }, { Draft, Standard, High, Final Render })
+
+#ifndef G_HOST_DEFINED
+#define G_FROM(x, y, h) make_float4(_tex2D(p_FromTexR, x, y), _tex2D(p_FromTexG, x, y), _tex2D(p_FromTexB, x, y), _tex2D(p_FromTexA, x, y))
+#define G_TO(x, y, h) make_float4(_tex2D(p_ToTexR, x, y), _tex2D(p_ToTexG, x, y), _tex2D(p_ToTexB, x, y), _tex2D(p_ToTexA, x, y))
+#endif
+
+#define G_PI 3.14159265f
+
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return make_float3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return make_float3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+
+
+// ------------------------------------------------------------------ helpers ---
+// Weight of a wavelength in red, green and blue; l runs from 0 (red) to 1 (violet).
+__DEVICE__ float3 s_spec(float l)
+{
+    const float r = (l - 0.12f) / 0.24f, g = (l - 0.50f) / 0.22f, b = (l - 0.88f) / 0.24f;
+    return make_float3(_expf(-r * r), _expf(-g * g), _expf(-b * b));
+}
+
+// Smooth random curve 0..1; hard = 1 turns the slopes into steps.
+__DEVICE__ float s_curve(float v, float hard, int seed)
+{
+    const float i = _floorf(v);
+    const float w = 0.5f * (1.0f - 0.97f * hard);
+    const float f = g_smooth(0.5f - w, 0.5f + w, v - i);
+    return _mix(g_rand((int)i, 3, 0, seed), g_rand((int)i + 1, 3, 0, seed), f);
+}
+
+// Beyond the frame the picture is mirrored, like in a real prism held close to the lens.
+__DEVICE__ int s_mirror(float x, int n)
+{
+    const float m = 2.0f * (float)n;
+    float t = x - m * _floorf(x / m);
+    if (t >= (float)n) t = m - t;
+    return max(0, min((int)_floorf(t), n - 1));
+}
+
+// One pixel of the shot before (to = 0) or after the cut (to = 1), in linear light.
+// Alpha is premultiplied, so titles with a transparent background work too.
+__DEVICE__ float4 s_get(__TEXTURE__ p_FromTexR, __TEXTURE__ p_FromTexG, __TEXTURE__ p_FromTexB, __TEXTURE__ p_FromTexA, __TEXTURE__ p_ToTexR, __TEXTURE__ p_ToTexG, __TEXTURE__ p_ToTexB, __TEXTURE__ p_ToTexA, int W, int H, int space, int to, float x, float y)
+{
+    const int ix = s_mirror(x, W), iy = s_mirror(y, H);
+    float4 c;
+    if (to) c = G_TO(ix, iy, H);
+    else c = G_FROM(ix, iy, H);
+    c.x = g_toLin1(c.x, space); c.y = g_toLin1(c.y, space); c.z = g_toLin1(c.z, space);
+    if (!(c.x > -1.0e4f && c.x < 1.0e6f)) c.x = 0.0f;       // broken source pixels must not spread along a streak
+    if (!(c.y > -1.0e4f && c.y < 1.0e6f)) c.y = 0.0f;
+    if (!(c.z > -1.0e4f && c.z < 1.0e6f)) c.z = 0.0f;
+    return c;
+}
+
+// Running sum with its own weight for every colour, so that grey stays grey.
+typedef struct { float r, g, b, a, wr, wg, wb, wa; } SAcc;
+__DEVICE__ SAcc s_zero() { SAcc s; s.r = s.g = s.b = s.a = s.wr = s.wg = s.wb = s.wa = 0.0f; return s; }
+__DEVICE__ SAcc s_add(SAcc s, float4 c, float3 w, float gain, float lit)
+{
+    s.r += c.x * w.x * gain * lit; s.g += c.y * w.y * gain * lit; s.b += c.z * w.z * gain * lit;
+    s.wr += w.x * gain; s.wg += w.y * gain; s.wb += w.z * gain;
+    const float m = (w.x + w.y + w.z) * gain / 3.0f;
+    s.a += c.w * m; s.wa += m;
+    return s;
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float4 transition(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_FromTexR, __TEXTURE__ p_FromTexG, __TEXTURE__ p_FromTexB, __TEXTURE__ p_FromTexA, __TEXTURE__ p_ToTexR, __TEXTURE__ p_ToTexG, __TEXTURE__ p_ToTexB, __TEXTURE__ p_ToTexA)
+{
+    const float prog = _clampf(TRANSITION_PROGRESS, 0.0f, 1.0f);
+    const int W = p_Width, H = p_Height, space = ui_space;
+    const int to = prog >= 0.5f - 1.0e-4f;                                  // the cut itself
+    const float4 raw0 = G_FROM(p_X, p_Y, p_Height);
+    const float4 raw1 = G_TO(p_X, p_Y, p_Height);
+    if (prog <= 0.0f) return raw0;
+    if (prog >= 1.0f) return raw1;
+
+    const float fw = (float)W, fh = (float)H;
+    const float unit = _fminf(fw, fh);                                      // lengths are parts of the short side, so 9:16 and 16:9 feel alike
+    const float x = (float)p_X + 0.5f, y = (float)p_Y + 0.5f;
+    const float ang = ui_dir * G_PI / 180.0f;
+    const float dx = _cosf(ang), dy = -_sinf(ang);                          // 0 right, 90 up
+    const float ax = (to ? ui_bx : ui_ax) * fw, ay = (1.0f - (to ? ui_by : ui_ay)) * fh;
+
+    const float q = 2.0f * prog - 1.0f, away = _fabs(q);                    // -1 .. 0 at the cut .. 1
+    float s = 1.0f - away, pos = q;                                         // strength, and the way of the glass
+    if (ui_curve == CV_HIT) s = _powf(_fmaxf(s, 0.0f), 1.15f);
+    else if (ui_curve == CV_SOFT) { s = g_smooth(0.0f, 1.0f, s); pos = 2.0f * g_smooth(0.0f, 1.0f, prog) - 1.0f; }
+    else { s = _powf(_fmaxf(s, 0.0f), 2.6f); pos = _copysignf(_powf(away, 0.55f), q); }
+
+    const int N = ui_quality == QL_DRAFT ? 24 : (ui_quality == QL_STANDARD ? 64 : (ui_quality == QL_HIGH ? 128 : 256));
+    // interleaved gradient noise: neighbouring pixels take evenly spread positions, so the eye averages them
+    const float ign = g_frac(52.9829189f * g_frac(0.06711056f * (float)p_X + 0.00583715f * (float)p_Y));
+    const float r1 = g_rand(p_X, p_Y, 0, 5);
+    SAcc acc = s_zero();
+    int touched = 0, side = to;                                             // untouched pixels return the source of their side bit for bit
+
+    if (ui_mode == MD_PULL)
+    {
+        const float sg = (to && ui_ret == RT_OPP) ? -1.0f : 1.0f;           // the new shot gathers from the other side: one gesture
+        const float ux = dx * sg, uy = dy * sg;
+        const float u = ((x - ax) * ux + (y - ay) * uy) / unit;
+        const float v = (-(x - ax) * dy + (y - ay) * dx) / unit;
+        const float bands = 0.35f + 1.1f * s_curve(v * ui_band + 20.0f, ui_bandH, 31 + ui_seed) * (0.6f + 0.4f * s_curve(v * ui_band * 3.4f + 50.0f, ui_bandH, 131 + ui_seed));
+        const float reach = 2.1f * ui_str * ui_pLen * s * unit * _mix(0.85f, bands, ui_bandC) * g_smooth(-0.15f * ui_pSoft, 0.85f * ui_pSoft, u);
+        if (reach > 0.25f)
+        {
+            touched = 1;
+            for (int i = 0; i < N; i++)
+            {
+                const float t = ((float)i + ign) / (float)N, d = reach * t;
+                const float ja = g_frac(r1 + (float)i * 0.6180340f), jb = g_frac(ign + (float)i * 0.7548777f);
+                const float4 c = s_get(p_FromTexR, p_FromTexG, p_FromTexB, p_FromTexA, p_ToTexR, p_ToTexG, p_ToTexB, p_ToTexA, W, H, space, to, x - ux * d + ja - 0.5f, y - uy * d + jb - 0.5f);
+                const float3 sp = s_spec(t);
+                const float3 w = make_float3(_mix(1.0f, 0.34f + 0.90f * sp.x, ui_rain), _mix(1.0f, 0.34f + 0.90f * sp.y, ui_rain), _mix(1.0f, 0.34f + 0.90f * sp.z, ui_rain));
+                const float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+                const float gain = _powf(1.0f - t, 0.7f) * (1.0f + ui_hi * 4.0f * g_smooth(0.35f, 1.0f, lum) * t);
+                acc = s_add(acc, c, w, gain, 1.0f);
+            }
+        }
+    }
+    else if (ui_mode == MD_EDGE)
+    {
+        const float wd = ui_gW * unit * (0.35f + 0.65f * _fminf(ui_str / 0.6f, 1.6f));
+        const float rad = (0.004f + 0.10f * ui_gSoft) * unit;               // size of the lens opening seen on the glass
+        const float n = (float)ui_gNum, gap = 0.28f;
+        const float block = wd * (n + gap * (n - 1.0f));
+        const float ext = 0.5f * (_fabs(dx) * fw + _fabs(dy) * fh) + 0.5f * block + rad + 2.0f;
+        const float along = (x - 0.5f * fw) * dx + (y - 0.5f * fh) * dy;    // the glass travels in this direction
+        const float front = pos * ext;                                      // middle of the group of bars
+        const float e = along - front;                                      // > 0: the glass has not arrived yet
+        side = e <= 0.0f;
+        touched = _fabs(e) <= 0.5f * block + rad;                           // clear air on both sides of the glass
+        for (int i = 0; touched && i < N; i++)
+        {
+            const float l = ((float)i + ign) / (float)N;
+            const float lens = 2.0f * g_frac(r1 + (float)i * 0.6180340f) - 1.0f;
+            const float z = e + rad * lens;
+            const float k = (0.5f * block - z) / (wd * (1.0f + gap));       // which bar: 0 is the leading one
+            const float bi = _floorf(k), c = 0.5f - (k - bi) * (1.0f + gap);        // .5 front edge .. -.5 rear edge, below that the gap
+            float shift = 0.0f, lit = 1.0f;
+            int see = z <= 0.0f;
+            if (z < 0.5f * block && bi >= 0.0f && bi < n && c >= -0.5f)
+            {
+                const float bend = (0.62f + 0.5f * _fabs(c)) * (1.0f + 0.9f * ui_rain * (l - 0.5f));
+                shift = (c > 0.0f ? -1.0f : 1.0f) * bend * ui_gBend * unit;
+                see = c > 0.0f;                                             // front face looks ahead in time, rear face looks back
+                const float ed = (0.5f - _fabs(c)) / 0.035f, mid = c / 0.02f;
+                lit = 1.0f + ui_gLit * (0.9f * _expf(-ed * ed) + 0.35f * _expf(-mid * mid));
+            }
+            const float ja = g_frac(ign + (float)i * 0.7548777f), jb = g_frac(r1 + (float)i * 0.5698403f);
+            const float4 col = s_get(p_FromTexR, p_FromTexG, p_FromTexB, p_FromTexA, p_ToTexR, p_ToTexG, p_ToTexB, p_ToTexA, W, H, space, see, x + dx * shift + ja - 0.5f, y + dy * shift + jb - 0.5f);
+            const float3 sp = s_spec(l);
+            const float3 w = make_float3(_mix(1.0f, 0.34f + 0.90f * sp.x, ui_rain), _mix(1.0f, 0.34f + 0.90f * sp.y, ui_rain), _mix(1.0f, 0.34f + 0.90f * sp.z, ui_rain));
+            acc = s_add(acc, col, w, 1.0f, lit);
+        }
+    }
+    else
+    {
+        // the sharp point walks from the old face to the new one
+        const float m0 = g_smooth(-0.6f, 0.6f, pos);
+        const float cx = _mix(ui_ax, ui_bx, m0) * fw, cy = (1.0f - _mix(ui_ay, ui_by, m0)) * fh;
+        const float ex = (x - cx) / unit, ey = (y - cy) / unit;
+        const float r = _sqrtf(ex * ex * 0.55f + ey * ey);
+        const float amt = 0.30f + 0.95f * g_smooth(0.45f * ui_sFace, 0.45f * ui_sFace + 0.55f, r);
+        const float wave = ui_curve == CV_LATE ? s : _powf(_fmaxf(1.0f - pos * pos, 0.0f), 0.8f);
+        const float reach = 1.35f * ui_str * ui_sSpread * unit * wave * amt;
+        const float soft = 0.16f, span = 0.5f * ui_sDelay + soft + 0.02f;   // at both ends every colour has finished
+        touched = 1;
+        for (int i = 0; i < N; i++)
+        {
+            const float l = ((float)i + ign) / (float)N, o = 2.0f * l - 1.0f;
+            const float m = g_smooth(-soft, soft, pos * span - (l - 0.5f) * ui_sDelay);
+            const float sh = reach * _copysignf(_powf(_fabs(o), 1.6f), o);
+            const float ja = g_frac(r1 + (float)i * 0.6180340f), jb = g_frac(ign + (float)i * 0.7548777f);
+            const float px = x + dx * sh + ja - 0.5f, py = y + dy * sh + jb - 0.5f;
+            const float3 sp = s_spec(l);
+            const float3 w = make_float3(_mix(0.4f, 0.02f + sp.x, ui_rain), _mix(0.4f, 0.02f + sp.y, ui_rain), _mix(0.4f, 0.02f + sp.z, ui_rain));
+            if (m < 1.0f) acc = s_add(acc, s_get(p_FromTexR, p_FromTexG, p_FromTexB, p_FromTexA, p_ToTexR, p_ToTexG, p_ToTexB, p_ToTexA, W, H, space, 0, px, py), w, 1.0f - m, 1.0f);
+            if (m > 0.0f) acc = s_add(acc, s_get(p_FromTexR, p_FromTexG, p_FromTexB, p_FromTexA, p_ToTexR, p_ToTexG, p_ToTexB, p_ToTexA, W, H, space, 1, px, py), w, m, 1.0f);
+        }
+    }
+
+    // --- negative and exposure kick: counted in frames around the cut, only once per transition
+    const float len = _fmaxf((float)ui_len, 2.0f), hn = (float)ui_neg / len;
+    const float n0 = 0.5f - (ui_negP == NP_CUT ? 0.5f * hn : (ui_negP == NP_BEFORE ? hn : 0.0f)) - 1.0e-4f;
+    const int neg = ui_neg > 0 && ui_negM > 0.0f && prog >= n0 && prog < n0 + hn;
+    const float kick = ui_flash * _expf(-(q * 0.5f * len) * (q * 0.5f * len) / 2.0f);
+
+    const float4 src = side ? raw1 : raw0;
+    if (!touched && !neg && kick < 1.0e-4f) return src;
+
+    float3 lin;
+    float alpha;
+    if (touched)
+    {
+        alpha = acc.a / _fmaxf(acc.wa, 1.0e-6f);
+        lin = make_float3(acc.r / _fmaxf(acc.wr, 1.0e-6f), acc.g / _fmaxf(acc.wg, 1.0e-6f), acc.b / _fmaxf(acc.wb, 1.0e-6f));
+    }
+    else { alpha = src.w; lin = g_toLin(make_float3(src.x, src.y, src.z), space); }
+
+    if (kick >= 1.0e-4f) { const float g = 1.0f + kick; lin = make_float3(lin.x * g, lin.y * g, lin.z * g); }
+    if (neg)
+    {
+        // inverted the way the eye sees it: on display values, not on light
+        const float3 v = make_float3(_powf(_clampf(lin.x, 0.0f, 1.0f), 1.0f / 2.4f), _powf(_clampf(lin.y, 0.0f, 1.0f), 1.0f / 2.4f), _powf(_clampf(lin.z, 0.0f, 1.0f), 1.0f / 2.4f));
+        const float3 i = make_float3(_powf(_fmaxf(alpha - v.x, 0.0f), 2.4f), _powf(_fmaxf(alpha - v.y, 0.0f), 2.4f), _powf(_fmaxf(alpha - v.z, 0.0f), 2.4f));
+        lin = make_float3(_mix(lin.x, i.x, ui_negM), _mix(lin.y, i.y, ui_negM), _mix(lin.z, i.z, ui_negM));
+    }
+    const float3 res = g_fromLin(lin, space);
+    const int broken = isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z);
+    if (broken) return src;
+    return make_float4(res.x, res.y, res.z, alpha);
+}

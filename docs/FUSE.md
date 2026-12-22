@@ -1,6 +1,6 @@
 # Fuse versiyaları: tam idarəetmə paneli
 
-BÜLLUR, ZOLAQ və DUMAN Fusion **Fuse** kimi də gəlir. Optik kod DCTL versiyası ilə eynidir, nəticə də piksel-piksel eynidir. Fərq idarəetmədədir.
+BÜLLUR, ZOLAQ, DUMAN və SINMA Fusion **Fuse** kimi də gəlir. SINMA keçiddir, onun təlimatı ayrıcadır: [SINMA.md](SINMA.md). Optik kod DCTL versiyası ilə eynidir, nəticə də piksel-piksel eynidir. Fərq idarəetmədədir.
 
 | | DCTL | Fuse |
 |---|---|---|

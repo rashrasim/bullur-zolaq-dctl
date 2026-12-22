@@ -1,4 +1,4 @@
-"""Builds Fusion Fuse versions of Bullur, Zolaq and Duman.
+"""Builds Fusion Fuse versions of Bullur, Zolaq, Duman and Sinma.
 
 The optical code is the very same template the DCTLs are made from; this file
 only adds a Fusion host layer: an Inspector with tabs and nests, viewer
@@ -8,6 +8,7 @@ from pathlib import Path
 
 import build
 import build_duman
+import build_sinma
 import build_zolaq
 import motion
 import ui_extras as UX
@@ -116,8 +117,24 @@ SPECS = {
         ],
         env_label="Depth",
     ),
+    "Sinma": dict(
+        cls="SinmaPrism", name="SINMA Prism", icon="SNM", category="Fuses\\SINMA",
+        desc="Prism transitions: pull, glass edge and spectrum cut",
+        kernel="SinmaKernel", params="SinmaParams",
+        pages=[
+            ("Prism", [("Cut", ["mode", "str", "dir", "curve", "rain", "Progress", "len"]),
+                       ("Sharp Point", ["Before", "After"]),
+                       ("Pull", ["pLen", "pSoft", "band", "bandC", "bandH", "hi", "ret"]),
+                       ("Glass", ["gW", "gBend", "gSoft", "gLit", "gNum"]),
+                       ("Spectrum", ["sDelay", "sSpread", "sFace"])]),
+            ("Hit", [("Negative", ["neg", "negP", "negM"]),
+                     ("Exposure", ["flash"])]),
+            ("Output", [("Output", ["seed", "space", "quality"])]),
+        ],
+        env_label="NextShot",
+    ),
 }
-BUILDERS = {"Bullur": build, "Zolaq": build_zolaq, "Duman": build_duman}
+BUILDERS = {"Bullur": build, "Zolaq": build_zolaq, "Duman": build_duman, "Sinma": build_sinma}
 
 
 def first_dctl(plugin):
@@ -160,6 +177,8 @@ def screen_values(plugin, v):
     pt = lambda a, b: (0.5 + v[a] / 2, 0.5 + v[b] / 2)
     if plugin == "Duman":
         return dict(LightPos=pt("lx", "ly"), AimPos=pt("aimX", "aimY"))
+    if plugin == "Sinma":
+        return dict(Before=(v["ax"], v["ay"]), After=(v["bx"], v["by"]))
     return dict(FocusCenter=pt("fx", "fy"), FocusSize=v["fs"] / ASPECT, LampPos=pt("lx", "ly"))
 
 
@@ -186,6 +205,11 @@ def kernel_source(plugin, dctl, ui, spec):
             "}",
             "typedef struct { float r, g, b; } GUiColor;",
             "__DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }"]
+    if plugin == "Sinma":
+        head += ["#define G_FROM(x, y, h) _tex2DVec4(p_Src, x, (h) - 1 - (y))",
+                 "#define G_TO(x, y, h) _tex2DVec4(p_Env, x, (h) - 1 - (y))",
+                 "#define G_PROGRESS (params->prog)",
+                 "__DEVICE__ float4 g_f4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }"]
     for c in ui:
         if c["kind"] == "DCTLUI_COMBO_BOX":
             head += [f"#define {e} {i}" for i, e in enumerate(c["enums"])]
@@ -195,18 +219,21 @@ def kernel_source(plugin, dctl, ui, spec):
         else:
             head.append(f"#define {c['var']} (params->{c['var']})")
     body = body.replace("make_float3(", "g_f3(").replace("make_float2(", "g_f2(")
-    sig = re.search(r"__DEVICE__ float3 transform\(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS\)", body)
+    rgba = plugin == "Sinma"                # a transition moves the alpha too
+    if rgba:
+        body = body.replace("make_float4(", "g_f4(")
+    sig = re.search(r"__DEVICE__ float[34] trans(form|ition)\(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS\)", body)
     assert sig, "entry point not found"
-    body = body.replace(sig.group(0), f"__DEVICE__ float3 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS, __CONSTANTREF__ {spec['params']} *params)")
+    body = body.replace(sig.group(0), f"__DEVICE__ {'float4' if rgba else 'float3'} g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS, __CONSTANTREF__ {spec['params']} *params)")
     kernel = f"""
 __KERNEL__ void {spec['kernel']}(__CONSTANTREF__ {spec['params']} *params, __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env, __TEXTURE2D_WRITE__ dst)
 {{
     DEFINE_KERNEL_ITERATORS_XY(x, y)
     if (x < params->imgW && y < params->imgH)
     {{
-        const float3 c = g_transform(params->imgW, params->imgH, x, params->imgH - 1 - y, p_Src, p_Env, params);
+        const {"float4" if rgba else "float3"} c = g_transform(params->imgW, params->imgH, x, params->imgH - 1 - y, p_Src, p_Env, params);
         const float4 s = _tex2DVec4(p_Src, x, y);
-        _tex2DVec4Write(dst, x, y, to_float4(c.x, c.y, c.z, s.w));
+        _tex2DVec4Write(dst, x, y, to_float4(c.x, c.y, c.z, {"c.w" if rgba else "s.w"}));
     }}
 }}
 """
@@ -215,8 +242,8 @@ __KERNEL__ void {spec['kernel']}(__CONSTANTREF__ {spec['params']} *params, __TEX
     return src
 
 
-def params_decl(ui):
-    lines = ["int imgW;", "int imgH;", "int frame;", "int useEnv;", "int depthChan;"]
+def params_decl(ui, plugin=None):
+    lines = ["int imgW;", "int imgH;", "int frame;", "int useEnv;", "int depthChan;"] + (["float prog;"] if plugin == "Sinma" else [])
     for c in ui:
         if c["kind"] == "DCTLUI_COLOR_PICKER":
             lines += [f"float {c['var']}_{k};" for k in "rgb"]
@@ -296,6 +323,18 @@ def lua_special(plugin, name, base, sv):
         LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
         INP_Default = {sv['FocusSize']!r}, INP_MinScale = 0.01, INP_MaxScale = 1.2, INP_MinAllowed = 0.005, INP_MaxAllowed = 3.0,
     }})"""
+    if name in ("Before", "After"):
+        x, y = sv[name]
+        label, style = {"Before": ("Sharp Point Before Cut", "Circle"), "After": ("Sharp Point After Cut", "NormalCross")}[name]
+        return f"""    I.{name} = self:AddInput("{label}", "{name}", {{
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = {x!r}, INP_DefaultY = {y!r}, CHC_Style = "{style}", PC_GrabPriority = 3,
+    }})"""
+    if name == "Progress":
+        return """    I.Progress = self:AddInput("Progress", "Progress", {
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
+        INP_Default = 0.45, INP_MinScale = 0.0, INP_MaxScale = 1.0, INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })"""
     if name in ("LightPos", "AimPos", "LampPos"):
         x, y = sv[name]
         label, style = {"LightPos": ("Light Position", "Circle"), "AimPos": ("Beam Aims At", "NormalCross"), "LampPos": ("Lamp Position", "Circle")}[name]
@@ -341,9 +380,10 @@ def lua_special(plugin, name, base, sv):
     raise KeyError(name)
 
 
-SPECIAL = {"Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom", "LightPos", "AimPos", "LampPos",
+SPECIAL = {"Before", "After", "Progress", "Center", "Size", "FocusCenter", "FocusSize", "UseEnv", "DepthFrom", "LightPos", "AimPos", "LampPos",
            "MotionFile", "MotionKind", "MotionAmount", "MotionOffset", "MotionLoop"}
-REPLACED = {"Bullur": {"posX", "posY", "size"}, "Zolaq": {"fx", "fy", "fs", "lx", "ly"}, "Duman": {"lx", "ly", "aimX", "aimY"}}
+REPLACED = {"Bullur": {"posX", "posY", "size"}, "Zolaq": {"fx", "fy", "fs", "lx", "ly"}, "Duman": {"lx", "ly", "aimX", "aimY"},
+            "Sinma": {"ax", "ay", "bx", "by"}}
 
 
 def lua_process_lines(plugin, ui):
@@ -371,6 +411,10 @@ def lua_process_lines(plugin, ui):
               "    p.ui_posX = (center.X - 0.5) * 2.0 * aspect + 2.0 * mo.x",
               "    p.ui_posY = (center.Y - 0.5) * 2.0 + 2.0 * mo.y",
               "    p.ui_size = I.Size:GetValue(req).Value * I.dist:GetValue(req).Value * aspect"]
+    elif plugin == "Sinma":
+        L += ["    local ba, bb = I.Before:GetValue(req), I.After:GetValue(req)",
+              "    p.ui_ax, p.ui_ay, p.ui_bx, p.ui_by = ba.X, ba.Y, bb.X, bb.Y",
+              "    p.prog, p.ui_len = ProgressAt(req)"]
     elif plugin == "Duman":
         L += ["    local lp, ap = I.LightPos:GetValue(req), I.AimPos:GetValue(req)",
               "    p.ui_lx, p.ui_ly = (lp.X - 0.5) * 2.0, (lp.Y - 0.5) * 2.0",
@@ -406,6 +450,27 @@ def lua_presets(plugin, ui, presets):
             vals.append(f"{k} = {{ {val[0]!r}, {val[1]!r} }}" if isinstance(val, tuple) else f"{k} = {val!r}")
         rows.append(f"    {{ name = {lua_str(name.split(' ', 2)[2])}, values = {{ {', '.join(vals)} }} }},")
     return "PRESETS = {\n" + "\n".join(rows) + "\n}"
+
+
+# The Edit page drives Progress from 0 on the first frame to 1 on the last one. The slope tells how many
+# frames there are; the value is then moved to the middle of each frame, so that the first and the last
+# frame of a short Adjustment Clip work as well instead of standing still.
+SINMA_LUA = r"""
+function ProgressAt(req)
+    local P = I.Progress:GetValue(req).Value
+    local n = math.floor(I.len:GetValue(req).Value + 0.5)
+    local step = 0
+    for _, d in ipairs({ -1, 1 }) do
+        local ok, v = pcall(function() return I.Progress:GetSource(req.Time + d).Value end)
+        if ok and type(v) == "number" then step = math.max(step, math.abs(v - P)) end
+    end
+    if step > 0.002 and step <= 1.0 then
+        n = math.max(2, math.floor(1.0 / step + 1.5))
+        P = 0.5 + (P - 0.5) * (1.0 - 1.0 / n)
+    end
+    return math.max(0.0, math.min(1.0, P)), n
+end
+"""
 
 
 def build_fuse(plugin):
@@ -490,7 +555,8 @@ def build_fuse(plugin):
     reset = ('    I.Center:SetSource(Point(0.5, 0.5), time)\n    I.tiltX:SetSource(Number(0), time)\n'
              '    I.tiltY:SetSource(Number(0), time)\n    I.roll:SetSource(Number(0), time)') if plugin == "Bullur" else \
             ('    I.FocusCenter:SetSource(Point(0.5, 0.5), time)\n    I.LampPos:SetSource(Point(0.8, 0.75), time)' if plugin == "Zolaq" else
-             '    I.LightPos:SetSource(Point(0.5, 0.5), time)\n    I.AimPos:SetSource(Point(0.5, 0.2), time)')
+             ('    I.Before:SetSource(Point(0.5, 0.5), time)\n    I.After:SetSource(Point(0.5, 0.5), time)' if plugin == "Sinma" else
+              '    I.LightPos:SetSource(Point(0.5, 0.5), time)\n    I.AimPos:SetSource(Point(0.5, 0.2), time)'))
     ui_lua = f"""
 -- Controls that only matter for some settings hide themselves: (control, rule).
 -- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.
@@ -556,7 +622,7 @@ function ResetPlacement(time)
 end
 """
 
-    params = params_decl(ui)
+    params = params_decl(ui, plugin)
     kernel = kernel_source(plugin, dctl, ui, spec)
     nl = "\n"
     lua = f'''--[[
@@ -591,7 +657,7 @@ KernelSource = [==[
 {lua_presets(plugin, ui, presets)}
 
 I = {{}}
-{motion.LUA if plugin == "Bullur" else ""}{ui_lua}
+{motion.LUA if plugin == "Bullur" else (SINMA_LUA if plugin == "Sinma" else "")}{ui_lua}
 function Create()
 {nl.join(create)}
 
@@ -660,7 +726,7 @@ function Process(req)
     p.frame = math.floor(req.Time + 0.5)
 {lua_process_lines(plugin, ui)}
 {"    p.useEnv = useEnv * I.UseEnv:GetValue(req).Value" if plugin == "Bullur" else "    p.useEnv = useEnv"}
-{"    p.depthChan = 0" if plugin == "Bullur" else "    p.depthChan = (useEnv == 0 or I.DepthFrom:GetValue(req).Value > 0.5) and 3 or 0"}
+{"    p.depthChan = 0" if plugin in ("Bullur", "Sinma") else "    p.depthChan = (useEnv == 0 or I.DepthFrom:GetValue(req).Value > 0.5) and 3 or 0"}
     node:SetParamBlock(p)
 
     local out = Image({{ IMG_Like = img }})
@@ -678,8 +744,9 @@ end
     return lua
 
 
-def build_setting(plugin, lua):
-    """Edit page effect: a macro around the Fuse that shows every control, page by page."""
+def build_setting(plugin, lua, drive=None):
+    """Edit page effect: a macro around the Fuse that shows every control, page by page.
+    drive: "Duration" (effect on a clip) or "Transition" lets Resolve run the Progress control."""
     spec = SPECS[plugin]
     tool = spec["cls"] + "1"
     create = lua[lua.index("function Create()"):lua.index("    InImage = self:AddInput")]
@@ -687,11 +754,36 @@ def build_setting(plugin, lua):
     for m in re.finditer(r'self:AddControlPage\("([^"]+)"\)|I\.\w+ = self:AddInput\("[^"]*", "(\w+)"', create):
         if m.group(1):
             page = m.group(1)
-        elif m.group(2) != "PresetLabel":
+        elif m.group(2) != "PresetLabel" and not (drive and m.group(2) == "Progress"):
             rows.append((m.group(2), page))
     inputs = [f'\t\t\t\tMainInput1 = InstanceInput {{\n\t\t\t\t\tSourceOp = "{tool}",\n\t\t\t\t\tSource = "Input",\n\t\t\t\t}},']
     for i, (src, pg) in enumerate(rows, 1):
         inputs.append(f'\t\t\t\tInput{i} = InstanceInput {{\n\t\t\t\t\tSourceOp = "{tool}",\n\t\t\t\t\tSource = "{src}",\n\t\t\t\t\tPage = "{pg}",\n\t\t\t\t}},')
+    if drive == "Transition":
+        inputs.insert(1, f'\t\t\t\tMainInput2 = InstanceInput {{\n\t\t\t\t\tSourceOp = "{tool}",\n\t\t\t\t\tSource = "{spec["env_label"]}",\n\t\t\t\t}},')
+    link, curve = "", ""
+    if drive:
+        link = '\n\t\t\t\t\tInputs = {\n\t\t\t\t\t\tProgress = Input {\n\t\t\t\t\t\t\tSourceOp = "SinmaTime",\n\t\t\t\t\t\t\tSource = "Value",\n\t\t\t\t\t\t},\n\t\t\t\t\t},'
+        curve = f""",
+\t\t\t\tSinmaTime = LUTLookup {{
+\t\t\t\t\tCtrlWZoom = false,
+\t\t\t\t\tInputs = {{
+\t\t\t\t\t\tSource = Input {{ Value = FuID {{ "{drive}" }}, }},
+\t\t\t\t\t\tLookup = Input {{
+\t\t\t\t\t\t\tSourceOp = "SinmaTimeLookup",
+\t\t\t\t\t\t\tSource = "Value",
+\t\t\t\t\t\t}},
+\t\t\t\t\t}},
+\t\t\t\t}},
+\t\t\t\tSinmaTimeLookup = LUTBezier {{
+\t\t\t\t\tKeyColorSplines = {{
+\t\t\t\t\t\t[0] = {{
+\t\t\t\t\t\t\t[0] = {{ 0, RH = {{ 0.333333333333333, 0.333333333333333 }}, Flags = {{ Linear = true }} }},
+\t\t\t\t\t\t\t[1] = {{ 1, LH = {{ 0.666666666666667, 0.666666666666667 }}, Flags = {{ Linear = true }} }}
+\t\t\t\t\t\t}}
+\t\t\t\t\t}},
+\t\t\t\t\tSplineColor = {{ Red = 255, Green = 255, Blue = 255 }},
+\t\t\t\t}}"""
     group = spec["name"].replace(" ", "_")
     nl = "\n"
     return f"""{{
@@ -710,10 +802,10 @@ def build_setting(plugin, lua):
 \t\t\tTools = ordered() {{
 \t\t\t\t{tool} = Fuse.{spec["cls"]} {{
 \t\t\t\t\tCtrlWShown = false,
-\t\t\t\t\tNameSet = true,
+\t\t\t\t\tNameSet = true,{link}
 \t\t\t\t\tViewInfo = OperatorInfo {{ Pos = {{ 0, 0 }} }},
 \t\t\t\t\tVersion = 200
-\t\t\t\t}}
+\t\t\t\t}}{curve}
 \t\t\t}},
 \t\t}}
 \t}},
@@ -727,10 +819,14 @@ if __name__ == "__main__":
     out.mkdir(exist_ok=True)
     tpl = ROOT / "Templates" / "Edit" / "Effects"
     tpl.mkdir(parents=True, exist_ok=True)
+    tra = ROOT / "Templates" / "Edit" / "Transitions"
+    tra.mkdir(parents=True, exist_ok=True)
     for plugin in SPECS:
         lua = build_fuse(plugin)
         path = out / f"{plugin}.fuse"
         path.write_text(lua, encoding="utf-8", newline="\n")
         setting = tpl / f"{SPECS[plugin]['name']}.setting"
-        setting.write_text(build_setting(plugin, lua), encoding="ascii", newline="\n")
+        setting.write_text(build_setting(plugin, lua, "Duration" if plugin == "Sinma" else None), encoding="ascii", newline="\n")
+        if plugin == "Sinma":
+            (tra / setting.name).write_text(build_setting(plugin, lua, "Transition"), encoding="ascii", newline="\n")
         print(path.name, path.stat().st_size // 1024, "KB,", setting.name, setting.read_text().count("InstanceInput"), "controls")

@@ -1,0 +1,223 @@
+{
+	Tools = ordered() {
+		SINMA_Prism = GroupOperator {
+			Inputs = ordered() {
+				MainInput1 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "Input",
+				},
+				Input1 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "Preset",
+					Page = "Prism",
+				},
+				Input2 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "Load",
+					Page = "Prism",
+				},
+				Input3 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "Surprise",
+					Page = "Prism",
+				},
+				Input4 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "ResetPos",
+					Page = "Prism",
+				},
+				Input5 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "mode",
+					Page = "Prism",
+				},
+				Input6 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "str",
+					Page = "Prism",
+				},
+				Input7 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "dir",
+					Page = "Prism",
+				},
+				Input8 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "curve",
+					Page = "Prism",
+				},
+				Input9 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "rain",
+					Page = "Prism",
+				},
+				Input10 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "len",
+					Page = "Prism",
+				},
+				Input11 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "Before",
+					Page = "Prism",
+				},
+				Input12 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "After",
+					Page = "Prism",
+				},
+				Input13 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "pLen",
+					Page = "Prism",
+				},
+				Input14 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "pSoft",
+					Page = "Prism",
+				},
+				Input15 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "band",
+					Page = "Prism",
+				},
+				Input16 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "bandC",
+					Page = "Prism",
+				},
+				Input17 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "bandH",
+					Page = "Prism",
+				},
+				Input18 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "hi",
+					Page = "Prism",
+				},
+				Input19 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "ret",
+					Page = "Prism",
+				},
+				Input20 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "gW",
+					Page = "Prism",
+				},
+				Input21 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "gBend",
+					Page = "Prism",
+				},
+				Input22 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "gSoft",
+					Page = "Prism",
+				},
+				Input23 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "gLit",
+					Page = "Prism",
+				},
+				Input24 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "gNum",
+					Page = "Prism",
+				},
+				Input25 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "sDelay",
+					Page = "Prism",
+				},
+				Input26 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "sSpread",
+					Page = "Prism",
+				},
+				Input27 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "sFace",
+					Page = "Prism",
+				},
+				Input28 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "neg",
+					Page = "Hit",
+				},
+				Input29 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "negP",
+					Page = "Hit",
+				},
+				Input30 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "negM",
+					Page = "Hit",
+				},
+				Input31 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "flash",
+					Page = "Hit",
+				},
+				Input32 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "seed",
+					Page = "Output",
+				},
+				Input33 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "space",
+					Page = "Output",
+				},
+				Input34 = InstanceInput {
+					SourceOp = "SinmaPrism1",
+					Source = "quality",
+					Page = "Output",
+				},
+			},
+			Outputs = {
+				MainOutput1 = InstanceOutput {
+					SourceOp = "SinmaPrism1",
+					Source = "Output",
+				}
+			},
+			ViewInfo = GroupInfo { Pos = { 0, 0 } },
+			Tools = ordered() {
+				SinmaPrism1 = Fuse.SinmaPrism {
+					CtrlWShown = false,
+					NameSet = true,
+					Inputs = {
+						Progress = Input {
+							SourceOp = "SinmaTime",
+							Source = "Value",
+						},
+					},
+					ViewInfo = OperatorInfo { Pos = { 0, 0 } },
+					Version = 200
+				},
+				SinmaTime = LUTLookup {
+					CtrlWZoom = false,
+					Inputs = {
+						Source = Input { Value = FuID { "Duration" }, },
+						Lookup = Input {
+							SourceOp = "SinmaTimeLookup",
+							Source = "Value",
+						},
+					},
+				},
+				SinmaTimeLookup = LUTBezier {
+					KeyColorSplines = {
+						[0] = {
+							[0] = { 0, RH = { 0.333333333333333, 0.333333333333333 }, Flags = { Linear = true } },
+							[1] = { 1, LH = { 0.666666666666667, 0.666666666666667 }, Flags = { Linear = true } }
+						}
+					},
+					SplineColor = { Red = 255, Green = 255, Blue = 255 },
+				}
+			},
+		}
+	},
+	ActiveTool = "SINMA_Prism"
+}

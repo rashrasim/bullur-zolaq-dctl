@@ -1,0 +1,910 @@
+--[[
+  SINMA Prism v4.0
+  Prism transitions: pull, glass edge and spectrum cut.
+  GENERATED FILE: edit src/*.template.dctl or src/build_fuse.py and rebuild.
+  The optical model is the same code as the DCTL version of this plugin.
+]]
+
+FuRegisterClass("SinmaPrism", CT_Tool, {
+    REGS_Name = "SINMA Prism",
+    REGS_Category = "Fuses\\SINMA",
+    REGS_OpIconString = "SNM",
+    REGS_OpDescription = "Prism transitions: pull, glass edge and spectrum cut",
+    REG_OpNoMask = false,
+    REG_NoBlendCtrls = false,
+    REG_NoObjMatCtrls = true,
+    REG_NoMotionBlurCtrls = true,
+    REG_Fuse_NoEdit = false,
+    REG_Fuse_NoReload = false,
+    REG_Version = 200,
+})
+
+ParamsDecl = [==[
+int imgW;
+int imgH;
+int frame;
+int useEnv;
+int depthChan;
+float prog;
+int ui_mode;
+float ui_str;
+float ui_dir;
+int ui_curve;
+int ui_len;
+float ui_rain;
+float ui_ax;
+float ui_ay;
+float ui_bx;
+float ui_by;
+float ui_pLen;
+float ui_pSoft;
+float ui_band;
+float ui_bandC;
+float ui_bandH;
+float ui_hi;
+int ui_ret;
+float ui_gW;
+float ui_gBend;
+float ui_gSoft;
+float ui_gLit;
+int ui_gNum;
+float ui_sDelay;
+float ui_sSpread;
+float ui_sFace;
+int ui_neg;
+int ui_negP;
+float ui_negM;
+float ui_flash;
+int ui_seed;
+int ui_space;
+int ui_quality;
+]==]
+
+KernelSource = [==[
+#define G_HOST_DEFINED
+#define G_TEXPARAMS __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env
+#define G_TEXARGS p_Src, p_Env
+#define G_PIX(x, y, h) g_pixf(p_Src, x, (h) - 1 - (y))
+#define G_ENVPIX(x, y, h) g_pixf(p_Env, x, (h) - 1 - (y))
+#define G_HAS_ENV 1
+#define G_USE_ENV (params->useEnv)
+#define G_DEPTH(x, y, h) g_depthf(p_Env, x, (h) - 1 - (y), params->depthChan)
+#define TIMELINE_FRAME_INDEX (params->frame)
+__DEVICE__ float3 g_f3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float2 g_f2(float a, float b) { float2 r; r.x = a; r.y = b; return r; }
+__DEVICE__ float3 g_pixf(__TEXTURE2D__ t, int x, int y) { float4 c = _tex2DVec4(t, x, y); return g_f3(c.x, c.y, c.z); }
+__DEVICE__ float g_depthf(__TEXTURE2D__ t, int x, int y, int chan)
+{
+    float4 c = _tex2DVec4(t, x, y);
+    return chan == 3 ? c.w : 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+}
+typedef struct { float r, g, b; } GUiColor;
+__DEVICE__ GUiColor g_uic(float r, float g, float b) { GUiColor c; c.r = r; c.g = g; c.b = b; return c; }
+#define G_FROM(x, y, h) _tex2DVec4(p_Src, x, (h) - 1 - (y))
+#define G_TO(x, y, h) _tex2DVec4(p_Env, x, (h) - 1 - (y))
+#define G_PROGRESS (params->prog)
+__DEVICE__ float4 g_f4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+#define MD_PULL 0
+#define MD_EDGE 1
+#define MD_SPEC 2
+#define ui_mode (params->ui_mode)
+#define ui_str (params->ui_str)
+#define ui_dir (params->ui_dir)
+#define CV_HIT 0
+#define CV_SOFT 1
+#define CV_LATE 2
+#define ui_curve (params->ui_curve)
+#define ui_len (params->ui_len)
+#define ui_rain (params->ui_rain)
+#define ui_ax (params->ui_ax)
+#define ui_ay (params->ui_ay)
+#define ui_bx (params->ui_bx)
+#define ui_by (params->ui_by)
+#define ui_pLen (params->ui_pLen)
+#define ui_pSoft (params->ui_pSoft)
+#define ui_band (params->ui_band)
+#define ui_bandC (params->ui_bandC)
+#define ui_bandH (params->ui_bandH)
+#define ui_hi (params->ui_hi)
+#define RT_OPP 0
+#define RT_SAME 1
+#define ui_ret (params->ui_ret)
+#define ui_gW (params->ui_gW)
+#define ui_gBend (params->ui_gBend)
+#define ui_gSoft (params->ui_gSoft)
+#define ui_gLit (params->ui_gLit)
+#define ui_gNum (params->ui_gNum)
+#define ui_sDelay (params->ui_sDelay)
+#define ui_sSpread (params->ui_sSpread)
+#define ui_sFace (params->ui_sFace)
+#define ui_neg (params->ui_neg)
+#define NP_CUT 0
+#define NP_BEFORE 1
+#define NP_AFTER 2
+#define ui_negP (params->ui_negP)
+#define ui_negM (params->ui_negM)
+#define ui_flash (params->ui_flash)
+#define ui_seed (params->ui_seed)
+#define CS_REC709 0
+#define CS_SRGB 1
+#define CS_LINEAR 2
+#define CS_DI 3
+#define CS_ACESCCT 4
+#define CS_LOGC3 5
+#define CS_LOGC4 6
+#define CS_SLOG3 7
+#define CS_VLOG 8
+#define CS_LOG3G10 9
+#define ui_space (params->ui_space)
+#define QL_DRAFT 0
+#define QL_STANDARD 1
+#define QL_HIGH 2
+#define QL_FINAL 3
+#define ui_quality (params->ui_quality)
+// ============================================================================
+//  SINMA - Prism Transitions for DaVinci Resolve Studio       [Sinma 00 Signature]
+//  A piece of glass passes the lens exactly on the cut. Three ways:
+//    Pull      one side of the frame stays sharp, the other is drawn out in bands
+//    Edge      a glass bar crosses the frame, the next shot is already behind it
+//    Spectrum  every colour of light cuts to the next shot at its own moment
+//  GENERATED FILE: edit src/sinma.template.dctl and run src/build_sinma.py
+// ============================================================================
+
+
+
+
+
+
+#ifndef G_HOST_DEFINED
+#define G_PROGRESS TRANSITION_PROGRESS
+#define G_FROM(x, y, h) g_f4(_tex2D(p_FromTexR, x, y), _tex2D(p_FromTexG, x, y), _tex2D(p_FromTexB, x, y), _tex2D(p_FromTexA, x, y))
+#define G_TO(x, y, h) g_f4(_tex2D(p_ToTexR, x, y), _tex2D(p_ToTexG, x, y), _tex2D(p_ToTexB, x, y), _tex2D(p_ToTexA, x, y))
+#endif
+
+#define G_PI 3.14159265f
+
+__DEVICE__ float g_frac(float x) { return x - _floorf(x); }
+__DEVICE__ float g_smooth(float a, float b, float x)
+{
+    float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ float g_rand(int x, int y, int f, int k)
+{
+    unsigned int h = (unsigned int)x * 1597334677u ^ (unsigned int)y * 3812015801u ^ (unsigned int)f * 2798796415u ^ (unsigned int)k * 1979697957u;
+    h = h * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22) ^ h;
+    return (float)(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// ------------------------------------------------------ transfer functions ---
+__DEVICE__ float g_toLin1(float v, int s)
+{
+    if (s == CS_LINEAR) return v;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == CS_SRGB) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == CS_DI) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == CS_ACESCCT) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == CS_LOGC3) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == CS_LOGC4) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == CS_SLOG3) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == CS_VLOG) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+
+__DEVICE__ float g_fromLin1(float x, int s)
+{
+    if (s == CS_LINEAR) return x;
+    if (s == CS_REC709) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == CS_SRGB) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == CS_DI) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == CS_ACESCCT) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == CS_LOGC3) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == CS_LOGC4) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == CS_SLOG3) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == CS_VLOG) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 g_toLin(float3 c, int s) { return g_f3(g_toLin1(c.x, s), g_toLin1(c.y, s), g_toLin1(c.z, s)); }
+__DEVICE__ float3 g_fromLin(float3 c, int s) { return g_f3(g_fromLin1(c.x, s), g_fromLin1(c.y, s), g_fromLin1(c.z, s)); }
+
+
+
+// ------------------------------------------------------------------ helpers ---
+// Weight of a wavelength in red, green and blue; l runs from 0 (red) to 1 (violet).
+__DEVICE__ float3 s_spec(float l)
+{
+    const float r = (l - 0.12f) / 0.24f, g = (l - 0.50f) / 0.22f, b = (l - 0.88f) / 0.24f;
+    return g_f3(_expf(-r * r), _expf(-g * g), _expf(-b * b));
+}
+
+// Smooth random curve 0..1; hard = 1 turns the slopes into steps.
+__DEVICE__ float s_curve(float v, float hard, int seed)
+{
+    const float i = _floorf(v);
+    const float w = 0.5f * (1.0f - 0.97f * hard);
+    const float f = g_smooth(0.5f - w, 0.5f + w, v - i);
+    return _mix(g_rand((int)i, 3, 0, seed), g_rand((int)i + 1, 3, 0, seed), f);
+}
+
+// Beyond the frame the picture is mirrored, like in a real prism held close to the lens.
+__DEVICE__ int s_mirror(float x, int n)
+{
+    const float m = 2.0f * (float)n;
+    float t = x - m * _floorf(x / m);
+    if (t >= (float)n) t = m - t;
+    return max(0, min((int)_floorf(t), n - 1));
+}
+
+// One pixel of the shot before (to = 0) or after the cut (to = 1), in linear light.
+// Alpha is premultiplied, so titles with a transparent background work too.
+__DEVICE__ float4 s_get(G_TEXPARAMS, int W, int H, int space, int to, float x, float y)
+{
+    const int ix = s_mirror(x, W), iy = s_mirror(y, H);
+    float4 c;
+    if (to) c = G_TO(ix, iy, H);
+    else c = G_FROM(ix, iy, H);
+    c.x = g_toLin1(c.x, space); c.y = g_toLin1(c.y, space); c.z = g_toLin1(c.z, space);
+    if (!(c.x > -1.0e4f && c.x < 1.0e6f)) c.x = 0.0f;       // broken source pixels must not spread along a streak
+    if (!(c.y > -1.0e4f && c.y < 1.0e6f)) c.y = 0.0f;
+    if (!(c.z > -1.0e4f && c.z < 1.0e6f)) c.z = 0.0f;
+    return c;
+}
+
+// Running sum with its own weight for every colour, so that grey stays grey.
+typedef struct { float r, g, b, a, wr, wg, wb, wa; } SAcc;
+__DEVICE__ SAcc s_zero() { SAcc s; s.r = s.g = s.b = s.a = s.wr = s.wg = s.wb = s.wa = 0.0f; return s; }
+__DEVICE__ SAcc s_add(SAcc s, float4 c, float3 w, float gain, float lit)
+{
+    s.r += c.x * w.x * gain * lit; s.g += c.y * w.y * gain * lit; s.b += c.z * w.z * gain * lit;
+    s.wr += w.x * gain; s.wg += w.y * gain; s.wb += w.z * gain;
+    const float m = (w.x + w.y + w.z) * gain / 3.0f;
+    s.a += c.w * m; s.wa += m;
+    return s;
+}
+
+// ------------------------------------------------------------------- main ---
+__DEVICE__ float4 g_transform(int p_Width, int p_Height, int p_X, int p_Y, G_TEXPARAMS, __CONSTANTREF__ SinmaParams *params)
+{
+    const float prog = _clampf(G_PROGRESS, 0.0f, 1.0f);
+    const int W = p_Width, H = p_Height, space = ui_space;
+    const int to = prog >= 0.5f - 1.0e-4f;                                  // the cut itself
+    const float4 raw0 = G_FROM(p_X, p_Y, p_Height);
+    const float4 raw1 = G_TO(p_X, p_Y, p_Height);
+    if (prog <= 0.0f) return raw0;
+    if (prog >= 1.0f) return raw1;
+
+    const float fw = (float)W, fh = (float)H;
+    const float unit = _fminf(fw, fh);                                      // lengths are parts of the short side, so 9:16 and 16:9 feel alike
+    const float x = (float)p_X + 0.5f, y = (float)p_Y + 0.5f;
+    const float ang = ui_dir * G_PI / 180.0f;
+    const float dx = _cosf(ang), dy = -_sinf(ang);                          // 0 right, 90 up
+    const float ax = (to ? ui_bx : ui_ax) * fw, ay = (1.0f - (to ? ui_by : ui_ay)) * fh;
+
+    const float q = 2.0f * prog - 1.0f, away = _fabs(q);                    // -1 .. 0 at the cut .. 1
+    float s = 1.0f - away, pos = q;                                         // strength, and the way of the glass
+    if (ui_curve == CV_HIT) s = _powf(_fmaxf(s, 0.0f), 1.15f);
+    else if (ui_curve == CV_SOFT) { s = g_smooth(0.0f, 1.0f, s); pos = 2.0f * g_smooth(0.0f, 1.0f, prog) - 1.0f; }
+    else { s = _powf(_fmaxf(s, 0.0f), 2.6f); pos = _copysignf(_powf(away, 0.55f), q); }
+
+    const int N = ui_quality == QL_DRAFT ? 24 : (ui_quality == QL_STANDARD ? 64 : (ui_quality == QL_HIGH ? 128 : 256));
+    // interleaved gradient noise: neighbouring pixels take evenly spread positions, so the eye averages them
+    const float ign = g_frac(52.9829189f * g_frac(0.06711056f * (float)p_X + 0.00583715f * (float)p_Y));
+    const float r1 = g_rand(p_X, p_Y, 0, 5);
+    SAcc acc = s_zero();
+    int touched = 0, side = to;                                             // untouched pixels return the source of their side bit for bit
+
+    if (ui_mode == MD_PULL)
+    {
+        const float sg = (to && ui_ret == RT_OPP) ? -1.0f : 1.0f;           // the new shot gathers from the other side: one gesture
+        const float ux = dx * sg, uy = dy * sg;
+        const float u = ((x - ax) * ux + (y - ay) * uy) / unit;
+        const float v = (-(x - ax) * dy + (y - ay) * dx) / unit;
+        const float bands = 0.35f + 1.1f * s_curve(v * ui_band + 20.0f, ui_bandH, 31 + ui_seed) * (0.6f + 0.4f * s_curve(v * ui_band * 3.4f + 50.0f, ui_bandH, 131 + ui_seed));
+        const float reach = 2.1f * ui_str * ui_pLen * s * unit * _mix(0.85f, bands, ui_bandC) * g_smooth(-0.15f * ui_pSoft, 0.85f * ui_pSoft, u);
+        if (reach > 0.25f)
+        {
+            touched = 1;
+            for (int i = 0; i < N; i++)
+            {
+                const float t = ((float)i + ign) / (float)N, d = reach * t;
+                const float ja = g_frac(r1 + (float)i * 0.6180340f), jb = g_frac(ign + (float)i * 0.7548777f);
+                const float4 c = s_get(G_TEXARGS, W, H, space, to, x - ux * d + ja - 0.5f, y - uy * d + jb - 0.5f);
+                const float3 sp = s_spec(t);
+                const float3 w = g_f3(_mix(1.0f, 0.34f + 0.90f * sp.x, ui_rain), _mix(1.0f, 0.34f + 0.90f * sp.y, ui_rain), _mix(1.0f, 0.34f + 0.90f * sp.z, ui_rain));
+                const float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+                const float gain = _powf(1.0f - t, 0.7f) * (1.0f + ui_hi * 4.0f * g_smooth(0.35f, 1.0f, lum) * t);
+                acc = s_add(acc, c, w, gain, 1.0f);
+            }
+        }
+    }
+    else if (ui_mode == MD_EDGE)
+    {
+        const float wd = ui_gW * unit * (0.35f + 0.65f * _fminf(ui_str / 0.6f, 1.6f));
+        const float rad = (0.004f + 0.10f * ui_gSoft) * unit;               // size of the lens opening seen on the glass
+        const float n = (float)ui_gNum, gap = 0.28f;
+        const float block = wd * (n + gap * (n - 1.0f));
+        const float ext = 0.5f * (_fabs(dx) * fw + _fabs(dy) * fh) + 0.5f * block + rad + 2.0f;
+        const float along = (x - 0.5f * fw) * dx + (y - 0.5f * fh) * dy;    // the glass travels in this direction
+        const float front = pos * ext;                                      // middle of the group of bars
+        const float e = along - front;                                      // > 0: the glass has not arrived yet
+        side = e <= 0.0f;
+        touched = _fabs(e) <= 0.5f * block + rad;                           // clear air on both sides of the glass
+        for (int i = 0; touched && i < N; i++)
+        {
+            const float l = ((float)i + ign) / (float)N;
+            const float lens = 2.0f * g_frac(r1 + (float)i * 0.6180340f) - 1.0f;
+            const float z = e + rad * lens;
+            const float k = (0.5f * block - z) / (wd * (1.0f + gap));       // which bar: 0 is the leading one
+            const float bi = _floorf(k), c = 0.5f - (k - bi) * (1.0f + gap);        // .5 front edge .. -.5 rear edge, below that the gap
+            float shift = 0.0f, lit = 1.0f;
+            int see = z <= 0.0f;
+            if (z < 0.5f * block && bi >= 0.0f && bi < n && c >= -0.5f)
+            {
+                const float bend = (0.62f + 0.5f * _fabs(c)) * (1.0f + 0.9f * ui_rain * (l - 0.5f));
+                shift = (c > 0.0f ? -1.0f : 1.0f) * bend * ui_gBend * unit;
+                see = c > 0.0f;                                             // front face looks ahead in time, rear face looks back
+                const float ed = (0.5f - _fabs(c)) / 0.035f, mid = c / 0.02f;
+                lit = 1.0f + ui_gLit * (0.9f * _expf(-ed * ed) + 0.35f * _expf(-mid * mid));
+            }
+            const float ja = g_frac(ign + (float)i * 0.7548777f), jb = g_frac(r1 + (float)i * 0.5698403f);
+            const float4 col = s_get(G_TEXARGS, W, H, space, see, x + dx * shift + ja - 0.5f, y + dy * shift + jb - 0.5f);
+            const float3 sp = s_spec(l);
+            const float3 w = g_f3(_mix(1.0f, 0.34f + 0.90f * sp.x, ui_rain), _mix(1.0f, 0.34f + 0.90f * sp.y, ui_rain), _mix(1.0f, 0.34f + 0.90f * sp.z, ui_rain));
+            acc = s_add(acc, col, w, 1.0f, lit);
+        }
+    }
+    else
+    {
+        // the sharp point walks from the old face to the new one
+        const float m0 = g_smooth(-0.6f, 0.6f, pos);
+        const float cx = _mix(ui_ax, ui_bx, m0) * fw, cy = (1.0f - _mix(ui_ay, ui_by, m0)) * fh;
+        const float ex = (x - cx) / unit, ey = (y - cy) / unit;
+        const float r = _sqrtf(ex * ex * 0.55f + ey * ey);
+        const float amt = 0.30f + 0.95f * g_smooth(0.45f * ui_sFace, 0.45f * ui_sFace + 0.55f, r);
+        const float wave = ui_curve == CV_LATE ? s : _powf(_fmaxf(1.0f - pos * pos, 0.0f), 0.8f);
+        const float reach = 1.35f * ui_str * ui_sSpread * unit * wave * amt;
+        const float soft = 0.16f, span = 0.5f * ui_sDelay + soft + 0.02f;   // at both ends every colour has finished
+        touched = 1;
+        for (int i = 0; i < N; i++)
+        {
+            const float l = ((float)i + ign) / (float)N, o = 2.0f * l - 1.0f;
+            const float m = g_smooth(-soft, soft, pos * span - (l - 0.5f) * ui_sDelay);
+            const float sh = reach * _copysignf(_powf(_fabs(o), 1.6f), o);
+            const float ja = g_frac(r1 + (float)i * 0.6180340f), jb = g_frac(ign + (float)i * 0.7548777f);
+            const float px = x + dx * sh + ja - 0.5f, py = y + dy * sh + jb - 0.5f;
+            const float3 sp = s_spec(l);
+            const float3 w = g_f3(_mix(0.4f, 0.02f + sp.x, ui_rain), _mix(0.4f, 0.02f + sp.y, ui_rain), _mix(0.4f, 0.02f + sp.z, ui_rain));
+            if (m < 1.0f) acc = s_add(acc, s_get(G_TEXARGS, W, H, space, 0, px, py), w, 1.0f - m, 1.0f);
+            if (m > 0.0f) acc = s_add(acc, s_get(G_TEXARGS, W, H, space, 1, px, py), w, m, 1.0f);
+        }
+    }
+
+    // --- negative and exposure kick: counted in frames around the cut, only once per transition
+    const float len = _fmaxf((float)ui_len, 2.0f), hn = (float)ui_neg / len;
+    const float n0 = 0.5f - (ui_negP == NP_CUT ? 0.5f * hn : (ui_negP == NP_BEFORE ? hn : 0.0f)) - 1.0e-4f;
+    const int neg = ui_neg > 0 && ui_negM > 0.0f && prog >= n0 && prog < n0 + hn;
+    const float kick = ui_flash * _expf(-(q * 0.5f * len) * (q * 0.5f * len) / 2.0f);
+
+    const float4 src = side ? raw1 : raw0;
+    if (!touched && !neg && kick < 1.0e-4f) return src;
+
+    float3 lin;
+    float alpha;
+    if (touched)
+    {
+        alpha = acc.a / _fmaxf(acc.wa, 1.0e-6f);
+        lin = g_f3(acc.r / _fmaxf(acc.wr, 1.0e-6f), acc.g / _fmaxf(acc.wg, 1.0e-6f), acc.b / _fmaxf(acc.wb, 1.0e-6f));
+    }
+    else { alpha = src.w; lin = g_toLin(g_f3(src.x, src.y, src.z), space); }
+
+    if (kick >= 1.0e-4f) { const float g = 1.0f + kick; lin = g_f3(lin.x * g, lin.y * g, lin.z * g); }
+    if (neg)
+    {
+        // inverted the way the eye sees it: on display values, not on light
+        const float3 v = g_f3(_powf(_clampf(lin.x, 0.0f, 1.0f), 1.0f / 2.4f), _powf(_clampf(lin.y, 0.0f, 1.0f), 1.0f / 2.4f), _powf(_clampf(lin.z, 0.0f, 1.0f), 1.0f / 2.4f));
+        const float3 i = g_f3(_powf(_fmaxf(alpha - v.x, 0.0f), 2.4f), _powf(_fmaxf(alpha - v.y, 0.0f), 2.4f), _powf(_fmaxf(alpha - v.z, 0.0f), 2.4f));
+        lin = g_f3(_mix(lin.x, i.x, ui_negM), _mix(lin.y, i.y, ui_negM), _mix(lin.z, i.z, ui_negM));
+    }
+    const float3 res = g_fromLin(lin, space);
+    const int broken = isnan(res.x) || isnan(res.y) || isnan(res.z) || isinf(res.x) || isinf(res.y) || isinf(res.z);
+    if (broken) return src;
+    return g_f4(res.x, res.y, res.z, alpha);
+}
+
+__KERNEL__ void SinmaKernel(__CONSTANTREF__ SinmaParams *params, __TEXTURE2D__ p_Src, __TEXTURE2D__ p_Env, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < params->imgW && y < params->imgH)
+    {
+        const float4 c = g_transform(params->imgW, params->imgH, x, params->imgH - 1 - y, p_Src, p_Env, params);
+        const float4 s = _tex2DVec4(p_Src, x, y);
+        _tex2DVec4Write(dst, x, y, to_float4(c.x, c.y, c.z, c.w));
+    }
+}
+
+]==]
+
+PRESETS = {
+    { name = "Signature", values = { mode = 0, str = 0.6, dir = 6.0, curve = 0, len = 8, rain = 0.65, pLen = 1.0, pSoft = 0.35, band = 9.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 2, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Quick Hit", values = { mode = 0, str = 0.5, dir = 6.0, curve = 0, len = 4, rain = 0.25, pLen = 1.0, pSoft = 0.35, band = 7.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Vertical Drop", values = { mode = 0, str = 0.6, dir = -82.0, curve = 0, len = 8, rain = 0.65, pLen = 1.15, pSoft = 0.35, band = 12.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.62 }, After = { 0.5, 0.62 } } },
+    { name = "Long Breath", values = { mode = 0, str = 0.42, dir = 6.0, curve = 1, len = 20, rain = 0.5, pLen = 1.0, pSoft = 0.7, band = 9.0, bandC = 0.6, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Light Tails", values = { mode = 0, str = 0.6, dir = 6.0, curve = 0, len = 10, rain = 0.6, pLen = 1.35, pSoft = 0.35, band = 16.0, bandC = 1.0, bandH = 0.0, hi = 2.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Glass Passes", values = { mode = 1, str = 0.6, dir = 166.0, curve = 0, len = 12, rain = 0.35, pLen = 1.0, pSoft = 0.35, band = 9.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Thin Edge", values = { mode = 1, str = 0.6, dir = 172.0, curve = 0, len = 8, rain = 0.35, pLen = 1.0, pSoft = 0.35, band = 9.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.16, gBend = 0.25, gSoft = 0.2, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Two Glasses", values = { mode = 1, str = 0.6, dir = 160.0, curve = 0, len = 16, rain = 0.35, pLen = 1.0, pSoft = 0.35, band = 9.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.26, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 2, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Color Cut", values = { mode = 2, str = 0.6, dir = -8.0, curve = 0, len = 10, rain = 1.0, pLen = 1.0, pSoft = 0.35, band = 9.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Spectrum Breath", values = { mode = 2, str = 0.6, dir = -8.0, curve = 1, len = 24, rain = 1.0, pLen = 1.0, pSoft = 0.35, band = 9.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 1.3, sSpread = 0.22, sFace = 0.55, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+    { name = "Title Entry", values = { mode = 0, str = 0.7, dir = 0.0, curve = 0, len = 6, rain = 0.65, pLen = 1.0, pSoft = 0.8, band = 20.0, bandC = 1.0, bandH = 0.0, hi = 0.4, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 2, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.1, 0.5 }, After = { 0.9, 0.5 } } },
+    { name = "Clean Pull", values = { mode = 0, str = 0.6, dir = 6.0, curve = 0, len = 6, rain = 0.0, pLen = 1.0, pSoft = 0.35, band = 9.0, bandC = 1.0, bandH = 0.0, hi = 0.0, ret = 0, gW = 0.4, gBend = 0.42, gSoft = 0.35, gLit = 0.5, gNum = 1, sDelay = 0.95, sSpread = 0.37, sFace = 0.35, neg = 0, negP = 0, negM = 1.0, flash = 0.0, seed = 0, Before = { 0.45, 0.6 }, After = { 0.5, 0.6 } } },
+}
+
+I = {}
+
+function ProgressAt(req)
+    local P = I.Progress:GetValue(req).Value
+    local n = math.floor(I.len:GetValue(req).Value + 0.5)
+    local step = 0
+    for _, d in ipairs({ -1, 1 }) do
+        local ok, v = pcall(function() return I.Progress:GetSource(req.Time + d).Value end)
+        if ok and type(v) == "number" then step = math.max(step, math.abs(v - P)) end
+    end
+    if step > 0.002 and step <= 1.0 then
+        n = math.max(2, math.floor(1.0 / step + 1.5))
+        P = 0.5 + (P - 0.5) * (1.0 - 1.0 / n)
+    end
+    return math.max(0.0, math.min(1.0, P)), n
+end
+
+-- Controls that only matter for some settings hide themselves: (control, rule).
+-- In a rule n"x" is control x rounded, x"x" its value and t"x" its text.
+local function isin(v, list) for _, k in ipairs(list) do if v == k then return true end end return false end
+VISIBILITY = {
+    { "pLen", function(n, x, t) return n"mode" == 0 end },
+    { "pSoft", function(n, x, t) return n"mode" == 0 end },
+    { "band", function(n, x, t) return n"mode" == 0 end },
+    { "bandC", function(n, x, t) return n"mode" == 0 end },
+    { "bandH", function(n, x, t) return n"mode" == 0 end },
+    { "hi", function(n, x, t) return n"mode" == 0 end },
+    { "ret", function(n, x, t) return n"mode" == 0 end },
+    { "gW", function(n, x, t) return n"mode" == 1 end },
+    { "gBend", function(n, x, t) return n"mode" == 1 end },
+    { "gSoft", function(n, x, t) return n"mode" == 1 end },
+    { "gLit", function(n, x, t) return n"mode" == 1 end },
+    { "gNum", function(n, x, t) return n"mode" == 1 end },
+    { "sDelay", function(n, x, t) return n"mode" == 2 end },
+    { "sSpread", function(n, x, t) return n"mode" == 2 end },
+    { "sFace", function(n, x, t) return n"mode" == 2 end },
+    { "Before", function(n, x, t) return n"mode" ~= 1 end },
+    { "After", function(n, x, t) return n"mode" ~= 1 end },
+    { "negP", function(n, x, t) return x"neg" > 0 end },
+    { "negM", function(n, x, t) return x"neg" > 0 end },
+    { "seed", function(n, x, t) return n"mode" == 0 end },
+}
+VIS_SOURCE_NAMES = { "mode", "neg" }
+
+local function vis_targets(name)
+    if I[name] then return { I[name] } end
+    local t = {}
+    for _, k in ipairs({ "_r", "_g", "_b" }) do if I[name .. k] then t[#t + 1] = I[name .. k] end end
+    return t
+end
+
+function UpdateVisibility(time, inp, param)
+    local cache = {}
+    local function value(name)
+        if cache[name] == nil then
+            local src, v = I[name], nil
+            if src ~= nil and src == inp and param ~= nil then
+                v = param.Value
+            elseif src ~= nil then
+                local p = src:GetSource(time)
+                v = p and p.Value
+            end
+            cache[name] = v == nil and false or v
+        end
+        return cache[name]
+    end
+    local function n(name) local v = value(name); if type(v) == "number" then return math.floor(v + 0.5) end return -1 end
+    local function x(name) local v = value(name); if type(v) == "number" then return v end return 0 end
+    local function t(name) local v = value(name); if type(v) == "string" then return v end return "" end
+    for _, r in ipairs(VISIBILITY) do
+        local ok, res = pcall(r[2], n, x, t)
+        local show = (not ok) or (res and true or false)
+        for _, c in ipairs(vis_targets(r[1])) do c:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
+    end
+end
+
+local function rnd(a, b) return a + (b - a) * math.random() end
+local function irnd(a, b) return math.random(a, b) end
+local function pick(t) return t[math.random(#t)] end
+local function chance(p) return math.random() < p end
+
+-- A random look that still makes sense: every value stays inside its slider.
+function SurpriseMe(time)
+    pcall(function() math.randomseed(os.time() + math.floor((os.clock() * 1000003) % 100000)) end)
+    local v = {
+        mode = pick{0, 0, 0, 1, 1, 2},
+        str = rnd(0.4, 0.9),
+        dir = pick{0, 6, -8, 166, 172, -170, -82, 90, 25, -30},
+        curve = irnd(0, 2),
+        rain = pick{0, 0.3, 0.5, 0.7, 1},
+        pLen = rnd(0.7, 1.4),
+        pSoft = rnd(0.15, 0.8),
+        band = rnd(5, 24),
+        bandC = rnd(0.4, 1),
+        bandH = chance(0.3) and rnd(0.4, 1) or 0,
+        hi = chance(0.4) and rnd(0.8, 2.6) or rnd(0, 0.6),
+        ret = chance(0.2) and 1 or 0,
+        gW = rnd(0.14, 0.5),
+        gBend = rnd(0.2, 0.55) * pick{1, 1, -1},
+        gSoft = rnd(0.1, 0.6),
+        gLit = rnd(0.1, 0.8),
+        gNum = pick{1, 1, 2, 3},
+        sDelay = rnd(0.5, 1.4),
+        sSpread = rnd(0.15, 0.5),
+        sFace = rnd(0.2, 0.6),
+        neg = chance(0.35) and 2 or 0,
+        negP = pick{0, 0, 1, 2},
+        flash = 0,
+        seed = irnd(0, 99),
+    }
+    for k, x in pairs(v) do
+        local t = I[k]
+        if t then
+            if type(x) == "table" then t:SetSource(Point(x[1], x[2]), time) else t:SetSource(Number(x), time) end
+        end
+    end
+end
+
+function ResetPlacement(time)
+    I.Before:SetSource(Point(0.5, 0.5), time)
+    I.After:SetSource(Point(0.5, 0.5), time)
+end
+
+function Create()
+    I.PresetLabel = self:AddInput("<center><font size=\"+2\" color=\"#ff9d8a\"><b>SINMA</b></font><br><font color=\"#9aa4ad\">prism transitions &middot; v4.0</font></center>", "PresetLabel", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    I.Preset = self:AddInput("Look", "Preset", { INPS_StatusText = "Hazır keçid. Seçib Load Look düyməsini basın.",
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0,
+        INP_External = false, INP_Passive = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Signature", },
+        { CCS_AddString = "Quick Hit", },
+        { CCS_AddString = "Vertical Drop", },
+        { CCS_AddString = "Long Breath", },
+        { CCS_AddString = "Light Tails", },
+        { CCS_AddString = "Glass Passes", },
+        { CCS_AddString = "Thin Edge", },
+        { CCS_AddString = "Two Glasses", },
+        { CCS_AddString = "Color Cut", },
+        { CCS_AddString = "Spectrum Breath", },
+        { CCS_AddString = "Title Entry", },
+        { CCS_AddString = "Clean Pull", },
+    })
+    I.Load = self:AddInput("Load Look", "Load", { INPS_StatusText = "Seçilmiş keçidi bütün parametrlərə yükləyir.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 1.0,
+    })
+    I.Surprise = self:AddInput("Surprise Me", "Surprise", { INPS_StatusText = "Hər basışda təsadüfi, amma işlək bir keçid qurur.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.ResetPos = self:AddInput("Reset Placement", "ResetPos", { INPS_StatusText = "Kəskin nöqtələri kadrın mərkəzinə qaytarır.",
+        LINKID_DataType = "Number", INPID_InputControl = "ButtonControl", INP_External = false,
+        INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 0.5,
+    })
+    I.PrismIntro = self:AddInput("<font color=\"#8d969e\"><i>Keçidin növünü seçin, dairəni və xaçı viewer-də üzlərin üstünə qoyun.</i></font>", "PrismIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Cut", "CutNest", true)
+    I.mode = self:AddInput("Mode", "mode", { INPS_StatusText = "Pull: bir tərəf kəskin qalır, o biri çəkilir. Glass: şüşə çubuq kadrdan keçir. Spectrum: hər rəng ayrı vaxtda kəsilir.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Pull", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Glass", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Spectrum", MBTNCD_ButtonWidth = 0.3333333333333333, },
+    })
+    I.str = self:AddInput("Strength", "str", { INPS_StatusText = "Keçidin ümumi gücü.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.6, INP_MinScale = 0.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
+    })
+    I.dir = self:AddInput("Direction", "dir", { INPS_StatusText = "Hərəkətin istiqaməti: 0 sağa, 90 yuxarı, 180 sola.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 6.0, INP_MinScale = -180.0, INP_MaxScale = 180.0,
+        INP_MinAllowed = -180.0, INP_MaxAllowed = 180.0,
+    })
+    I.curve = self:AddInput("Timing", "curve", { INPS_StatusText = "Hit: bərabər vuruş. Soft: yumşaq giriş və çıxış. Burst: hər şey kəsimin üstündə.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Hit", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Soft", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Burst", MBTNCD_ButtonWidth = 0.3333333333333333, },
+    })
+    I.rain = self:AddInput("Rainbow", "rain", { INPS_StatusText = "İşığın rənglərə ayrılması. Ağ-qara işdə 0 qoyun.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.65, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.Progress = self:AddInput("Progress", "Progress", { INPS_StatusText = "Keçidin yeri: 0 başlanğıc, 0.5 kəsim, 1 son. Edit səhifəsində özü gedir, Fusion səhifəsində keyframe qoyun.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
+        INP_Default = 0.45, INP_MinScale = 0.0, INP_MaxScale = 1.0, INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.len = self:AddInput("Length In Frames", "len", { INPS_StatusText = "Keçidin uzunluğu, kadrla. Edit səhifəsində özü tapılır, bu rəqəm yalnız ehtiyatdır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
+        INP_Default = 8, INP_MinScale = 2.0, INP_MaxScale = 60.0,
+        INP_MinAllowed = 2.0, INP_MaxAllowed = 60.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Sharp Point", "SharpPointNest", true)
+    I.Before = self:AddInput("Sharp Point Before Cut", "Before", { INPS_StatusText = "Kəsimdən əvvəl kəskin qalan yer, adətən üz. Viewer-də dairəni sürükləyin.",
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = 0.45, INP_DefaultY = 0.6, CHC_Style = "Circle", PC_GrabPriority = 3,
+    })
+    I.After = self:AddInput("Sharp Point After Cut", "After", { INPS_StatusText = "Kəsimdən sonra kəskin qalan yer. Viewer-də xaçı sürükləyin.",
+        LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl",
+        INP_DefaultX = 0.5, INP_DefaultY = 0.6, CHC_Style = "NormalCross", PC_GrabPriority = 3,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Pull", "PullNest", true)
+    I.pLen = self:AddInput("Pull Length", "pLen", { INPS_StatusText = "Çəkilmənin uzunluğu.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
+    })
+    I.pSoft = self:AddInput("Pull Edge Softness", "pSoft", { INPS_StatusText = "Kəskin tərəflə çəkilən tərəfin arasındakı keçidin yumşaqlığı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.01, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.01, INP_MaxAllowed = 1.0,
+    })
+    I.band = self:AddInput("Pull Bands", "band", { INPS_StatusText = "Zolaqların sayı.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 9.0, INP_MinScale = 1.0, INP_MaxScale = 40.0,
+        INP_MinAllowed = 1.0, INP_MaxAllowed = 40.0,
+    })
+    I.bandC = self:AddInput("Band Contrast", "bandC", { INPS_StatusText = "Zolaqların uzunluğu nə qədər fərqli olsun. 0 adi blur kimidir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.bandH = self:AddInput("Band Hardness", "bandH", { INPS_StatusText = "Zolaqların kənarı: 0 yumşaq, 1 kəskin pillə.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.hi = self:AddInput("Highlight Pull", "hi", { INPS_StatusText = "Parlaq yerlər daha uzağa çəkilir, işıq quyruğu verir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.4, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    I.ret = self:AddInput("Return Side", "ret", { INPS_StatusText = "Yeni kadr hansı tərəfdən yığılsın: əks tərəfdən və ya eyni tərəfdən.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Opposite", MBTNCD_ButtonWidth = 0.5, },
+        { MBTNC_AddButton = "Same", MBTNCD_ButtonWidth = 0.5, },
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Glass", "GlassNest", true)
+    I.gW = self:AddInput("Glass Width", "gW", { INPS_StatusText = "Şüşə çubuğun eni.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.4, INP_MinScale = 0.05, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.05, INP_MaxAllowed = 1.0,
+    })
+    I.gBend = self:AddInput("Glass Bend", "gBend", { INPS_StatusText = "Şüşə şəkli nə qədər sürüşdürsün. Mənfi dəyər əks tərəfə baxır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.42, INP_MinScale = -1.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = -1.0, INP_MaxAllowed = 1.0,
+    })
+    I.gSoft = self:AddInput("Glass Edge Softness", "gSoft", { INPS_StatusText = "Şüşənin kənarının yumşaqlığı: lensə yaxın şüşə daha yumşaqdır.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.gLit = self:AddInput("Glass Edge Light", "gLit", { INPS_StatusText = "Şüşənin tilində işıq xətti.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.5, INP_MinScale = 0.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
+    })
+    I.gNum = self:AddInput("Glass Count", "gNum", { INPS_StatusText = "Neçə şüşə ardıcıl keçsin.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
+        INP_Default = 1, INP_MinScale = 1.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 1.0, INP_MaxAllowed = 3.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Spectrum", "SpectrumNest", true)
+    I.sDelay = self:AddInput("Color Delay", "sDelay", { INPS_StatusText = "Qırmızı ilə mavi arasında kəsim fərqi. 0 bütün rəngləri birlikdə kəsir.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.95, INP_MinScale = 0.0, INP_MaxScale = 2.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 2.0,
+    })
+    I.sSpread = self:AddInput("Color Spread", "sSpread", { INPS_StatusText = "Rənglərin kənara yayılması.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.37, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    I.sFace = self:AddInput("Clear Area Size", "sFace", { INPS_StatusText = "Kəskin nöqtənin ətrafında təmiz qalan sahə.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.35, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Hit")
+    I.HitIntro = self:AddInput("<font color=\"#8d969e\"><i>Neqativ hər keçiddə yalnız bir dəfə gəlir.</i></font>", "HitIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Negative", "NegativeNest", true)
+    I.neg = self:AddInput("Negative Frames", "neg", { INPS_StatusText = "Neqativ neçə kadr davam etsin. 0 söndürür.", INP_DoNotifyChanged = true,
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
+        INP_Default = 2, INP_MinScale = 0.0, INP_MaxScale = 8.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 8.0,
+    })
+    I.negP = self:AddInput("Negative Position", "negP", { INPS_StatusText = "Neqativ kəsimin üstündə, əvvəlində və ya sonrasında.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 0, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "On Cut", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "Before", MBTNCD_ButtonWidth = 0.3333333333333333, },
+        { MBTNC_AddButton = "After", MBTNCD_ButtonWidth = 0.3333333333333333, },
+    })
+    I.negM = self:AddInput("Negative Mix", "negM", { INPS_StatusText = "Neqativin gücü.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 1.0,
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Exposure", "ExposureNest", true)
+    I.flash = self:AddInput("Exposure Kick", "flash", { INPS_StatusText = "Kəsimdə işığın bir anlıq artması.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", 
+        INP_Default = 0.0, INP_MinScale = 0.0, INP_MaxScale = 3.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 3.0,
+    })
+    self:EndControlNest()
+    self:AddControlPage("Output")
+    I.OutputIntro = self:AddInput("<font color=\"#8d969e\"><i>Zolaqların düzülüşü, qamma və keyfiyyət.</i></font>", "OutputIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true,
+    })
+    self:BeginControlNest("Output", "OutputNest", true)
+    I.seed = self:AddInput("Variation", "seed", { INPS_StatusText = "Zolaqların başqa düzülüşü.",
+        LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Integer = true, 
+        INP_Default = 0, INP_MinScale = 0.0, INP_MaxScale = 99.0,
+        INP_MinAllowed = 0.0, INP_MaxAllowed = 99.0,
+    })
+    I.space = self:AddInput("Input Gamma", "space", { INPS_StatusText = "Klipin qamması.",
+        LINKID_DataType = "Number", INPID_InputControl = "ComboControl",
+        INP_Default = 0, INP_Integer = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Rec.709 Gamma 2.4", },
+        { CCS_AddString = "sRGB", },
+        { CCS_AddString = "Linear", },
+        { CCS_AddString = "DaVinci Intermediate", },
+        { CCS_AddString = "ACEScct", },
+        { CCS_AddString = "ARRI LogC3", },
+        { CCS_AddString = "ARRI LogC4", },
+        { CCS_AddString = "Sony SLog3", },
+        { CCS_AddString = "Panasonic VLog", },
+        { CCS_AddString = "RED Log3G10", },
+    })
+    I.quality = self:AddInput("Quality", "quality", { INPS_StatusText = "Auto: viewer-də sürətli, renderdə ən yaxşı keyfiyyət.",
+        LINKID_DataType = "Number", INPID_InputControl = "MultiButtonControl",
+        INP_Default = 4, INP_Integer = true, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Draft", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Std", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "High", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Final", MBTNCD_ButtonWidth = 0.2, },
+        { MBTNC_AddButton = "Auto", MBTNCD_ButtonWidth = 0.2, },
+    })
+    self:EndControlNest()
+
+    InImage = self:AddInput("Input", "Input", { LINKID_DataType = "Image", LINK_Main = 1 })
+    InEnv = self:AddInput("NextShot", "NextShot", { LINKID_DataType = "Image", LINK_Main = 2, INP_Required = false })
+    OutImage = self:AddOutput("Output", "Output", { LINKID_DataType = "Image", LINK_Main = 1 })
+
+    VIS_SOURCES = {}
+    for _, name in ipairs(VIS_SOURCE_NAMES) do if I[name] then VIS_SOURCES[I[name]] = true end end
+end
+
+function OnAddToFlow()
+    UpdateVisibility(0)
+end
+
+-- Buttons, and controls that show or hide others.
+function NotifyChanged(inp, param, time)
+    if inp == nil then return end
+    if param ~= nil and inp == I.Load then LoadLook(time)
+    elseif param ~= nil and inp == I.Surprise then SurpriseMe(time)
+    elseif param ~= nil and inp == I.ResetPos then ResetPlacement(time) end
+    if (VIS_SOURCES and VIS_SOURCES[inp]) or inp == I.Load or inp == I.Surprise then UpdateVisibility(time, inp, param) end
+end
+
+-- "Load Look" copies the chosen preset into every control, as a keyframe if the control is animated.
+function LoadLook(time)
+    local choice = PRESETS[math.floor(I.Preset:GetSource(time).Value + 0.5) + 1]
+    if not choice then return end
+    for k, v in pairs(choice.values) do
+        local target = I[k]
+        if target then
+            if type(v) == "table" then
+                target:SetSource(Point(v[1], v[2]), time)
+            else
+                target:SetSource(Number(v), time)
+            end
+        end
+    end
+end
+
+function Process(req)
+    local img = InImage:GetValue(req)
+    local env = InEnv:GetValue(req)
+    local W = img.DataWindow:Width()
+    local H = img.DataWindow:Height()
+    local aspect = (W * (img.XScale or 1)) / (H * (img.YScale or 1))
+    local useEnv = 0
+    if env then
+        if env.Width ~= img.Width or env.Height ~= img.Height then
+            local fit = Image({ IMG_Like = img })
+            env:Resize(fit, { RSZ_Filter = "BiLinear", RSZ_Width = img.Width, RSZ_Height = img.Height })
+            env = fit
+        end
+        useEnv = 1
+    end
+
+    local node = DVIPComputeNode(req, "SinmaKernel", KernelSource, "SinmaParams", ParamsDecl)
+    if not node then
+        print("SINMA Prism: GPU kernel could not be created")
+        OutImage:Set(req, img)
+        return
+    end
+    local p = node:GetParamBlock(ParamsDecl)
+    p.imgW = W
+    p.imgH = H
+    p.frame = math.floor(req.Time + 0.5)
+    p.ui_mode = math.floor(I.mode:GetValue(req).Value + 0.5)
+    p.ui_str = I.str:GetValue(req).Value
+    p.ui_dir = I.dir:GetValue(req).Value
+    p.ui_curve = math.floor(I.curve:GetValue(req).Value + 0.5)
+    p.ui_len = math.floor(I.len:GetValue(req).Value + 0.5)
+    p.ui_rain = I.rain:GetValue(req).Value
+    p.ui_pLen = I.pLen:GetValue(req).Value
+    p.ui_pSoft = I.pSoft:GetValue(req).Value
+    p.ui_band = I.band:GetValue(req).Value
+    p.ui_bandC = I.bandC:GetValue(req).Value
+    p.ui_bandH = I.bandH:GetValue(req).Value
+    p.ui_hi = I.hi:GetValue(req).Value
+    p.ui_ret = math.floor(I.ret:GetValue(req).Value + 0.5)
+    p.ui_gW = I.gW:GetValue(req).Value
+    p.ui_gBend = I.gBend:GetValue(req).Value
+    p.ui_gSoft = I.gSoft:GetValue(req).Value
+    p.ui_gLit = I.gLit:GetValue(req).Value
+    p.ui_gNum = math.floor(I.gNum:GetValue(req).Value + 0.5)
+    p.ui_sDelay = I.sDelay:GetValue(req).Value
+    p.ui_sSpread = I.sSpread:GetValue(req).Value
+    p.ui_sFace = I.sFace:GetValue(req).Value
+    p.ui_neg = math.floor(I.neg:GetValue(req).Value + 0.5)
+    p.ui_negP = math.floor(I.negP:GetValue(req).Value + 0.5)
+    p.ui_negM = I.negM:GetValue(req).Value
+    p.ui_flash = I.flash:GetValue(req).Value
+    p.ui_seed = math.floor(I.seed:GetValue(req).Value + 0.5)
+    p.ui_space = math.floor(I.space:GetValue(req).Value + 0.5)
+    local q = math.floor(I.quality:GetValue(req).Value + 0.5)
+    if q >= 4 then q = req:IsQuick() and 1 or 3 end
+    p.ui_quality = q
+    local ba, bb = I.Before:GetValue(req), I.After:GetValue(req)
+    p.ui_ax, p.ui_ay, p.ui_bx, p.ui_by = ba.X, ba.Y, bb.X, bb.Y
+    p.prog, p.ui_len = ProgressAt(req)
+    p.useEnv = useEnv
+    p.depthChan = 0
+    node:SetParamBlock(p)
+
+    local out = Image({ IMG_Like = img })
+    node:AddInput("p_Src", img)
+    node:AddInput("p_Env", (useEnv == 1 and env) or img)
+    node:AddOutput("dst", out)
+    if node:RunSession(req) then
+        OutImage:Set(req, out)
+    else
+        print("SINMA Prism: GPU kernel failed, see the console above")
+        OutImage:Set(req, img)
+    end
+end

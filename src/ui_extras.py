@@ -197,6 +197,43 @@ HELP = {
         "mix": "Effektin gücü: 0 orijinal, 1 tam effekt.",
         "view": "Light yalnız əlavə olunan işığı, Depth məsafəni, Haze dumanın qalınlığını göstərir.",
     },
+    "Sinma": {
+        "Preset": "Hazır keçid. Seçib Load Look düyməsini basın.",
+        "Load": "Seçilmiş keçidi bütün parametrlərə yükləyir.",
+        "Surprise": "Hər basışda təsadüfi, amma işlək bir keçid qurur.",
+        "ResetPos": "Kəskin nöqtələri kadrın mərkəzinə qaytarır.",
+        "mode": "Pull: bir tərəf kəskin qalır, o biri çəkilir. Glass: şüşə çubuq kadrdan keçir. Spectrum: hər rəng ayrı vaxtda kəsilir.",
+        "str": "Keçidin ümumi gücü.",
+        "dir": "Hərəkətin istiqaməti: 0 sağa, 90 yuxarı, 180 sola.",
+        "curve": "Hit: bərabər vuruş. Soft: yumşaq giriş və çıxış. Burst: hər şey kəsimin üstündə.",
+        "rain": "İşığın rənglərə ayrılması. Ağ-qara işdə 0 qoyun.",
+        "Progress": "Keçidin yeri: 0 başlanğıc, 0.5 kəsim, 1 son. Edit səhifəsində özü gedir, Fusion səhifəsində keyframe qoyun.",
+        "len": "Keçidin uzunluğu, kadrla. Edit səhifəsində özü tapılır, bu rəqəm yalnız ehtiyatdır.",
+        "Before": "Kəsimdən əvvəl kəskin qalan yer, adətən üz. Viewer-də dairəni sürükləyin.",
+        "After": "Kəsimdən sonra kəskin qalan yer. Viewer-də xaçı sürükləyin.",
+        "pLen": "Çəkilmənin uzunluğu.",
+        "pSoft": "Kəskin tərəflə çəkilən tərəfin arasındakı keçidin yumşaqlığı.",
+        "band": "Zolaqların sayı.",
+        "bandC": "Zolaqların uzunluğu nə qədər fərqli olsun. 0 adi blur kimidir.",
+        "bandH": "Zolaqların kənarı: 0 yumşaq, 1 kəskin pillə.",
+        "hi": "Parlaq yerlər daha uzağa çəkilir, işıq quyruğu verir.",
+        "ret": "Yeni kadr hansı tərəfdən yığılsın: əks tərəfdən və ya eyni tərəfdən.",
+        "gW": "Şüşə çubuğun eni.",
+        "gBend": "Şüşə şəkli nə qədər sürüşdürsün. Mənfi dəyər əks tərəfə baxır.",
+        "gSoft": "Şüşənin kənarının yumşaqlığı: lensə yaxın şüşə daha yumşaqdır.",
+        "gLit": "Şüşənin tilində işıq xətti.",
+        "gNum": "Neçə şüşə ardıcıl keçsin.",
+        "sDelay": "Qırmızı ilə mavi arasında kəsim fərqi. 0 bütün rəngləri birlikdə kəsir.",
+        "sSpread": "Rənglərin kənara yayılması.",
+        "sFace": "Kəskin nöqtənin ətrafında təmiz qalan sahə.",
+        "neg": "Neqativ neçə kadr davam etsin. 0 söndürür.",
+        "negP": "Neqativ kəsimin üstündə, əvvəlində və ya sonrasında.",
+        "negM": "Neqativin gücü.",
+        "flash": "Kəsimdə işığın bir anlıq artması.",
+        "seed": "Zolaqların başqa düzülüşü.",
+        "space": "Klipin qamması.",
+        "quality": "Auto: viewer-də sürətli, renderdə ən yaxşı keyfiyyət.",
+    },
 }
 
 # Short choices become a row of buttons instead of a drop-down: var -> button labels.
@@ -208,6 +245,8 @@ MULTI = {
               "quality": ["Draft", "Std", "High", "Final", "Auto"]},
     "Duman": {"type": ["Sun", "Lamp", "Beam"], "depth": ["Estimate", "Flat", "Ground", "Map"], "optic": ["None", "Ice", "Corona", "Rainbow"],
               "view": ["Result", "Light", "Depth", "Haze"], "quality": ["Draft", "Std", "High", "Final", "Auto"]},
+    "Sinma": {"mode": ["Pull", "Glass", "Spectrum"], "curve": ["Hit", "Soft", "Burst"], "ret": ["Opposite", "Same"], "negP": ["On Cut", "Before", "After"],
+              "quality": ["Draft", "Std", "High", "Final", "Auto"]},
 }
 
 # (control, Lua rule): show the control only while the rule holds.
@@ -258,6 +297,14 @@ VISIBILITY = {
         *[(k, 'n"depth" == 3') for k in ("DepthFrom", "dInv")],
         ("near", 'n"depth" ~= 1'),
     ],
+    "Sinma": [
+        *[(k, 'n"mode" == 0') for k in ("pLen", "pSoft", "band", "bandC", "bandH", "hi", "ret")],
+        *[(k, 'n"mode" == 1') for k in ("gW", "gBend", "gSoft", "gLit", "gNum")],
+        *[(k, 'n"mode" == 2') for k in ("sDelay", "sSpread", "sFace")],
+        *[(k, 'n"mode" ~= 1') for k in ("Before", "After")],
+        *[(k, 'x"neg" > 0') for k in ("negP", "negM")],
+        ("seed", 'n"mode" == 0'),
+    ],
 }
 
 # Surprise Me: Lua expressions; rnd(a, b), irnd(a, b), pick{...}, chance(p) are defined in the Fuse.
@@ -301,6 +348,14 @@ SURPRISE = {
         "diff": "rnd(0, 0.5)", "halo": "rnd(0, 1.0)", "dust": "chance(0.4) and rnd(0.4, 2.0) or 0", "dNum": "rnd(0.6, 1.8)",
         "optic": "chance(0.12) and irnd(1, 3) or 0", "optA": "rnd(1.5, 4)", "far": "rnd(10, 40)",
     },
+    "Sinma": {
+        "mode": "pick{0, 0, 0, 1, 1, 2}", "str": "rnd(0.4, 0.9)", "dir": "pick{0, 6, -8, 166, 172, -170, -82, 90, 25, -30}", "curve": "irnd(0, 2)",
+        "rain": "pick{0, 0.3, 0.5, 0.7, 1}", "pLen": "rnd(0.7, 1.4)", "pSoft": "rnd(0.15, 0.8)", "band": "rnd(5, 24)", "bandC": "rnd(0.4, 1)",
+        "bandH": "chance(0.3) and rnd(0.4, 1) or 0", "hi": "chance(0.4) and rnd(0.8, 2.6) or rnd(0, 0.6)", "ret": "chance(0.2) and 1 or 0",
+        "gW": "rnd(0.14, 0.5)", "gBend": "rnd(0.2, 0.55) * pick{1, 1, -1}", "gSoft": "rnd(0.1, 0.6)", "gLit": "rnd(0.1, 0.8)", "gNum": "pick{1, 1, 2, 3}",
+        "sDelay": "rnd(0.5, 1.4)", "sSpread": "rnd(0.15, 0.5)", "sFace": "rnd(0.2, 0.6)",
+        "neg": "chance(0.35) and 2 or 0", "negP": "pick{0, 0, 1, 2}", "flash": "0", "seed": "irnd(0, 99)",
+    },
 }
 
 HEADER = {
@@ -310,6 +365,8 @@ HEADER = {
              '<font color="#9aa4ad">anamorphic lens &middot; v{v}</font></center>',
     "Duman": '<center><font size="+2" color="#c9b8ff"><b>DUMAN</b></font><br>'
              '<font color="#9aa4ad">atmospheric light &middot; v{v}</font></center>',
+    "Sinma": '<center><font size="+2" color="#ff9d8a"><b>SINMA</b></font><br>'
+             '<font color="#9aa4ad">prism transitions &middot; v{v}</font></center>',
 }
 
 # One line under each page title.
@@ -333,5 +390,10 @@ INTRO = {
         "Particles": "İşıqda uçan toz və göydəki halqalar.",
         "Scene": "Dumanın dərinliyi buradan asılıdır. Dərinlik xəritəsini ikinci girişə qoşun.",
         "Output": "Ağa yumşaq keçid, qamma və keyfiyyət.",
+    },
+    "Sinma": {
+        "Prism": "Keçidin növünü seçin, dairəni və xaçı viewer-də üzlərin üstünə qoyun.",
+        "Hit": "Neqativ hər keçiddə yalnız bir dəfə gəlir.",
+        "Output": "Zolaqların düzülüşü, qamma və keyfiyyət.",
     },
 }
