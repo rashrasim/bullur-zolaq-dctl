@@ -32,7 +32,7 @@ echo.
 echo Restart DaVinci Resolve. Then:
 echo   Color page  - Effects - ResolveFX Color - DCTL
 echo   Fusion page - Add Tool - Fuses - BULLUR / ZOLAQ / DUMAN / SINMA / TIKIS
-echo   Edit page   - Effects - Fusion Effects - BULLUR Glass / ZOLAQ Anamorphic / DUMAN 3 / DUMAN 3 AI Depth / DUMAN Atmosphere / SINMA Prism
+echo   Edit page   - Effects - Fusion Effects - BULLUR Glass / ZOLAQ 3 / ZOLAQ 3 AI Depth / ZOLAQ Anamorphic / DUMAN 3 / DUMAN 3 AI Depth / DUMAN Atmosphere / SINMA Prism
 echo   Edit page   - Effects - Video Transitions - Fusion Transitions - SINMA Prism
 echo   Edit page   - Effects - Video Transitions - ResolveFX Color - DCTL, then choose Sinma
 if "%~1"=="" if not defined NOPAUSE pause

@@ -1,4 +1,4 @@
-"""Plays the pass list of the real Fuse (recorded by record.lua) on the GPU, outside Resolve.
+"""Plays the pass list of the real Fuse (recorded by record.lua) on the GPU, outside Resolve. Call use(PLUGIN) first.
 
     job = Job(1920, 1080, depth=(1920, 1080), look="Room Haze", density=0.6)
     out = render(job, src, depth)          # numpy arrays (h, w, 4), top row first"""
@@ -14,12 +14,11 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
-import build as B
+import gen as B
 import harness as H
-import panel as P
 
 FUSCRIPT = r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fuscript.exe"
-FUSE = B.ROOT / "Fuses" / "Duman3.fuse"
+FUSE = P = Params = STRUCT = None
 PRELUDE = H.PRELUDE.replace("#define __TEXTURE__ TexRef", "") + r"""
 #define __TEXTURE2D__ TexRef
 struct TexOut { float* p; int w, h; };
@@ -28,6 +27,7 @@ struct TexOut { float* p; int w, h; };
 #define __CONSTANTREF__ const
 #define DEFINE_KERNEL_ITERATORS_XY(x, y) int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
 #define _tanf tanf
+#define _atan2f atan2f
 __DEVICE__ float4 _tex2DVec4(TexRef t, int x, int y) {
   x = x < 0 ? 0 : (x >= t.w ? t.w - 1 : x); y = y < 0 ? 0 : (y >= t.h ? t.h - 1 : y);
   const float* q = t.p + ((size_t)y * t.w + x) * 4; return make_float4(q[0], q[1], q[2], q[3]); }
@@ -41,14 +41,21 @@ class Tex(C.Structure):
     _fields_ = [("p", C.c_uint64), ("w", C.c_int), ("h", C.c_int)]
 
 
-Params = type("Params", (C.Structure,), {"_fields_": [(n, C.c_int if t == "int" else C.c_float) for t, n in P.params()]})
-STRUCT = "typedef struct {\n" + "\n".join(f"  {t} {n};" for t, n in P.params()) + "\n} DumanParams;\n"
 _mods = {}
+
+
+def use(plugin):
+    global FUSE, P, Params, STRUCT
+    B.use(plugin)
+    FUSE, P = B.fuse_path(), plugin.panel
+    Params = type("Params", (C.Structure,), {"_fields_": [(n, C.c_int if t == "int" else C.c_float) for t, n in P.params()]})
+    STRUCT = "typedef struct {\n" + "\n".join(f"  {t} {n};" for t, n in P.params()) + "\n} " + plugin.prefix + "Params;\n"
+    _mods.clear()
 
 
 def kernel(name):
     if name not in _mods:
-        src = B.kernels()[name[5:]][0]
+        src = B.kernels()[name[len(B.G.prefix):]][0]
         mod, log = H.compile_module(PRELUDE + STRUCT + src)
         fn = C.c_void_p()
         H._ck(H.cu.cuModuleGetFunction(C.byref(fn), mod, name.encode()), "function")
@@ -144,8 +151,8 @@ def play(plan, pics, keep=(), clock=None):
         if clock is not None:
             clock[name] = clock.get(name, 0.0) + (time.perf_counter() - t0) * 1000
         bufs[oid], size = o, (w, h)
-        if name[5:] in keep:
-            kept[name[5:]] = download(o, w, h)
+        if name[len(B.G.prefix):] in keep:
+            kept[name[len(B.G.prefix):]] = download(o, w, h)
         for k in [k for k in bufs if left.get(k, -1) <= i and k not in pics and k != oid]:
             del bufs[k]
     res = download(bufs[plan["out"]], *size)

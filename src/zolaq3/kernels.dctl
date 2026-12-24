@@ -1,0 +1,1023 @@
+// ZOLAQ 3: an anamorphic lens for Resolve that knows how far away things are, written from scratch.
+//
+// The frame becomes a small 3D scene (colour + distance). A thin lens with two different focal lengths then looks at it:
+// blur comes from focal length, T-stop and focus distance, streaks and ghosts come from the lamps that are really there.
+//
+//   Prep .. Steady   shared with DUMAN 3 (engine/kernels.dctl): working picture with distance in alpha
+//   Focus     distance under the focus point (or between two of them)
+//   Around    mean brightness of the neighbourhood
+//   Lamps     finds the lamps: how large each one is and where its middle lies
+//   Ovals     round out-of-focus lights that are already in the shot grow into ovals
+//   Coc       colour with recovered highlights | signed blur of every point
+//   Down      the same at half and quarter size, for large blurs
+//   Tile, Spread2   the largest foreground blur in the neighbourhood
+//   Far, Near, Fill   background and foreground through the pupil of the lens
+//   Seed, Pyramid     picture and lamps at every scale
+//   Line, LinePyr, Streak   one thin line per lamp, blurred along the row only
+//   Flare     ghosts, glow and stray light
+//   Final     full size: distortion, sharp picture, blur, flare, grain, frame mask, views
+//
+// Lines that start with //@ split this file into sections; engine/gen.py joins the ones a pass needs.
+
+//@geo
+// Place in the finished frame -> place in the picture that came in. The numbers come from two traced lenses (src/lens_lab).
+__DEVICE__ float3 lens_map(float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float asp = P->aspect, q2 = 1.0f / (asp * asp + 1.0f);
+    float x = (2.0f * u - 1.0f) * asp * P->gfill / P->gbx, y = (2.0f * v - 1.0f) * P->gfill / P->gby;
+    const float a = x * x * q2, b = y * y * q2;
+    x *= 1.0f + 0.35f * P->barX * (0.93f * a + 0.374f * b + 0.26f * a * a + 0.106f * a * b + 0.986f * b * b);
+    y *= 1.0f + 0.35f * P->barY * (0.93f * a + 0.263f * b + 0.247f * a * a + 0.158f * a * b + 0.385f * b * b);
+    return v3(0.5f + 0.5f * (P->gm00 * x + P->gm01 * y) / asp, 0.5f + 0.5f * (P->gm10 * x + P->gm11 * y), 0.0f);
+}
+
+//@pupil
+// Blur radii in working pixels for a point with thin-lens blur D (+ behind the focus, - in front of it).
+// Focus errors are S times taller than wide; the lens's own errors arise behind the cylinders and are S times wider.
+typedef struct { float x, y; } Rad;
+__DEVICE__ Rad radii(float D, float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float fx = 2.0f * u - 1.0f, fy = 2.0f * v - 1.0f, hh = 0.5f * (float)P->lh, S = P->group == 0 ? P->squeeze : 1.0f;
+    const float E = (D < 0.0f ? -1.0f : 1.0f) * 0.009f * P->edge * (0.45f * fx * fx + 0.55f * fy * fy) * (1.0f + fx * fx * fy * fy);
+    const float C = 0.022f * P->curv * (0.6f * fx * fx + 0.4f * fy * fy);
+    Rad r;
+    r.y = D + hh * (0.4f * E + C);
+    r.x = D / S + hh * S * (E + 1.2f * C);
+    return r;
+}
+// Light that passes the pupil at p (1 = rim), for a lamp at field position (u, v). side: +1 behind the focus, -1 in front.
+__DEVICE__ float3 pupil(float px, float py, float u, float v, float side, float soft, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float r2 = px * px + py * py, r = _sqrtf(r2);
+    float q = r;
+    if (P->blades >= 3 && r > 1e-4f)
+    {
+        const float seg = 6.2831853f / (float)P->blades;
+        float t = _atan2f(py, px) / seg; t -= _floorf(t);
+        q = r * _cosf(t * seg - 0.5f * seg) / _cosf(0.5f * seg);
+    }
+    float w = 1.0f - ramp(1.0f - soft, 1.0f + soft, q);
+    if (P->cat > 0.0f && w > 0.0f)
+    {   // the pupil is cut from two sides, by the front and by the rear glass
+        const float cx = 0.55f * P->cat * (2.0f * u - 1.0f), cy = 0.75f * P->cat * (2.0f * v - 1.0f);
+        const float a = _sqrtf((px + cx) * (px + cx) + (py + cy) * (py + cy)), b = _sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+        w *= (1.0f - ramp(1.0f - soft, 1.0f + soft, a)) * (1.0f - ramp(1.0f - soft, 1.0f + soft, b));
+    }
+    const float rim = side * (2.0f * _fminf(r2, 1.0f) * _fminf(r2, 1.0f) - 0.667f);
+    w *= _fmaxf(0.05f, 1.0f + P->ring * rim);
+    if (P->onion > 0.0f) w *= 1.0f + 0.6f * P->onion * _cosf(34.0f * r);
+    const float f = P->fringe * rim;
+    return v3(w * _fmaxf(1.0f - 0.5f * f, 0.0f), w * _fmaxf(1.0f + 0.7f * f, 0.0f), w * _fmaxf(1.0f - 0.35f * f, 0.0f));
+}
+
+//@tint
+__DEVICE__ float3 kelvin(float k)
+{
+    const float t = _clampf(k, 1500.0f, 20000.0f) * 0.01f;
+    float r = 1.0f, g, b = 1.0f;
+    if (t <= 66.0f)
+    {
+        g = _clampf(0.3900815788f * _logf(t) - 0.6318414438f, 0.0f, 1.0f);
+        b = t <= 19.0f ? 0.0f : _clampf(0.5432067891f * _logf(t - 10.0f) - 1.1962540891f, 0.0f, 1.0f);
+    }
+    else
+    {
+        r = _clampf(1.2929361861f * _powf(t - 60.0f, -0.1332047592f), 0.0f, 1.0f);
+        g = _clampf(1.1298908609f * _powf(t - 60.0f, -0.0755148492f), 0.0f, 1.0f);
+    }
+    return v3(_powf(r, 2.2f), _powf(g, 2.2f), _powf(b, 2.2f));
+}
+// What the coating of a cylinder throws back
+__DEVICE__ float3 coating(__CONSTANTREF__ ZolaqParams *P)
+{
+    if (P->coat == 1) return v3(1.0f, 0.52f, 0.14f);
+    if (P->coat == 2) return v3(1.0f, 1.0f, 1.0f);
+    if (P->coat == 3) return v3(P->coatTint_r, P->coatTint_g, P->coatTint_b);
+    if (P->coat == 4)
+    {   // one layer of magnesium fluoride on glass of index 1.7, reflected twice
+        const float a = -0.1597f, b = -0.1039f, pi = 3.14159265f;
+        const float cr = 2.0f * a * b * _cosf(pi * P->coatNm / 610.0f), cg = 2.0f * a * b * _cosf(pi * P->coatNm / 546.0f), cb = 2.0f * a * b * _cosf(pi * P->coatNm / 465.0f);
+        const float r = (a * a + b * b + cr) / (1.0f + a * a * b * b + cr), g = (a * a + b * b + cg) / (1.0f + a * a * b * b + cg), c = (a * a + b * b + cb) / (1.0f + a * a * b * b + cb);
+        const float top = _fmaxf(r, _fmaxf(g, c));
+        return v3(r * r / (top * top), g * g / (top * top), c * c / (top * top));
+    }
+    return v3(0.10f, 0.42f, 1.0f);
+}
+// Streak brightness at distance d (1 = streak length) for one colour; with rainbow the colours die at different lengths
+__DEVICE__ float tail(float d, float rain, int ch)
+{
+    const float e = d * (1.0f + rain * (ch == 0 ? 0.9f : (ch == 1 ? 0.2f : -0.45f)));
+    return 1.0f / (1.0f + 6.0f * e + 30.0f * e * e);
+}
+// The six reflections between pairs of cylinders in the traced lens, and the four that come back from the sensor:
+// x = place as a part of the lamp's place, y = half length, z = brightness
+__DEVICE__ float3 piece(int k, int mirrored)
+{
+    if (!mirrored)
+    {
+        if (k == 0) return v3(0.0f, 4.1f, 0.19f);
+        if (k == 1) return v3(-0.98f, 0.40f, 1.42f);
+        if (k == 2) return v3(-0.52f, 2.10f, 0.20f);
+        if (k == 3) return v3(0.185f, 0.58f, 0.25f);
+        if (k == 4) return v3(-0.12f, 0.55f, 0.25f);
+        return v3(-0.70f, 1.46f, 0.043f);
+    }
+    if (k == 0) return v3(-1.25f, 1.45f, 0.55f);
+    if (k == 1) return v3(-0.53f, 1.55f, 0.40f);
+    if (k == 2) return v3(0.60f, 1.30f, 0.375f);
+    if (k == 3) return v3(0.45f, 1.00f, 0.025f);
+    return v3(0.0f, 1.0f, 0.0f);
+}
+__DEVICE__ float piece_shape(float d) { d = _fabs(d); return (1.0f - ramp(0.55f, 1.2f, d)) * (0.8f + 0.4f * d * d); }
+// Ghosts: field scale, radius, strength. 0-3 mirror through the axis, 4-6 bounce between two cylinders and stay on the lamp's row.
+__DEVICE__ float3 ghost(int g)
+{
+    if (g == 0) return v3(-1.35f, 0.050f, 0.10f);
+    if (g == 1) return v3(-2.30f, 0.100f, 0.12f);
+    if (g == 2) return v3(1.90f, 0.070f, 0.06f);
+    if (g == 3) return v3(-0.75f, 0.160f, 0.05f);
+    if (g == 4) return v3(-1.10f, 0.055f, 0.16f);
+    if (g == 5) return v3(-2.00f, 0.085f, 0.12f);
+    return v3(1.60f, 0.070f, 0.10f);
+}
+__DEVICE__ float3 ghost_colour(int g, float3 t)
+{
+    const int c = g < 4 ? g : (g == 4 ? 1 : (g == 5 ? 3 : 2));
+    return v3((0.4f + 0.6f * t.x) * (c == 2 ? 0.5f : 1.0f), (0.4f + 0.6f * t.y) * (c == 1 ? 0.6f : 1.0f), (0.4f + 0.6f * t.z) * (c == 3 ? 0.5f : 1.0f));
+}
+
+//@rows
+// 1D pyramid: level k of every row lies at x with width w
+typedef struct { int x, w; float fw; } Row;
+__DEVICE__ Row row_level(int aw, int k)
+{
+    Row L;
+    L.x = 0; L.w = aw; L.fw = (float)aw;
+    for (int i = 1; i <= k; i++) { L.x += L.w + 1; L.w = (L.w + 1) / 2; L.fw *= 0.5f; }
+    return L;
+}
+
+//@pass Focus low
+// 1 / distance of the plane in focus. On a point: the mean under the mark, so a noisy depth map does not make it hunt.
+__KERNEL__ void ZolaqFocus(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float f[2];
+        f[0] = P->farM / P->focusM; f[1] = P->farM / P->focusMB;
+        for (int k = 0; k < 2 && P->focusFrom == 0; k++)
+        {
+            const float cx = (k == 0 ? P->focusAX : P->focusBX) * (float)P->lw, cy = (k == 0 ? P->focusAY : P->focusBY) * (float)P->lh, R = 0.022f * (float)P->lh;
+            float s = 0.0f, w = 0.0f;
+            for (int j = -5; j <= 5; j++)
+                for (int i = -5; i <= 5; i++)
+                {
+                    const float g = _expf(-0.12f * (float)(i * i + j * j));
+                    s += g / _fmaxf(tex(low, 0, 0, P->lw, P->lh, (int)(cx + 0.2f * R * (float)i), (int)(cy + 0.2f * R * (float)j)).w, 0.005f); w += g;
+                }
+            f[k] = s / w;
+        }
+        _tex2DVec4Write(dst, x, y, v4(f[0] + (f[1] - f[0]) * P->rack, f[0], f[1], 1.0f));
+    }
+}
+
+//@pass Around low
+// Mean brightness of the neighbourhood, as wide as the largest lamp. A lamp stands out from it; wet asphalt, sky and a white
+// wall do not.
+__KERNEL__ void ZolaqAround(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float cx = ((float)x + 0.5f) * (float)P->lw / (float)P->dw, cy = ((float)y + 0.5f) * (float)P->lh / (float)P->dh, R = 1.3f * P->maxLight * (float)P->ls + 2.0f;
+        float s = 0.0f, w = 0.0f;
+        for (int j = -12; j <= 12; j++)
+            for (int i = -12; i <= 12; i++)
+            {
+                const float fx = (float)i / 12.0f, fy = (float)j / 12.0f, g = _expf(-1.6f * (fx * fx + fy * fy));
+                const float4 c = bil(low, 0, 0, P->lw, P->lh, cx + fx * R, cy + fy * R);
+                s += g * _fmaxf(c.x, _fmaxf(c.y, c.z)); w += g;
+            }
+        _tex2DVec4Write(dst, x, y, v4(s / w, 0.0f, 0.0f, 1.0f));
+    }
+}
+
+//@lampmask
+__DEVICE__ float peak(float4 c) { return _fmaxf(c.x, _fmaxf(c.y, c.z)); }
+__DEVICE__ float lamp_mask(float4 c, float mean, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float m = peak(c), t = P->threshold;
+    float w = ramp(t * (1.0f - 0.6f * P->knee), t + 0.02f + 0.5f * P->knee * (1.0f - 0.5f * _fminf(t, 1.0f)), m) * ramp(1.5f, 2.6f, m / (mean + 0.02f));
+    if (P->ignoreNear > 0.0f) w *= ramp(P->ignoreNear * 0.7f, P->ignoreNear * 1.3f, c.w);
+    return w;
+}
+__DEVICE__ float around_at(__TEXTURE2D__ around, int x, int y, __CONSTANTREF__ ZolaqParams *P)
+{
+    return bil(around, 0, 0, P->mw, P->mh, ((float)x + 0.5f) * (float)P->mw / (float)P->lw, ((float)y + 0.5f) * (float)P->mh / (float)P->lh).x;
+}
+
+//@pass Lamps low around
+// For every point of a lamp: distance to the middle of its column, height and width of the lamp there, and how much it counts.
+// lv = 1 measures the round, out-of-focus lights Ovals works on: what stands out from its neighbourhood and is a disc.
+__KERNEL__ void ZolaqLamps(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ around, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y);
+        const float mean = around_at(around, x, y, P), l = peak(c);
+        float m = P->lv == 1 ? ramp(1.12f, 1.45f, l / (mean + 0.004f)) : lamp_mask(c, mean, P);
+        float4 o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (m > 0.0f)
+        {
+            const float most = P->maxLight * (float)P->ls * (P->lv == 1 ? 1.6f : 1.0f), t0 = mean + 0.30f * (l - mean), t1 = mean + 0.60f * (l - mean);
+            const int R = (int)most + 3;
+            float d[8];
+            for (int k = 0; k < (P->lv == 1 ? 8 : 4); k++)
+            {   // soft steps: the sum of the mask until it dies, exact to a fraction of a pixel
+                const int sx = k == 0 || k == 4 || k == 6 ? 1 : (k == 1 || k == 5 || k == 7 ? -1 : 0), sy = k == 2 || k == 4 || k == 7 ? 1 : (k == 3 || k == 5 || k == 6 ? -1 : 0);
+                float a = 1.0f, s = 0.0f;
+                int i = 1;
+                for (; i <= R && a > 0.02f; i++)
+                {
+                    const int qx = x + sx * i, qy = y + sy * i;
+                    if (qx < 0 || qy < 0 || qx >= P->dw || qy >= P->dh) break;
+                    const float4 q = _tex2DVec4(low, qx, qy);
+                    a = _fminf(a, P->lv == 1 ? (P->depthMode != 0 && _fabs(q.w - c.w) > 0.3f * c.w ? 0.0f : ramp(t0, t1, peak(q))) : lamp_mask(q, mean, P));
+                    s += a;
+                }
+                d[k] = i > R ? s + 2.0f * most : s;                    // it never ended: a long lamp
+            }
+            const float w = 1.0f + d[0] + d[1], h = 1.0f + d[2] + d[3];
+            m *= 1.0f - ramp(0.6f * most, most, _fminf(w, h));
+            if (P->lv == 1)
+            {   // all chords through a point of a circle have the same product of their two parts
+                const float e = 3.0f + 0.004f * w * h, A = _logf(d[0] * d[1] + e), B = _logf(d[2] * d[3] + e), C = _logf(2.0f * d[4] * d[5] + e), D = _logf(2.0f * d[6] * d[7] + e);
+                const float mid = 0.25f * (A + B + C + D), off = (A - mid) * (A - mid) + (B - mid) * (B - mid) + (C - mid) * (C - mid) + (D - mid) * (D - mid);
+                m *= 1.0f - ramp(0.25f, 0.9f, off);
+            }
+            o = v4(0.5f * (d[2] - d[3]), h, w, m);
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+
+//@pass Ovals low discs focus
+// Lights that were shot round and out of focus. Every column of a light grows from its middle by the squeeze of the lens, so
+// a disc becomes an exact ellipse, with its rim and its rings. Result: colour of the grown lights | how much they cover.
+__KERNEL__ void ZolaqOvals(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ discs, __TEXTURE2D__ focus, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float zf = 1.0f / _tex2DVec4(focus, 0, 0).x, back = P->depthMode == 3 ? 0.0f : _fminf(1.15f * zf, 0.98f);
+        const float S = 1.0f + (P->squeeze - 1.0f) * P->ovals;
+        const float4 own = _tex2DVec4(low, x, y);
+        float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float ws = 0.0f, cover = 0.0f;
+        if (own.w >= back && S > 1.0f)
+        {
+            const int R = (int)(0.8f * S * P->maxLight * (float)P->ls) + 2;
+            for (int i = -R; i <= R; i++)
+            {
+                const int q = y + i;
+                if (q < 0 || q >= P->dh) continue;
+                const float4 L0 = _tex2DVec4(discs, x, q);
+                if (L0.w <= 0.02f) continue;
+                float h = 0.0f, mid = 0.0f, m = 0.0f;                            // neighbouring columns agree, or the rim gets teeth
+                for (int k = -2; k <= 2; k++)
+                {
+                    const float4 L = tex(discs, 0, 0, P->dw, P->dh, x + k, q);
+                    const float w = L.w * _expf(-0.35f * (float)(k * k));
+                    h += w * L.y; mid += w * L.x; m += w;
+                }
+                h /= m; mid = (float)q + mid / m;
+                const float off = (float)y - mid, a = L0.w * sat1(0.5f * S * h - _fabs(off) + 0.5f);
+                if (a <= 0.0f) continue;
+                const float4 c = bil(low, 0, 0, P->lw, P->lh, (float)x + 0.5f, mid + off / S + 0.5f);
+                const float a2 = P->depthMode == 3 ? a : a * ramp(back, 1.6f * back, c.w);       // a face is no light
+                if (a2 <= 0.0f) continue;
+                const float l = a2 * peak(c), w = l * l * l * l * l * l + 1e-12f;     // the brightest light wins, without a hard switch
+                s.x += w * c.x; s.y += w * c.y; s.z += w * c.z; ws += w; cover = _fmaxf(cover, a2);
+            }
+            if (ws > 0.0f)
+            {
+                s = v4(s.x / ws, s.y / ws, s.z / ws, cover);
+                const float inside = _tex2DVec4(discs, x, y).w;
+                s.w *= _fmaxf(ramp(0.98f, 1.10f, peak(s) / _fmaxf(peak(own), 1e-5f)), inside) * (P->depthMode == 3 ? 1.0f : ramp(back, 1.6f * back, own.w));
+            }
+        }
+        _tex2DVec4Write(dst, x, y, s);
+    }
+}
+
+//@pass Soften ovals
+// Lights that overlap have ragged columns: one small blur, premultiplied
+__KERNEL__ void ZolaqSoften(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ ovals, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float n = 0.0f;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 c = tex(ovals, 0, 0, P->dw, P->dh, x + i, y + j);
+                const float g = _expf(-0.45f * (float)(i * i + j * j)), w = g * c.w;
+                s.x += w * c.x; s.y += w * c.y; s.z += w * c.z; s.w += w; n += g;
+            }
+        const float k = 1.0f / _fmaxf(s.w, 1e-6f);
+        _tex2DVec4Write(dst, x, y, v4(s.x * k, s.y * k, s.z * k, s.w / n));
+    }
+}
+
+//@pass Coc low focus lamps ovals around
+__KERNEL__ void ZolaqCoc(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ focus, __TEXTURE2D__ lamps, __TEXTURE2D__ ovals, __TEXTURE2D__ around, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float4 c = _tex2DVec4(low, x, y);
+        const float z = c.w;
+        float found = _tex2DVec4(lamps, x, y).w;
+        if (P->ovals > 0.0f)
+        {
+            const float4 g = _tex2DVec4(ovals, x, y);
+            c.x += (g.x - c.x) * g.w; c.y += (g.y - c.y) * g.w; c.z += (g.z - c.z) * g.w;
+            found = _fmaxf(found, g.w * lamp_mask(v4(g.x, g.y, g.z, 1.0f), around_at(around, x, y, P), P));
+        }
+        const float most = P->maxBlur * (float)icl(P->lw, P->lh, 1 << 20);
+        const float D = _clampf(P->cocK * (_tex2DVec4(focus, 0, 0).x - 1.0f / z), -most, most);
+        const float hot = ramp(0.72f, 1.0f, _fmaxf(c.x, _fmaxf(c.y, c.z))), k = 1.0f + 9.0f * P->recover * hot * hot * hot * found;
+        _tex2DVec4Write(dst, x, y, v4(c.x * k, c.y * k, c.z * k, D));
+    }
+}
+
+//@pass Down pic
+// Half size. Colours of a sharp person and a blurred wall may not mix: the more blurred one wins.
+__KERNEL__ void ZolaqDown(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ pic, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int W = (P->lw + (1 << (P->lv - 1)) - 1) >> (P->lv - 1), H = (P->lh + (1 << (P->lv - 1)) - 1) >> (P->lv - 1);
+        float4 c[4];
+        float D = 0.0f;
+        for (int k = 0; k < 4; k++) { c[k] = tex(pic, 0, 0, W, H, 2 * x + (k & 1), 2 * y + (k >> 1)); if (_fabs(c[k].w) > _fabs(D)) D = c[k].w; }
+        float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float ws = 0.0f;
+        for (int k = 0; k < 4; k++)
+        {
+            const float d = (c[k].w - D) / (0.15f * _fabs(D) + 0.5f), w = _expf(-d * d) + 1e-5f;
+            s.x += w * c[k].x; s.y += w * c[k].y; s.z += w * c[k].z; s.w += w * c[k].w; ws += w;
+        }
+        ws = 1.0f / ws;
+        _tex2DVec4Write(dst, x, y, v4(s.x * ws, s.y * ws, s.z * ws, s.w * ws));
+    }
+}
+
+//@pass Tile pic
+__KERNEL__ void ZolaqTile(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ pic, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float mx = 0.0f, my = 0.0f;
+        for (int j = 0; j < P->tile; j++)
+            for (int i = 0; i < P->tile; i++)
+            {
+                const int qx = icl(x * P->tile + i, 0, P->lw - 1), qy = icl(y * P->tile + j, 0, P->lh - 1);
+                const Rad r = radii(_tex2DVec4(pic, qx, qy).w, ((float)qx + 0.5f) / (float)P->lw, ((float)qy + 0.5f) / (float)P->lh, P);
+                if (r.y < 0.0f) { mx = _fmaxf(mx, _fabs(r.x)); my = _fmaxf(my, -r.y); }
+            }
+        _tex2DVec4Write(dst, x, y, v4(mx, my, 0.0f, 1.0f));
+    }
+}
+
+//@pass Spread2 tiles
+__KERNEL__ void ZolaqSpread2(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ tiles, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float4 m = v4(0.0f, 0.0f, 0.0f, 1.0f);
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 c = tex(tiles, 0, 0, P->dw, P->dh, x + i, y + j);
+                m.x = _fmaxf(m.x, c.x); m.y = _fmaxf(m.y, c.y);
+            }
+        _tex2DVec4Write(dst, x, y, m);
+    }
+}
+
+//@pass Far pic pic1 pic2
+// The background as the lens draws it: which points of the scene send light through the pupil to this place?
+__KERNEL__ void ZolaqFar(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ pic, __TEXTURE2D__ pic1, __TEXTURE2D__ pic2, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 o = _tex2DVec4(pic, x, y);
+        const float iw = 1.0f / (float)P->lw, ih = 1.0f / (float)P->lh, px = (float)x + 0.5f, py = (float)y + 0.5f;
+        const Rad r0 = radii(o.w, px * iw, py * ih, P);
+        const float ax = _fmaxf(_fabs(r0.x), 0.5f), ay = _fmaxf(_fabs(r0.y), 0.5f), big = _fmaxf(_fabs(r0.x), _fabs(r0.y));
+        float4 res = o;                                            // alpha keeps the signed blur
+        if (big > 0.45f)
+        {
+            const int N = P->quality == 0 ? 40 : (P->quality == 1 ? 90 : 220);
+            const float gap = _sqrtf(3.14159265f * ax * ay / (float)N), soft = _clampf(0.8f * gap / _fminf(ax, ay), 0.05f, 0.5f);
+            const int lev = gap < 1.4f ? 0 : (gap < 3.0f ? 1 : 2);
+            const float ls = lev == 0 ? 1.0f : (lev == 1 ? 0.5f : 0.25f);
+            const int W = (P->lw + (1 << lev) - 1) >> lev, H = (P->lh + (1 << lev) - 1) >> lev;
+            float3 s = v3(1e-4f * o.x, 1e-4f * o.y, 1e-4f * o.z), w = v3(1e-4f, 1e-4f, 1e-4f);
+            for (int i = 0; i < N; i++)
+            {
+                const float r = _sqrtf(((float)i + 0.5f) / (float)N) * (1.0f + 0.5f * soft), t = 2.39996323f * (float)i;
+                const float dx = r * _cosf(t) * ax, dy = r * _sinf(t) * ay, qx = px + dx, qy = py + dy;
+                const float4 c = lev == 0 ? bil(pic, 0, 0, W, H, qx, qy) : (lev == 1 ? bil(pic1, 0, 0, W, H, qx * ls, qy * ls) : bil(pic2, 0, 0, W, H, qx * ls, qy * ls));
+                const Rad q = radii(c.w, qx * iw, qy * ih, P);
+                // a point nearer than this one uses its own small blur, so a sharp person does not leak into the background
+                float bx = ax, by = ay;
+                if (c.w < o.w) { bx = _fminf(_fmaxf(_fabs(q.x), 0.4f), ax); by = _fminf(_fmaxf(_fabs(q.y), 0.4f), ay); }
+                if (o.w >= 0.0f && q.y < -0.3f) continue;          // foreground blur has its own layer
+                const float3 k = pupil(dx / bx, dy / by, qx * iw, qy * ih, r0.y < 0.0f ? -1.0f : 1.0f, soft, P);
+                const float a = ax * ay / (bx * by);
+                s.x += a * k.x * c.x; s.y += a * k.y * c.y; s.z += a * k.z * c.z; w.x += a * k.x; w.y += a * k.y; w.z += a * k.z;
+            }
+            res = v4(s.x / w.x, s.y / w.y, s.z / w.z, o.w);
+        }
+        _tex2DVec4Write(dst, x, y, res);
+    }
+}
+
+//@pass Near pic pic1 pic2 tiles
+// The foreground: blurred things in front spread over what is sharp behind them. Alpha = how much they cover.
+__KERNEL__ void ZolaqNear(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ pic, __TEXTURE2D__ pic1, __TEXTURE2D__ pic2, __TEXTURE2D__ tiles, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 T = _tex2DVec4(tiles, x / P->tile, y / P->tile);
+        float4 res = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (T.y > 0.6f)
+        {
+            const float iw = 1.0f / (float)P->lw, ih = 1.0f / (float)P->lh, px = (float)x + 0.5f, py = (float)y + 0.5f;
+            const float ax = _fmaxf(T.x, 0.7f), ay = T.y;
+            const int N = P->quality == 0 ? 36 : (P->quality == 1 ? 80 : 180);
+            const float gap = _sqrtf(3.14159265f * ax * ay / (float)N);
+            const int lev = gap < 1.4f ? 0 : (gap < 3.0f ? 1 : 2);
+            const float ls = lev == 0 ? 1.0f : (lev == 1 ? 0.5f : 0.25f);
+            const int W = (P->lw + (1 << lev) - 1) >> lev, H = (P->lh + (1 << lev) - 1) >> lev;
+            float3 s = v3(0.0f, 0.0f, 0.0f), w = v3(1e-6f, 1e-6f, 1e-6f);
+            float cover = 0.0f;
+            for (int i = 0; i < N; i++)
+            {
+                const float r = _sqrtf(((float)i + 0.5f) / (float)N) * 1.06f, t = 2.39996323f * (float)i;
+                const float dx = r * _cosf(t) * ax, dy = r * _sinf(t) * ay, qx = px + dx, qy = py + dy;
+                const float4 c = lev == 0 ? bil(pic, 0, 0, W, H, qx, qy) : (lev == 1 ? bil(pic1, 0, 0, W, H, qx * ls, qy * ls) : bil(pic2, 0, 0, W, H, qx * ls, qy * ls));
+                const Rad q = radii(c.w, qx * iw, qy * ih, P);
+                const float in = ramp(0.3f, 1.3f, -q.y);
+                if (in <= 0.0f) continue;
+                const float bx = _fmaxf(_fabs(q.x), 0.7f * gap), by = _fmaxf(-q.y, 0.7f * gap), soft = _clampf(0.8f * gap / _fminf(bx, by), 0.05f, 0.5f);
+                const float3 k = pupil(dx / bx, dy / by, qx * iw, qy * ih, -1.0f, soft, P);
+                const float a = in * ax * ay / (bx * by);
+                s.x += a * k.x * c.x; s.y += a * k.y * c.y; s.z += a * k.z * c.z; w.x += a * k.x; w.y += a * k.y; w.z += a * k.z;
+                cover += a * ((dx / bx) * (dx / bx) + (dy / by) * (dy / by) < 1.0f ? 1.0f : 0.0f);
+            }
+            res = v4(s.x / w.x, s.y / w.y, s.z / w.z, sat1(1.12f * cover / (float)N));
+        }
+        _tex2DVec4Write(dst, x, y, res);
+    }
+}
+
+//@pass Fill blur pic tiles
+// Closes the gaps between the samples: a small disc, as large as the distance between two of them.
+__KERNEL__ void ZolaqFill(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ blur, __TEXTURE2D__ pic, __TEXTURE2D__ tiles, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 o = _tex2DVec4(blur, x, y);
+        const float D = _tex2DVec4(pic, x, y).w;
+        float ax, ay;
+        if (P->lv == 0)
+        {
+            const Rad r = radii(D, ((float)x + 0.5f) / (float)P->lw, ((float)y + 0.5f) / (float)P->lh, P);
+            ax = _fabs(r.x); ay = _fabs(r.y);
+        }
+        else { const float4 T = _tex2DVec4(tiles, x / P->tile, y / P->tile); ax = T.x; ay = T.y; }
+        const float N = P->lv == 0 ? (P->quality == 0 ? 40.0f : (P->quality == 1 ? 90.0f : 220.0f)) : (P->quality == 0 ? 36.0f : (P->quality == 1 ? 80.0f : 180.0f));
+        const float gap = 0.72f * _sqrtf(3.14159265f * ax * ay / N);
+        float4 res = o;
+        if (gap > 0.35f)
+        {
+            float3 s = v3(0.0f, 0.0f, 0.0f);
+            float w = 0.0f, a = 0.0f, n = 0.0f;
+            for (int i = 0; i < 13; i++)
+            {
+                const float r = gap * _sqrtf(((float)i + 0.3f) / 13.0f) * 1.15f, t = 2.39996323f * (float)i;
+                const float qx = (float)x + 0.5f + r * _cosf(t), qy = (float)y + 0.5f + r * _sinf(t);
+                const float4 c = bil(blur, 0, 0, P->lw, P->lh, qx, qy);
+                float k = c.w + 1e-5f;
+                if (P->lv == 0)
+                {
+                    const float d = (tex(pic, 0, 0, P->lw, P->lh, (int)qx, (int)qy).w - D) / (0.25f * _fabs(D) + 0.4f);
+                    k = _expf(-d * d);
+                }
+                s.x += k * c.x; s.y += k * c.y; s.z += k * c.z; w += k; a += c.w; n += 1.0f;
+            }
+            if (w > 1e-4f) { w = 1.0f / w; res = v4(s.x * w, s.y * w, s.z * w, P->lv == 0 ? o.w : a / n); }
+        }
+        _tex2DVec4Write(dst, x, y, res);
+    }
+}
+
+//@pass Seed low lamps
+// Two maps at half size, already in the geometry of the finished frame: the picture | its lamps, with the small ones in alpha
+__KERNEL__ void ZolaqSeed(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ lamps, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int hx = half_x(P->aw), side = x >= hx ? 1 : 0, lx = side ? x - hx : x;
+        float4 o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (lx < P->aw && y < P->ah)
+            for (int k = 0; k < 4; k++)
+            {
+                const float3 m = lens_map(((float)lx + 0.25f + 0.5f * (float)(k & 1)) / (float)P->aw, ((float)y + 0.25f + 0.5f * (float)(k >> 1)) / (float)P->ah, P);
+                if (m.x < 0.0f || m.y < 0.0f || m.x > 1.0f || m.y > 1.0f) continue;
+                const float4 c = bil(low, 0, 0, P->lw, P->lh, m.x * (float)P->lw, m.y * (float)P->lh);
+                float w = 0.25f, small = 1.0f;
+                const float pk = _fmaxf(c.x, _fmaxf(c.y, c.z));
+                if (side)
+                {
+                    const float hot = ramp(0.75f, 1.0f, pk), most = P->maxLight * (float)P->ls;
+                    const float4 L = tex(lamps, 0, 0, P->lw, P->lh, (int)(m.x * (float)P->lw), (int)(m.y * (float)P->lh));
+                    w *= L.w * (1.0f + 6.0f * P->recover * hot * hot); small = 1.0f - ramp(0.6f * most, 1.2f * most, _fmaxf(L.y, L.z));
+                }
+                o.x += w * c.x; o.y += w * c.y; o.z += w * c.z; o.w += w * pk * small;
+            }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+
+//@pass Line low lamps
+// A strip of sky or a window from floor to ceiling has no middle: it makes haze, not a line
+__DEVICE__ float tall(float h, __CONSTANTREF__ ZolaqParams *P) { const float most = P->maxLight * (float)P->ls; return 1.0f - ramp(1.2f * most, 1.9f * most, h); }
+// Each lamp becomes a thin line through its middle, however large the lamp is: between the cylinders the light stays
+// focused from top to bottom.
+__KERNEL__ void ZolaqLine(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ lamps, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float4 o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (x < P->aw)
+        {
+            const float thick = _fmaxf(P->sThick * (float)P->ls / 1080.0f, 0.75f * (float)P->lh / (float)P->dh);      // working pixels
+            const float full = 0.018f * (float)P->ls;
+            for (int k = 0; k < 2; k++)
+            {
+                const float3 m = lens_map(((float)x + 0.25f + 0.5f * (float)k) / (float)P->aw, ((float)y + 0.5f) / (float)P->dh, P);
+                if (m.x < 0.0f || m.y < 0.0f || m.x > 1.0f || m.y > 1.0f) continue;
+                const float gy = m.y * (float)P->lh - 0.5f;
+                const int qx = icl((int)(m.x * (float)P->lw), 0, P->lw - 1), iy = (int)_floorf(gy), reach = (int)(8.0f * thick) + 1;        // a core with a faint skirt
+                float3 c = v3(0.0f, 0.0f, 0.0f);
+                for (int j = -reach; j <= reach + 1; j++)
+                {
+                    const int row = iy + j;
+                    if (row < 0 || row >= P->lh) continue;
+                    const float4 L = _tex2DVec4(lamps, qx, row);
+                    if (L.w <= 0.0f || _fabs(L.x) >= 1.0f) continue;          // only the two rows around the middle of the lamp speak
+                    const float d = (gy - ((float)row + L.x)) / thick, g = L.w * tall(L.y, P) * (_expf(-d * d) + 0.035f / (1.0f + 0.12f * d * d)) * (1.0f - _fabs(L.x));
+                    if (g > 0.0f)
+                    {
+                        const float4 q = _tex2DVec4(low, qx, row);
+                        const float hot = ramp(0.75f, 1.0f, _fmaxf(q.x, _fmaxf(q.y, q.z))), e = g * L.y / (1.0f + L.y / full) * (0.12f + 0.88f * hot * hot) * (1.0f + 6.0f * P->recover * hot * hot);
+                        c.x += e * q.x; c.y += e * q.y; c.z += e * q.z;
+                    }
+                }
+                o.x += 0.5f * c.x; o.y += 0.5f * c.y; o.z += 0.5f * c.z;
+            }
+            o.x /= full; o.y /= full; o.z /= full;
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+
+//@pass LinePyr line
+__KERNEL__ void ZolaqLinePyr(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ line, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const Row L = row_level(P->aw, P->lv), M = row_level(P->aw, P->lv - 1);
+        const int lx = x - L.x;
+        float4 o = _tex2DVec4(line, x, y);
+        if (lx >= 0 && lx < L.w)
+        {
+            o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < 6; i++)
+            {
+                const int q = 2 * lx + i - 2;
+                if (q < 0 || q >= M.w) continue;                 // nothing shines outside the frame
+                const float4 c = _tex2DVec4(line, M.x + q, y);
+                const float w = (i == 0 || i == 5 ? 1.0f : (i == 1 || i == 4 ? 5.0f : 10.0f)) / 32.0f;
+                o.x += w * c.x; o.y += w * c.y; o.z += w * c.z;
+            }
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+
+//@pass Streak line
+__DEVICE__ float3 along(__TEXTURE2D__ line, int aw, int k, float u, int row)
+{   // cubic B-spline along the row, black outside
+    const Row L = row_level(aw, k);
+    const float x = u * L.fw - 0.5f;
+    const int ix = (int)_floorf(x);
+    const float f = x - (float)ix;
+    float w[4];
+    w[0] = (1.0f - f) * (1.0f - f) * (1.0f - f) / 6.0f; w[1] = (4.0f - 6.0f * f * f + 3.0f * f * f * f) / 6.0f; w[3] = f * f * f / 6.0f; w[2] = 1.0f - w[0] - w[1] - w[3];
+    float3 s = v3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 4; i++)
+    {
+        const int q = ix - 1 + i;
+        if (q < 0 || q >= L.w) continue;
+        const float4 c = _tex2DVec4(line, L.x + q, row);
+        s.x += w[i] * c.x; s.y += w[i] * c.y; s.z += w[i] * c.z;
+    }
+    return s;
+}
+__KERNEL__ void ZolaqStreak(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ line, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float u = ((float)x + 0.5f) / (float)P->dw, len = 0.5f * P->sLen * (float)P->aw;
+        const Row top = row_level(P->aw, P->rows - 1);
+        const float3 t = coating(P);
+        float3 S = v3(0.0f, 0.0f, 0.0f), H = v3(0.0f, 0.0f, 0.0f);
+        // the lamp's own row, the parallel lines above and below it
+        const float gap = P->sGap * _fmaxf(P->sThick, 0.8f) * (float)(P->dh * P->ls) / (1080.0f * (float)P->lh);
+        for (int ln = 0; ln < P->sLines; ln++)
+        {
+            const int side = (ln + 1) / 2, row = y - (int)(ln == 0 ? 0.0f : ((ln & 1) ? 1.0f : -1.15f) * (float)side * gap);
+            if (row < 0 || row >= P->dh) continue;
+            const float4 any = _tex2DVec4(line, top.x, row);
+            if (any.x + any.y + any.z <= 1e-9f) continue;
+            const float amp = ln == 0 ? 1.0f : 0.55f / (float)(side * side + (ln & 1));
+            if (P->traced < 1.0f)
+            {   // every octave of the tail comes from one level of the pyramid
+                float3 s = v3(0.0f, 0.0f, 0.0f), n = v3(0.0f, 0.0f, 0.0f);
+                for (int k = 0; k < P->rows; k++)
+                {
+                    const float width = 1.1f * _exp2f((float)k), d = 0.8f * width / len;
+                    const float3 f = v3(tail(d, P->sRain, 0), tail(d, P->sRain, 1), tail(d, P->sRain, 2));
+                    n.x += f.x; n.y += f.y; n.z += f.z;
+                    if (f.x + f.y + f.z < 1e-3f) continue;
+                    const float3 c = along(line, P->aw, k, u, row);
+                    s.x += f.x * width * c.x; s.y += f.y * width * c.y; s.z += f.z * width * c.z;
+                }
+                const float a = amp * (1.0f - P->traced);
+                S.x += a * s.x / n.x; S.y += a * s.y / n.y; S.z += a * s.z / n.z;
+            }
+            if (P->sCore > 0.0f)
+            {
+                float n = 0.0f;
+                float3 s = v3(0.0f, 0.0f, 0.0f);
+                for (int k = 0; k < P->rows; k++)
+                {
+                    const float width = 1.1f * _exp2f((float)k), f = _expf(-9.0f * width / len);
+                    n += f;
+                    if (f < 1e-3f) continue;
+                    const float3 c = along(line, P->aw, k, u, row);
+                    s.x += f * width * c.x; s.y += f * width * c.y; s.z += f * width * c.z;
+                }
+                n = amp * 0.6f * P->sCore / _fmaxf(n, 1e-4f);
+                H.x += n * s.x; H.y += n * s.y; H.z += n * s.z;
+            }
+        }
+        // the traced lens: pieces with a place and a length of their own; the second set returns from the sensor, upside down
+        for (int mir = 0; mir < 2; mir++)
+        {
+            const float amount = mir ? P->sens : P->traced;
+            const int row = mir ? P->dh - 1 - y : y;
+            if (amount <= 0.0f) continue;
+            const float4 any = _tex2DVec4(line, top.x, row);
+            if (any.x + any.y + any.z <= 1e-9f) continue;
+            const float X = 2.0f * u - 1.0f, unit = 0.885f * P->sLen;           // half frame widths
+            for (int k = 0; k < 6; k++)
+            {
+                const float3 q = piece(k, mir);
+                if (q.z <= 0.0f) break;
+                const float b = q.y * unit;
+                if (_fabs(q.x) < 0.02f || b / _fabs(q.x) > 6.0f)
+                {
+                    const float g = 0.28f * amount * q.z * piece_shape(X / b) * top.fw * _exp2f((float)(P->rows - 1));
+                    S.x += g * any.x; S.y += g * any.y; S.z += g * any.z;
+                    continue;
+                }
+                const int n = 11;
+                const float dt = 2.4f / (float)n, step = b * dt / _fabs(q.x) * 0.5f * (float)P->aw;      // distance of the samples in cells
+                const int lev = icl((int)(_log2f(_fmaxf(step, 1.0f)) + 0.5f), 0, P->rows - 1);
+                float3 s = v3(0.0f, 0.0f, 0.0f);
+                for (int i = 0; i < n; i++)
+                {
+                    const float d = -1.2f + dt * ((float)i + 0.5f), at = 0.5f + 0.5f * (X - b * d) / q.x;
+                    if (at < -0.3f || at > 1.3f) continue;
+                    const float3 c = along(line, P->aw, lev, at, row);
+                    const float w = piece_shape(d);
+                    s.x += w * c.x; s.y += w * c.y; s.z += w * c.z;
+                }
+                const float g = 0.28f * amount * q.z * step;
+                S.x += g * s.x; S.y += g * s.y; S.z += g * s.z;
+            }
+        }
+        // the coating replaces most of the lamp's own colour
+        const float pk = _fmaxf(S.x, _fmaxf(S.y, S.z)), own = P->coat == 2 ? 1.0f : P->ownColour, k = 0.9f * P->streak;
+        _tex2DVec4Write(dst, x, y, v4(k * (t.x * (pk + (S.x - pk) * own) + H.x), k * (t.y * (pk + (S.y - pk) * own) + H.y), k * (t.z * (pk + (S.z - pk) * own) + H.z), 1.0f));
+    }
+}
+
+//@pass Flare atlas
+__KERNEL__ void ZolaqFlare(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ atlas, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float u = ((float)x + 0.5f) / (float)P->dw, v = ((float)y + 0.5f) / (float)P->dh, asp = P->aspect, S = P->squeeze;
+        const float X = (2.0f * u - 1.0f) * asp, Y = 2.0f * v - 1.0f;
+        const int hx = half_x(P->aw);
+        const float3 t = coating(P);
+        float3 F = v3(0.0f, 0.0f, 0.0f);
+        const int N = P->quality == 0 ? 24 : (P->quality == 1 ? 44 : 90);
+        for (int g = 0; g < 7; g++)
+        {
+            const float amount = g < 4 ? P->ghosts : P->cylGhosts;
+            if (amount <= 0.0f) continue;
+            // round on the sensor, so wide after the desqueeze; between two cylinders narrow
+            const float3 G = ghost(g);
+            const float kx = G.x, ky = g < 4 ? G.x : 1.0f, rx = G.y * (g < 4 ? 0.9f * S : 0.45f / S), ry = G.y;
+            const float gap = _sqrtf(3.14159265f * rx * ry / (float)N) * 0.5f * (float)P->ah;
+            const int lev = icl((int)(_log2f(_fmaxf(gap, 1.0f)) + 0.5f), 0, P->levels - 1);
+            const Lev L = level(P->aw, P->ah, lev);
+            float3 s = v3(0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < N; i++)
+            {
+                const float r = _sqrtf(((float)i + 0.5f) / (float)N), a = 2.39996323f * (float)i;
+                const float qu = 0.5f + 0.5f * (kx * X + r * _cosf(a) * rx) / asp, qv = 0.5f + 0.5f * (ky * Y + r * _sinf(a) * ry);
+                if (qu < 0.0f || qv < 0.0f || qu > 1.0f || qv > 1.0f) continue;
+                const float4 c = bil(atlas, hx + L.x, L.y, L.w, L.h, qu * L.fw, qv * L.fh);
+                const float w = (0.55f + 0.9f * r * r * r * r) * _fmaxf(c.w, 0.0f) / _fmaxf(_fmaxf(c.x, _fmaxf(c.y, c.z)), 1e-6f);
+                s.x += w * c.x; s.y += w * c.y; s.z += w * c.z;
+            }
+            const float3 col = ghost_colour(g, t);
+            const float pk = _fmaxf(s.x, _fmaxf(s.y, s.z)) / (float)N, k = 5.0f * G.z * amount / ((float)N * (1.0f + 5.0f * pk));
+            F.x += k * col.x * s.x; F.y += k * col.y * s.y; F.z += k * col.z * s.z;
+        }
+        if (P->glow > 0.0f)
+        {   // wider than tall, for the same reason as the ghosts
+            const float finer = _log2f((float)(P->aw > P->ah ? P->aw : P->ah) / 480.0f);      // the same size in the frame at every quality
+            const float wide = P->group == 0 ? 0.6f * (S - 1.0f) + 0.2f : 0.2f;
+            for (int k = 1; k < P->levels - 1; k++)
+            {
+                const Lev L = level(P->aw, P->ah, k);
+                const float w = P->glow * 0.30f * _exp2f(-(0.9f - 0.75f * P->glowSize) * ((float)k - finer));
+                for (int i = -1; i <= 1; i++)
+                {
+                    const float4 c = cub(atlas, hx + L.x, L.y, L.w, L.h, u * L.fw + 1.6f * wide * (float)i, v * L.fh);
+                    const float q = w * (i == 0 ? 0.4f : 0.3f);
+                    F.x += q * c.x; F.y += q * c.y; F.z += q * c.z;
+                }
+            }
+        }
+        if (P->veil > 0.0f)
+        {
+            const Lev L = level(P->aw, P->ah, icl(P->levels - 3, 0, 11));
+            const float4 c = cub(atlas, L.x, L.y, L.w, L.h, u * L.fw, v * L.fh);
+            const float k = 0.22f * P->veil;
+            F.x += k * c.x * (0.65f + 0.35f * t.x); F.y += k * c.y * (0.65f + 0.35f * t.y); F.z += k * c.z * (0.65f + 0.35f * t.z);
+        }
+        _tex2DVec4Write(dst, x, y, v4(F.x, F.y, F.z, 1.0f));
+    }
+}
+
+//@pass Final src low bgd fgd ovals streak flare
+__DEVICE__ float cr(float x)                                       // Catmull-Rom
+{
+    x = _fabs(x);
+    if (x < 1.0f) return (1.5f * x - 2.5f) * x * x + 1.0f;
+    if (x < 2.0f) return ((-0.5f * x + 2.5f) * x - 4.0f) * x + 2.0f;
+    return 0.0f;
+}
+__DEVICE__ int sane(float3 c) { return c.x > -1e6f && c.x < 1e6f && c.y > -1e6f && c.y < 1e6f && c.z > -1e6f && c.z < 1e6f; }
+__DEVICE__ float4 sharp(__TEXTURE2D__ src, float x, float y, __CONSTANTREF__ ZolaqParams *P)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x + 1e-4f), iy = (int)_floorf(y + 1e-4f);
+    const float ax = x - (float)ix, ay = y - (float)iy;
+    if (_fabs(ax) < 2e-4f && _fabs(ay) < 2e-4f) return tex(src, 0, 0, P->sw, P->sh, ix, iy);
+    float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (int j = -1; j <= 2; j++)
+        for (int i = -1; i <= 2; i++)
+        {
+            const float w = cr(ax - (float)i) * cr(ay - (float)j);
+            const float4 c = tex(src, 0, 0, P->sw, P->sh, ix + i, iy + j);
+            s.x += w * c.x; s.y += w * c.y; s.z += w * c.z; s.w += w * c.w;
+        }
+    return s;
+}
+__KERNEL__ void ZolaqFinal(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ src, __TEXTURE2D__ low, __TEXTURE2D__ bgd, __TEXTURE2D__ fgd,
+    __TEXTURE2D__ ovals, __TEXTURE2D__ streak, __TEXTURE2D__ flare, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 o = _tex2DVec4(src, x, y);
+        const float u = ((float)x + 0.5f) / (float)P->dw, v = ((float)y + 0.5f) / (float)P->dh, W = (float)P->sw, H = (float)P->sh;
+        const float asp = P->aspect, fx = 2.0f * u - 1.0f, fy = 2.0f * v - 1.0f;
+        float3 m = lens_map(u, v, P);
+        const int inside = m.x >= 0.0f && m.y >= 0.0f && m.x <= 1.0f && m.y <= 1.0f;
+        float4 e = sharp(src, m.x * W, m.y * H, P);
+        if (P->caL > 0.0f)
+        {   // colours have slightly different sizes, more so along the squeeze
+            const float kx = 0.0035f * P->caL * P->squeeze, ky = 0.0035f * P->caL;
+            e.x = sharp(src, (m.x - kx * (m.x - 0.5f)) * W, (m.y - ky * (m.y - 0.5f)) * H, P).x;
+            e.z = sharp(src, (m.x + kx * (m.x - 0.5f)) * W, (m.y + ky * (m.y - 0.5f)) * H, P).z;
+        }
+        float3 C = lin3(e, P->space);
+        if (!sane(C) || !sane(v3(e.x, e.y, e.z)))
+        {   // a broken pixel of the camera: the working picture knows its neighbours
+            const float4 l = bil(low, 0, 0, P->lw, P->lh, m.x * (float)P->lw, m.y * (float)P->lh);
+            C = v3(l.x, l.y, l.z); e.w = 1.0f;
+        }
+        const float3 clean = C;
+
+        // --- the blurred background, brought to full size along the edges of the picture
+        const float gx = m.x * (float)P->lw - 0.5f, gy = m.y * (float)P->lh - 0.5f, scale = W / (float)P->lw;
+        const int ix = (int)_floorf(gx), iy = (int)_floorf(gy);
+        const float sr = _sqrtf(_fmaxf(C.x, 0.0f)), sg = _sqrtf(_fmaxf(C.y, 0.0f)), sb = _sqrtf(_fmaxf(C.z, 0.0f));
+        float3 B = v3(0.0f, 0.0f, 0.0f);
+        float D = 0.0f, z = 0.0f, w = 0.0f;
+        for (int j = -1; j <= 2; j++)
+            for (int i = -1; i <= 2; i++)
+            {
+                const float4 l = tex(low, 0, 0, P->lw, P->lh, ix + i, iy + j), f = tex(bgd, 0, 0, P->lw, P->lh, ix + i, iy + j);
+                const float dx = (float)(ix + i) - gx, dy = (float)(iy + j) - gy, dr = _sqrtf(l.x) - sr, dg = _sqrtf(l.y) - sg, db = _sqrtf(l.z) - sb;
+                const float k = _expf(-1.0f * (dx * dx + dy * dy) - 60.0f * _fminf(dr * dr + dg * dg + db * db, 0.10f));
+                B.x += k * f.x; B.y += k * f.y; B.z += k * f.z; D += k * f.w; z += k * l.w; w += k;
+            }
+        w = 1.0f / w;
+        B.x *= w; B.y *= w; B.z *= w; D *= w; z *= w;
+        const Rad r = radii(D, m.x, m.y, P);
+        const float big = _fmaxf(_fabs(r.x), _fabs(r.y));
+        float soft = 0.0f;
+        if (big * scale > 0.35f)
+        {
+            if (big < 2.6f)
+            {   // small blurs are made at full size, or they would be softer than the lens
+                const float ax = _fmaxf(_fabs(r.x) * scale, 0.35f), ay = _fmaxf(_fabs(r.y) * scale, 0.35f);
+                const int N = P->quality == 0 ? 10 : (P->quality == 1 ? 18 : 40);
+                float3 s = C;
+                float n = 1.0f;
+                for (int i = 0; i < N; i++)
+                {
+                    const float q = _sqrtf(((float)i + 0.6f) / (float)N), t = 2.39996323f * (float)i + 0.7f;
+                    const float3 c = lin3(bil(src, 0, 0, P->sw, P->sh, m.x * W + q * _cosf(t) * ax, m.y * H + q * _sinf(t) * ay), P->space);
+                    if (!sane(c)) continue;
+                    s.x += c.x; s.y += c.y; s.z += c.z; n += 1.0f;
+                }
+                C = v3(s.x / n, s.y / n, s.z / n);
+            }
+        }
+        if (P->ovals > 0.0f)
+        {
+            const float4 g = bil(ovals, 0, 0, P->lw, P->lh, gx + 0.5f, gy + 0.5f);
+            C.x += (g.x - C.x) * g.w; C.y += (g.y - C.y) * g.w; C.z += (g.z - C.z) * g.w; soft = g.w;
+        }
+        if (P->blurOn && big * scale > 0.35f)
+        {
+            const float k = ramp(1.1f, 2.6f, big);
+            C.x += (B.x - C.x) * k; C.y += (B.y - C.y) * k; C.z += (B.z - C.z) * k;
+            soft = _fmaxf(soft, ramp(0.35f, 2.0f, big * scale));
+        }
+        const float4 n = bil(fgd, 0, 0, P->lw, P->lh, gx + 0.5f, gy + 0.5f);
+        if (P->blurOn && n.w > 0.0f)
+        {
+            const float a = n.w;
+            C.x += (n.x - C.x) * a; C.y += (n.y - C.y) * a; C.z += (n.z - C.z) * a;
+            soft = _fmaxf(soft, a);
+        }
+        if (!inside) C = v3(0.0f, 0.0f, 0.0f);
+
+        // --- light that wandered through the glass
+        const float3 tint = coating(P);
+        float3 S = v3(0.0f, 0.0f, 0.0f);
+        if (P->streak > 0.0f)
+        {
+            const float4 c = cub(streak, 0, 0, P->aw, P->ch, u * (float)P->aw, v * (float)P->ch);
+            S = v3(c.x, c.y, c.z);
+        }
+        {
+            const float4 c = cub(flare, 0, 0, P->aw, P->ah, u * (float)P->aw, v * (float)P->ah);
+            S.x += c.x; S.y += c.y; S.z += c.z;
+        }
+        if (P->lamp > 0.0f)
+        {   // a lamp put there by hand, also outside the frame: everything about it has a closed form
+            const float3 lc = kelvin(P->lampTemp);
+            const float own = P->coat == 2 ? 1.0f : P->ownColour, sq = P->squeeze;
+            const float3 st = v3(tint.x * (1.0f + (lc.x - 1.0f) * own), tint.y * (1.0f + (lc.y - 1.0f) * own), tint.z * (1.0f + (lc.z - 1.0f) * own));
+            const float X = fx * asp, Y = fy, lx = (2.0f * P->lampX - 1.0f) * asp, ly = 2.0f * P->lampY - 1.0f, dx = X - lx, dy = Y - ly;
+            const float th = _fmaxf(1.4f / H, 2.0f * P->sThick * (float)P->ls / (1080.0f * (float)P->lh)) * 1.3f, d = _fabs(dx) / (P->sLen * asp * 1.8f);
+            for (int q = 0; q < 2; q++)
+            {
+                const float am = P->lamp * P->streak * (q ? P->sens : 1.0f);
+                if (am <= 0.0f) continue;
+                const float a = (q ? Y + ly : dy) / th, line = am * (_expf(-a * a) + 0.03f / (1.0f + 0.2f * a * a));
+                float pc = 0.0f;
+                if (q || P->traced > 0.0f)
+                    for (int k = 0; k < 6; k++)
+                    {
+                        const float3 c = piece(k, q);
+                        if (c.z <= 0.0f) break;
+                        pc += c.z * piece_shape((X - c.x * lx) / (c.y * 0.885f * P->sLen * asp));
+                    }
+                if (q == 0)
+                {
+                    const float cl = 1.0f - P->traced, co = 0.6f * P->sCore * line * _expf(-22.0f * d);
+                    S.x += st.x * line * (pc * P->traced + cl * tail(d, P->sRain, 0)) + lc.x * co; S.y += st.y * line * (pc * P->traced + cl * tail(d, P->sRain, 1)) + lc.y * co;
+                    S.z += st.z * line * (pc * P->traced + cl * tail(d, P->sRain, 2)) + lc.z * co;
+                }
+                else { S.x += st.x * line * pc; S.y += st.y * line * pc; S.z += st.z * line * pc; }
+            }
+            for (int g = 0; g < 7; g++)
+            {
+                const float amount = g < 4 ? P->ghosts : P->cylGhosts;
+                if (amount <= 0.0f) continue;
+                const float3 G = ghost(g), col = ghost_colour(g, tint);
+                const float rad = g < 4 ? G.y / _fabs(G.x) * 1.5f : G.y, ox = (X - lx / G.x) / (rad * (g < 4 ? 0.9f * sq : 0.45f / sq)), oy = (Y - (g < 4 ? ly / G.x : ly)) / rad;
+                const float q = _sqrtf(ox * ox + oy * oy), k = 0.8f * G.z * amount * P->lamp * (1.0f - ramp(0.88f, 1.05f, q)) * (0.45f + 0.75f * q * q * q * q);
+                S.x += k * col.x * lc.x; S.y += k * col.y * lc.y; S.z += k * col.z * lc.z;
+            }
+            const float gr = dx * dx / _sqrtf(sq) + dy * dy * _sqrtf(sq);
+            const float k = P->lamp * (0.0012f / (gr + 0.0012f) + 0.14f * (0.1f + P->glow) * _expf(-3.5f * _sqrtf(gr)) + 0.05f * P->veil * _expf(-0.9f * _sqrtf(gr)));
+            S.x += k * lc.x; S.y += k * lc.y; S.z += k * lc.z;
+        }
+        const float3 added = S;
+        const float vg = 1.0f / (1.0f + P->vig * (0.85f * fx * fx + 0.65f * fy * fy) * (1.0f + 0.55f * fx * fx));
+        C.x *= vg; C.y *= vg; C.z *= vg;
+        const int display = P->space == 1 || P->space == 2;
+        if (display)
+        {   // on a display-referred picture light adds up to white and no further, softly
+            const float mr = _fmaxf(1.0f - C.x, 1e-3f), mg = _fmaxf(1.0f - C.y, 1e-3f), mb = _fmaxf(1.0f - C.z, 1e-3f);
+            S.x = mr * (1.0f - _expf(-S.x / mr)); S.y = mg * (1.0f - _expf(-S.y / mg)); S.z = mb * (1.0f - _expf(-S.z / mb));
+        }
+        C.x += S.x; C.y += S.y; C.z += S.z;
+
+        float4 out = v4(from_lin(C.x, P->space), from_lin(C.y, P->space), from_lin(C.z, P->space), inside ? e.w : 0.0f);
+        if (P->keepGrain > 0.0f && soft > 0.0f)
+        {   // the blur took the grain of the camera with it: it belongs back on top
+            float3 a = v3(0.0f, 0.0f, 0.0f);
+            for (int j = -1; j <= 1; j++)
+                for (int i = -1; i <= 1; i++)
+                {
+                    const float4 c = tex(src, 0, 0, P->sw, P->sh, x + i, y + j);
+                    const float k = (i == 0 ? 0.5f : 0.25f) * (j == 0 ? 0.5f : 0.25f);
+                    a.x += k * c.x; a.y += k * c.y; a.z += k * c.z;
+                }
+            const float g = P->keepGrain * soft, hr = o.x - a.x, hg = o.y - a.y, hb = o.z - a.z;
+            if (sane(v3(hr, hg, hb))) {
+            out.x += g * hr / (1.0f + 1600.0f * hr * hr); out.y += g * hg / (1.0f + 1600.0f * hg * hg); out.z += g * hb / (1.0f + 1600.0f * hb * hb); }
+        }
+
+        const float a = o.w;
+        if (P->view == 1) { const float g = sat1((1.0f / z - 1.0f) / (1.0f / _fmaxf(P->nearest, 0.01f) - 1.0f)); out = v4(g, g, g, a); }
+        else if (P->view == 2)
+        {   // sharp = as it is, behind = warm, in front = blue
+            const float g = 0.6f * from_lin(sat1(lum3(clean)), 1), q = _fabs(D) * scale, k = sat1(q / 6.0f), t = 0.25f + 0.75f * sat1(q / 30.0f);
+            out = D >= 0.0f ? v4(g + k * t * 0.75f, g + k * t * 0.22f, g * (1.0f - 0.5f * k), a) : v4(g * (1.0f - 0.5f * k), g + k * t * 0.30f, g + k * t * 0.8f, a);
+            if (k < 0.12f) out = v4(g, g + 0.18f, g, a);
+        }
+        else if (P->view == 3)
+        {
+            const float k = 0.06f + 0.94f * n.w;             // the host passes the lamps here
+            out = v4(from_lin(clean.x * k, P->space), from_lin(clean.y * k, P->space), from_lin(clean.z * k, P->space), a);
+        }
+        else if (P->view == 4) out = v4(from_lin(added.x, P->space), from_lin(added.y, P->space), from_lin(added.z, P->space), a);
+        else if (P->view == 5)
+        {
+            const float X = 4.0f * (2.0f * m.x - 1.0f) * asp + 0.5f, Y = 4.0f * (2.0f * m.y - 1.0f) + 0.5f, ln = 10.0f / H;
+            const float g = _fabs(X - _floorf(X) - 0.5f) < ln || _fabs(Y - _floorf(Y) - 0.5f) < ln ? 0.65f : 0.0f;
+            out = v4(0.35f * e.x + g, 0.35f * e.y + g, 0.35f * e.z + g, a);
+        }
+        else if (P->amount < 1.0f)
+            out = v4(o.x + (out.x - o.x) * P->amount, o.y + (out.y - o.y) * P->amount, o.z + (out.z - o.z) * P->amount, o.w + (out.w - o.w) * P->amount);
+        const float bar = P->bars == 1 ? 2.39f : (P->bars == 2 ? 2.55f : (P->bars == 3 ? 2.66f : (P->bars == 4 ? 2.0f : (P->bars == 5 ? 1.85f : 0.0f))));
+        if (bar > 0.0f && (bar >= asp ? _fabs(fy) > asp / bar : _fabs(fx) * asp > bar)) { const float k = from_lin(0.0f, P->space); out = v4(k, k, k, 1.0f); }
+        _tex2DVec4Write(dst, x, y, out);
+    }
+}

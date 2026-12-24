@@ -19,7 +19,7 @@ Bu məqalə altı suala cavab axtarır:
 |---|---|
 | [Hesablama sistemi](#hesablama-sistemi) | Bir kernel, iki plugin növü, avtomatik testlər |
 | [1. BÜLLUR](#1-büllur-lensin-qarşısındakı-şüşə) | Lensin qarşısındakı şüşə |
-| [2. ZOLAQ](#2-zolaq-anamorfik-lens) | Anamorfik lens, patentdən hesablama |
+| [2. ZOLAQ](#2-zolaq-anamorfik-lens) | Anamorfik lens, patentdən hesablama, [məsafəni bilən ZOLAQ 3](#zolaq-3-məsafəni-bilən-lens) |
 | [3. DUMAN](#3-duman-atmosferdə-işıq) | Atmosferdə işıq, real damcılar, [sıfırdan qurulan DUMAN 3](#duman-3-sıfırdan-qurulan-mühərrik) |
 | [4. SINMA](#4-sinma-prizma-keçidi) | Prizma keçidi |
 | [5. TİKİŞ](#5-tikiş-görünməyən-birləşmə) | Görünməyən birləşmə |
@@ -247,6 +247,40 @@ Planda distorsiya üçün 0.3% məqsəd qoymuşduq. Müasir lensdə 0.44% alınd
 
 Tam müqayisə: [ZOLAQ_PLAN.md](ZOLAQ_PLAN.md).
 
+### ZOLAQ 3: məsafəni bilən lens
+
+ZOLAQ 2-nin həndəsəsi patentdən hesablanmışdı, amma o da DUMAN 2 kimi kadrda nəyin harada olduğunu bilmirdi. Bulanıqlıq oval bir sahə ilə verilirdi, çəkilişdəki dairəvi işıqlar dairəvi qalırdı, xətlər isə iri lampalarda enli zolağa çevrilirdi. ZOLAQ 3 DUMAN 3-ün mühərriki üzərində qurulub: kadr əvvəl rəng və məsafədən ibarət kiçik səhnəyə çevrilir, sonra lens ona baxır.
+
+**Bulanıqlığın ölçüsü.** Nazik linza düsturu **[H]**: fokus məsafəsi `f`, diafraqma `N`, fokus `z_f` metrdə olanda `z` metrdəki nöqtə sensorda bu diametrdə ləkə verir:
+
+$$c = \frac{f^2}{N}\left|\frac{1}{z_f} - \frac{1}{z}\right|$$
+
+Kadrın uzun tərəfi 36 mm sayılır. Ön silindrli lensdə ləkənin eni hündürlüyündən sıxılma əmsalı qədər kiçikdir. Dərinlik xəritəsi `1/z` ilə xətti olduğu üçün düstur birbaşa xəritənin üzərində işləyir.
+
+**Kim kimin üstünə yayılır.** Hər nöqtə öz ləkəsi ilə yayılır. Kəskin adamın ləkəsi kiçikdir, ona görə arxa plana axmır. Qabaqdakı bulanıq əşya ayrıca qatdır və kəskin yerin üstünü öz kənarı ilə örtür.
+
+**Dairədən ovala.** Çəkilişdə artıq bulanıq olan işıq diskdir. Diskin hər sütununu öz ortasından `S` dəfə uzatsaq, dəqiq ellips alınır **[H]**. Bunun üçün diski tanımaq lazımdır. Dairənin içindən keçən bütün vətərlərdə iki parçanın hasili eynidir (kəsişən vətərlər teoremi). Dörd istiqamətdə hasil bərabərdirsə, işıq diskdir. Pəncərə, yaş asfalt və üz bu yoxlamadan keçmir.
+
+**Bir lampa, bir xətt.** Silindrlər arasında işıq şaquli istiqamətdə fokusda qalır, ona görə xətt lampa nə qədər iri olsa da nazikdir. Hər sütunda lampanın yuxarı və aşağı kənarı ölçülür, enerji onun ortasındakı sətrə yığılır. Ortaya ən yaxın iki sətir payı bölüşür, yoxsa hərəkət edən lampada xətt titrəyir. Göy zolağı kimi hündür işığın ortası yoxdur, o, xətt vermir.
+
+| Ölçmə | Nəticə |
+|---|---|
+| Ləkənin hündürlüyü düstura görə, 4 lens (50–100 mm, T1.4–T2, fokus 1.5–8 m) | 0.7–1.8% fərq |
+| Hündürlük / en, sıxılma 2.0, 1.5, 1.33 | 1.96–1.97, 1.48, 1.33 |
+| Lampanın işığı bulanandan sonra | ən çox 0.1% fərq |
+| 56 piksellik dairəvi işıq | 56 × 112 piksel oval |
+| Xəttin qalınlığı, 8, 18 və 40 piksellik lampa | hamısında eyni |
+| Hərəkət edən lampada xəttin gücünün dəyişməsi | 4% (düzəlişdən əvvəl 30%) |
+| Fokusda olan adamın orta dəyişməsi | 0.0001 |
+| 12 təsadüfi əyilmədə qara kənar | yoxdur |
+| 4K, Standard / Final, RTX 3050 | 61–63 / 145–156 ms (ZOLAQ 2-də şaquli 4K Final təxminən 2.5 s) |
+
+**Səhvlərimiz.** İlk versiya dairəni sıxırdı: kənarları dişli çıxırdı, fon isə dartılırdı. Uzatmaq hər ikisini həll etdi. İkinci səhv lampanı mütləq parlaqlıqla tanımaq idi: yaş asfalt və köynək də lampa sayılırdı. İndi işıq öz ətrafından seçilməlidir. Üçüncüsü əl ilə göstərilən adam idi: təxmini dərinlik bədən boyu yumşaq dəyişirdi və üzün yarısı bulanırdı. Duman üçün bu görünmürdü, lens üçün isə bütün adam bir məsafədə olmalıdır.
+
+**Seçim olan hissələr [S]:** xəttin, ghost-ların və parıltının ümumi gücü, bokeh haşiyəsinin rəngi, tutulmuş işıqların bərpa əmsalı.
+
+Ortaq mühərrik `src/engine/` qovluğundadır: `record.lua` əsl Fuse-u işlədir və hansı keçidlərin çağırıldığını yazır, `run.py` onları GPU-da oynadır.
+
 ---
 
 ## 3. DUMAN: atmosferdə işıq
@@ -423,7 +457,7 @@ $$z = \frac{1}{1 + d\,(1/z_{\min} - 1)}$$
 
 **Səhvlərimiz.** Dərinliyi kəskinlikdən və parlaqlıqdan təxmin etməyə iki dəfə cəhd etdik. Real kadrlarda ikisi də uduzdu: saç və eynək dumanda qalırdı. Onu atıb yerinə bir xaç qoyduq, istifadəçi adamı özü göstərir. İkinci dərs testdən gəldi: "heç nə sıçramır" testi iki dəfə yalandan qırmızı yandı, çünki hamar hərəkəti də sıçrayış sayırdı. İndi test eyni ölçməni kadrın səkkizdə birində təkrarlayır. Hərəkət onda kiçilir, sıçrayış isə olduğu kimi qalardı.
 
-Test mühiti: `src/duman3/record.lua` əsl Fuse-u işlədir və hansı keçidlərin çağırıldığını yazır, `run.py` həmin keçidləri GPU-da oynadır. Beləcə Lua hissəsi ilə kernellər birlikdə yoxlanılır.
+Test mühiti: `src/engine/record.lua` əsl Fuse-u işlədir və hansı keçidlərin çağırıldığını yazır, `run.py` həmin keçidləri GPU-da oynadır. Beləcə Lua hissəsi ilə kernellər birlikdə yoxlanılır.
 
 ---
 
@@ -580,7 +614,8 @@ Kodu davam etdirmək istəyən üçün işlək yol:
 | `src/test_*.py` | Ölçmələr |
 | `src/lens_lab/` | Lens şüa hesabı, örtük, uyğunlaşdırma |
 | `src/air_lab/` | Mie, Monte Karlo, uyğunlaşdırma |
-| `src/duman3/` | DUMAN 3: kernellər, panel, yığma, test səhnələri və testlər |
+| `src/engine/` | DUMAN 3 və ZOLAQ 3-ün ortaq mühərriki: dərinlik kernelləri, Fuse yığan, test səhnələri, ortaq testlər |
+| `src/duman3/`, `src/zolaq3/` | Hər pluginin öz kernelləri, paneli və testləri |
 
 **DCTL tələləri, vaxtımızı alanlar:**
 
@@ -596,6 +631,7 @@ Kodu davam etdirmək istəyən üçün işlək yol:
 
 - Pluginlər **Resolve-un içində** hələ sistemli yoxlanmayıb: ölçmələrin hamısı ondan kənardadır.
 - ZOLAQ-ın Traced Lens rejimi iki patent lensindən çıxıb, biri proyeksiya obyektividir. Konkret marka (Cooke, Panavision) ölçülməyib. Original rejimin əmsalları isə bədii seçimdir.
+- ZOLAQ 3-də fokusun dəqiqliyi dərinlik xəritəsindən asılıdır, metrlər isə istifadəçinin verdiyi ən yaxın və ən uzaq məsafədən çıxır. Xəttin, ghost-ların və parıltının gücü seçimdir.
 - ZOLAQ bütün kadrı bir əmsalla dartır. Real lensdə üz və arxa plan fərqli enlənir, bunun üçün hər qatı ayrıca dartmaq lazımdır.
 - Silindr ghost-larının real lensdə streak üzərində düzülməsi yalnız hesablamadır.
 - DUMAN-ın Original rejimi tək səpələnməni hesablayır. Real Droplets rejimi təkrar səpələnməni üç oktava ilə verir, tipik səhvi 1.2–1.4 dəfədir. Damcılar təmiz su sayılır: toz və his başqa cür səpir.
@@ -618,6 +654,8 @@ python src/test_duman.py physics
 python src/test_duman.py real
 python src/duman3/test_duman3.py physics spaces scene motion
 python src/duman3/test_duman3.py timing
+python src/zolaq3/test_zolaq3.py physics spaces scene motion
+python src/zolaq3/test_zolaq3.py timing
 python src/test_tikis.py join
 python src/test_tikis.py light
 python src/test_tikis.py grain

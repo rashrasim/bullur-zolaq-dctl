@@ -1,0 +1,3060 @@
+--[[
+  ZOLAQ 3.0: anamorphic lens for DaVinci Resolve.
+  GENERATED FILE: edit src/zolaq3 and run build.py there.
+]]
+
+FuRegisterClass("ZolaqOptics", CT_Tool, {
+    REGS_Name = "ZOLAQ 3",
+    REGS_Category = "Fuses\\ZOLAQ",
+    REGS_OpIconString = "ZOL",
+    REGS_OpDescription = "Anamorphic lens with real focus",
+    REG_OpNoMask = false,
+    REG_NoBlendCtrls = false,
+    REG_NoObjMatCtrls = true,
+    REG_NoMotionBlurCtrls = true,
+    REG_Fuse_NoEdit = false,
+    REG_Fuse_NoReload = false,
+    REG_Version = 300,
+})
+
+ParamsDecl = [==[
+    int sw;
+    int sh;
+    int zw;
+    int zh;
+    int lw;
+    int lh;
+    int aw;
+    int ah;
+    int ch;
+    int ls;
+    int mw;
+    int mh;
+    int dw;
+    int dh;
+    int lv;
+    int levels;
+    int rows;
+    int tile;
+    int frame;
+    int depthMode;
+    int quality;
+    int blurOn;
+    float aspect;
+    float nearest;
+    float cocK;
+    float gbx;
+    float gby;
+    float gfill;
+    float gm00;
+    float gm01;
+    float gm10;
+    float gm11;
+    float squeeze;
+    int group;
+    float barX;
+    float barY;
+    float edge;
+    float curv;
+    float caL;
+    float vig;
+    int focusFrom;
+    float focusAX;
+    float focusAY;
+    float focusBX;
+    float focusBY;
+    float rack;
+    float focusM;
+    float focusMB;
+    float maxBlur;
+    float ovals;
+    float recover;
+    float cat;
+    float ring;
+    float onion;
+    float fringe;
+    int blades;
+    float threshold;
+    float knee;
+    float maxLight;
+    float ignoreNear;
+    float streak;
+    float sLen;
+    float sThick;
+    float traced;
+    float sens;
+    int sLines;
+    float sGap;
+    float sCore;
+    float sRain;
+    int coat;
+    float coatNm;
+    float coatTint_r;
+    float coatTint_g;
+    float coatTint_b;
+    float ownColour;
+    float ghosts;
+    float cylGhosts;
+    float glow;
+    float glowSize;
+    float veil;
+    float lamp;
+    float lampX;
+    float lampY;
+    float lampTemp;
+    int depthWhite;
+    float farM;
+    float nearLimit;
+    float farLimit;
+    float depthCurve;
+    float subjectX;
+    float subjectY;
+    float subjectSize;
+    float edgeSnap;
+    float grow;
+    float steady;
+    int space;
+    int view;
+    float amount;
+    float keepGrain;
+    int bars;
+]==]
+
+KERNELS = {
+Prep = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+__DEVICE__ float to_lin(float v, int s)
+{
+    if (s == 0) return v;
+    if (s == 1) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == 2) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == 3) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == 4) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == 5) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == 6) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == 7) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == 8) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+__DEVICE__ float from_lin(float x, int s)
+{
+    if (s == 0) return x;
+    if (s == 1) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == 2) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == 3) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == 4) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == 5) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == 6) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == 7) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == 8) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 lin3(float4 c, int s) { return v3(to_lin(c.x, s), to_lin(c.y, s), to_lin(c.z, s)); }
+// value of the depth map (1 = near) to distance: AI maps hold 1 / distance, so this is the inverse
+__DEVICE__ float distance_of(float d, __CONSTANTREF__ ZolaqParams *P)
+{
+    if (P->depthWhite == 1) d = 1.0f - d;
+    d = sat1((d - P->farLimit) / _fmaxf(P->nearLimit - P->farLimit, 0.001f));
+    if (P->depthCurve != 1.0f) d = _powf(d, P->depthCurve);
+    return 1.0f / (1.0f + d * (1.0f / _fmaxf(P->nearest, 0.01f) - 1.0f));
+}
+__KERNEL__ void ZolaqPrep(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ src, __TEXTURE2D__ depth, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int x0 = (int)((float)x * (float)P->sw / (float)P->dw), y0 = (int)((float)y * (float)P->sh / (float)P->dh);
+        const int x1 = icl((int)((float)(x + 1) * (float)P->sw / (float)P->dw), x0 + 1, P->sw), y1 = icl((int)((float)(y + 1) * (float)P->sh / (float)P->dh), y0 + 1, P->sh);
+        float3 s = v3(0.0f, 0.0f, 0.0f);
+        float a = 0.0f;
+        for (int j = y0; j < y1; j++)
+            for (int i = x0; i < x1; i++)
+            {
+                const float4 c = _tex2DVec4(src, icl(i, 0, P->sw - 1), icl(j, 0, P->sh - 1));
+                const float3 l = lin3(c, P->space);
+                s.x += _clampf(l.x, 0.0f, 64.0f); s.y += _clampf(l.y, 0.0f, 64.0f); s.z += _clampf(l.z, 0.0f, 64.0f);
+                a += c.w;
+            }
+        const float n = 1.0f / (float)((x1 - x0) * (y1 - y0));
+        float z = 1.0f;
+        if (P->depthMode == 1)
+        {
+            const float4 d = bil(depth, 0, 0, P->zw, P->zh, ((float)x + 0.5f) * (float)P->zw / (float)P->dw, ((float)y + 0.5f) * (float)P->zh / (float)P->dh);
+            z = distance_of((d.x + d.y + d.z) / 3.0f, P);
+        }
+        else if (P->depthMode == 2)
+            z = distance_of(a * n, P);
+        _tex2DVec4Write(dst, x, y, v4(s.x * n, s.y * n, s.z * n, z));
+    }
+}
+]==],
+Guess = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// No depth map: the person is where the Subject control says (a head with shoulders under it), the floor comes nearer
+// towards the bottom, the rest is far. Only the middle of the shape and the places well outside it are sure; the
+// seam between them is left open, and Spread closes it along the colours of the picture.
+__KERNEL__ void ZolaqGuess(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float u = ((float)x + 0.5f) / (float)P->dw, v = ((float)y + 0.5f) / (float)P->dh;
+        const float place = 0.30f * (1.0f - v) * (1.0f - v);
+        float in = 0.0f, out = 1.0f;
+        if (P->subjectSize > 0.0f)
+        {
+            const float r = 0.5f * P->subjectSize, px = _fabs((u - P->subjectX) * P->aspect), py = v - P->subjectY;
+            const float ex = px / (0.80f * r), ey = py / (1.20f * r);
+            float q = _sqrtf(ex * ex + ey * ey);
+            if (py < 0.0f) q = _fminf(q, px / (r * (0.62f + 1.65f * ramp(0.9f, 2.6f, -py / r))) + 0.25f * ramp(-0.6f * r, 0.0f, py));
+            in = 1.0f - ramp(0.62f, 0.90f, q); out = ramp(1.05f, 1.45f, q);
+        }
+        const float c = in + 0.6f * out + 0.004f;
+        _tex2DVec4Write(dst, x, y, v4((in + (c - in) * place) / c, c, 0.0f, 1.0f));
+    }
+}
+]==],
+Spread = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+__KERNEL__ void ZolaqSpread(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ cue, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y);
+        const float r0 = _sqrtf(_fmaxf(c.x, 0.0f)), g0 = _sqrtf(_fmaxf(c.y, 0.0f)), b0 = _sqrtf(_fmaxf(c.z, 0.0f));
+        float v = 0.0f, k1 = 0.0f, k0 = 0.0f;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 a = tex(low, 0, 0, P->dw, P->dh, x + i * P->lv, y + j * P->lv), q = tex(cue, 0, 0, P->dw, P->dh, x + i * P->lv, y + j * P->lv);
+                const float dr = _sqrtf(_fmaxf(a.x, 0.0f)) - r0, dg = _sqrtf(_fmaxf(a.y, 0.0f)) - g0, db = _sqrtf(_fmaxf(a.z, 0.0f)) - b0;
+                const float k = _expf(-0.12f * (float)(i * i + j * j) - 45.0f * (dr * dr + dg * dg + db * db)) + 2e-4f;
+                v += k * q.y * q.x; k1 += k * q.y; k0 += k;
+            }
+        _tex2DVec4Write(dst, x, y, v4(v / _fmaxf(k1, 1e-9f), k1 / k0, 0.0f, 1.0f));
+    }
+}
+]==],
+Join = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// value of the depth map (1 = near) to distance: AI maps hold 1 / distance, so this is the inverse
+__DEVICE__ float distance_of(float d, __CONSTANTREF__ ZolaqParams *P)
+{
+    if (P->depthWhite == 1) d = 1.0f - d;
+    d = sat1((d - P->farLimit) / _fmaxf(P->nearLimit - P->farLimit, 0.001f));
+    if (P->depthCurve != 1.0f) d = _powf(d, P->depthCurve);
+    return 1.0f / (1.0f + d * (1.0f / _fmaxf(P->nearest, 0.01f) - 1.0f));
+}
+__KERNEL__ void ZolaqJoin(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ cue, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y);
+        const float d = _tex2DVec4(cue, x, y).x;
+        _tex2DVec4Write(dst, x, y, v4(c.x, c.y, c.z, distance_of(P->depthWhite == 1 ? 1.0f - d : d, P)));
+    }
+}
+]==],
+Refine = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Joint bilateral filter on a growing grid: distance may only change where the picture changes.
+__KERNEL__ void ZolaqRefine(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y);
+        const float r0 = _sqrtf(_fmaxf(c.x, 0.0f)), g0 = _sqrtf(_fmaxf(c.y, 0.0f)), b0 = _sqrtf(_fmaxf(c.z, 0.0f));
+        const float ks = 30.0f + 900.0f * P->edgeSnap * P->edgeSnap;
+        float s = 0.0f, w = 0.0f;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 a = tex(low, 0, 0, P->dw, P->dh, x + i * P->lv, y + j * P->lv);
+                const float dr = _sqrtf(_fmaxf(a.x, 0.0f)) - r0, dg = _sqrtf(_fmaxf(a.y, 0.0f)) - g0, db = _sqrtf(_fmaxf(a.z, 0.0f)) - b0;
+                // Grow Subject: distances mix as powers, so near (or far) wins at the edge
+                const float k = _expf(-0.22f * (float)(i * i + j * j) - ks * (dr * dr + dg * dg + db * db) - P->grow * 14.0f * (a.w - c.w)) + 1e-6f;
+                s += k * a.w; w += k;
+            }
+        _tex2DVec4Write(dst, x, y, v4(c.x, c.y, c.z, _clampf(s / w, 0.01f, 1.0f)));
+    }
+}
+]==],
+Steady = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Depth maps flicker from frame to frame. Where the picture itself did not change, neither may the distance.
+__KERNEL__ void ZolaqSteady(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ prev, __TEXTURE2D__ next, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y), a = _tex2DVec4(prev, x, y), b = _tex2DVec4(next, x, y);
+        const float l = _sqrtf(lum3(v3(c.x, c.y, c.z)) + 1e-4f);
+        const float da = _sqrtf(lum3(v3(a.x, a.y, a.z)) + 1e-4f) - l, db = _sqrtf(lum3(v3(b.x, b.y, b.z)) + 1e-4f) - l;
+        const float za = a.w - c.w, zb = b.w - c.w, r = 40.0f * c.w * c.w + 1e-4f;
+        const float wa = P->steady * _expf(-900.0f * da * da) / (1.0f + za * za * 400.0f / r), wb = P->steady * _expf(-900.0f * db * db) / (1.0f + zb * zb * 400.0f / r);
+        _tex2DVec4Write(dst, x, y, v4(c.x, c.y, c.z, (c.w + wa * a.w + wb * b.w) / (1.0f + wa + wb)));
+    }
+}
+]==],
+Focus = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// 1 / distance of the plane in focus. On a point: the mean under the mark, so a noisy depth map does not make it hunt.
+__KERNEL__ void ZolaqFocus(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float f[2];
+        f[0] = P->farM / P->focusM; f[1] = P->farM / P->focusMB;
+        for (int k = 0; k < 2 && P->focusFrom == 0; k++)
+        {
+            const float cx = (k == 0 ? P->focusAX : P->focusBX) * (float)P->lw, cy = (k == 0 ? P->focusAY : P->focusBY) * (float)P->lh, R = 0.022f * (float)P->lh;
+            float s = 0.0f, w = 0.0f;
+            for (int j = -5; j <= 5; j++)
+                for (int i = -5; i <= 5; i++)
+                {
+                    const float g = _expf(-0.12f * (float)(i * i + j * j));
+                    s += g / _fmaxf(tex(low, 0, 0, P->lw, P->lh, (int)(cx + 0.2f * R * (float)i), (int)(cy + 0.2f * R * (float)j)).w, 0.005f); w += g;
+                }
+            f[k] = s / w;
+        }
+        _tex2DVec4Write(dst, x, y, v4(f[0] + (f[1] - f[0]) * P->rack, f[0], f[1], 1.0f));
+    }
+}
+]==],
+Around = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Mean brightness of the neighbourhood, as wide as the largest lamp. A lamp stands out from it; wet asphalt, sky and a white
+// wall do not.
+__KERNEL__ void ZolaqAround(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float cx = ((float)x + 0.5f) * (float)P->lw / (float)P->dw, cy = ((float)y + 0.5f) * (float)P->lh / (float)P->dh, R = 1.3f * P->maxLight * (float)P->ls + 2.0f;
+        float s = 0.0f, w = 0.0f;
+        for (int j = -12; j <= 12; j++)
+            for (int i = -12; i <= 12; i++)
+            {
+                const float fx = (float)i / 12.0f, fy = (float)j / 12.0f, g = _expf(-1.6f * (fx * fx + fy * fy));
+                const float4 c = bil(low, 0, 0, P->lw, P->lh, cx + fx * R, cy + fy * R);
+                s += g * _fmaxf(c.x, _fmaxf(c.y, c.z)); w += g;
+            }
+        _tex2DVec4Write(dst, x, y, v4(s / w, 0.0f, 0.0f, 1.0f));
+    }
+}
+]==],
+Lamps = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+__DEVICE__ float peak(float4 c) { return _fmaxf(c.x, _fmaxf(c.y, c.z)); }
+__DEVICE__ float lamp_mask(float4 c, float mean, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float m = peak(c), t = P->threshold;
+    float w = ramp(t * (1.0f - 0.6f * P->knee), t + 0.02f + 0.5f * P->knee * (1.0f - 0.5f * _fminf(t, 1.0f)), m) * ramp(1.5f, 2.6f, m / (mean + 0.02f));
+    if (P->ignoreNear > 0.0f) w *= ramp(P->ignoreNear * 0.7f, P->ignoreNear * 1.3f, c.w);
+    return w;
+}
+__DEVICE__ float around_at(__TEXTURE2D__ around, int x, int y, __CONSTANTREF__ ZolaqParams *P)
+{
+    return bil(around, 0, 0, P->mw, P->mh, ((float)x + 0.5f) * (float)P->mw / (float)P->lw, ((float)y + 0.5f) * (float)P->mh / (float)P->lh).x;
+}
+// For every point of a lamp: distance to the middle of its column, height and width of the lamp there, and how much it counts.
+// lv = 1 measures the round, out-of-focus lights Ovals works on: what stands out from its neighbourhood and is a disc.
+__KERNEL__ void ZolaqLamps(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ around, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 c = _tex2DVec4(low, x, y);
+        const float mean = around_at(around, x, y, P), l = peak(c);
+        float m = P->lv == 1 ? ramp(1.12f, 1.45f, l / (mean + 0.004f)) : lamp_mask(c, mean, P);
+        float4 o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (m > 0.0f)
+        {
+            const float most = P->maxLight * (float)P->ls * (P->lv == 1 ? 1.6f : 1.0f), t0 = mean + 0.30f * (l - mean), t1 = mean + 0.60f * (l - mean);
+            const int R = (int)most + 3;
+            float d[8];
+            for (int k = 0; k < (P->lv == 1 ? 8 : 4); k++)
+            {   // soft steps: the sum of the mask until it dies, exact to a fraction of a pixel
+                const int sx = k == 0 || k == 4 || k == 6 ? 1 : (k == 1 || k == 5 || k == 7 ? -1 : 0), sy = k == 2 || k == 4 || k == 7 ? 1 : (k == 3 || k == 5 || k == 6 ? -1 : 0);
+                float a = 1.0f, s = 0.0f;
+                int i = 1;
+                for (; i <= R && a > 0.02f; i++)
+                {
+                    const int qx = x + sx * i, qy = y + sy * i;
+                    if (qx < 0 || qy < 0 || qx >= P->dw || qy >= P->dh) break;
+                    const float4 q = _tex2DVec4(low, qx, qy);
+                    a = _fminf(a, P->lv == 1 ? (P->depthMode != 0 && _fabs(q.w - c.w) > 0.3f * c.w ? 0.0f : ramp(t0, t1, peak(q))) : lamp_mask(q, mean, P));
+                    s += a;
+                }
+                d[k] = i > R ? s + 2.0f * most : s;                    // it never ended: a long lamp
+            }
+            const float w = 1.0f + d[0] + d[1], h = 1.0f + d[2] + d[3];
+            m *= 1.0f - ramp(0.6f * most, most, _fminf(w, h));
+            if (P->lv == 1)
+            {   // all chords through a point of a circle have the same product of their two parts
+                const float e = 3.0f + 0.004f * w * h, A = _logf(d[0] * d[1] + e), B = _logf(d[2] * d[3] + e), C = _logf(2.0f * d[4] * d[5] + e), D = _logf(2.0f * d[6] * d[7] + e);
+                const float mid = 0.25f * (A + B + C + D), off = (A - mid) * (A - mid) + (B - mid) * (B - mid) + (C - mid) * (C - mid) + (D - mid) * (D - mid);
+                m *= 1.0f - ramp(0.25f, 0.9f, off);
+            }
+            o = v4(0.5f * (d[2] - d[3]), h, w, m);
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+]==],
+Ovals = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+__DEVICE__ float peak(float4 c) { return _fmaxf(c.x, _fmaxf(c.y, c.z)); }
+__DEVICE__ float lamp_mask(float4 c, float mean, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float m = peak(c), t = P->threshold;
+    float w = ramp(t * (1.0f - 0.6f * P->knee), t + 0.02f + 0.5f * P->knee * (1.0f - 0.5f * _fminf(t, 1.0f)), m) * ramp(1.5f, 2.6f, m / (mean + 0.02f));
+    if (P->ignoreNear > 0.0f) w *= ramp(P->ignoreNear * 0.7f, P->ignoreNear * 1.3f, c.w);
+    return w;
+}
+__DEVICE__ float around_at(__TEXTURE2D__ around, int x, int y, __CONSTANTREF__ ZolaqParams *P)
+{
+    return bil(around, 0, 0, P->mw, P->mh, ((float)x + 0.5f) * (float)P->mw / (float)P->lw, ((float)y + 0.5f) * (float)P->mh / (float)P->lh).x;
+}
+// Lights that were shot round and out of focus. Every column of a light grows from its middle by the squeeze of the lens, so
+// a disc becomes an exact ellipse, with its rim and its rings. Result: colour of the grown lights | how much they cover.
+__KERNEL__ void ZolaqOvals(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ discs, __TEXTURE2D__ focus, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float zf = 1.0f / _tex2DVec4(focus, 0, 0).x, back = P->depthMode == 3 ? 0.0f : _fminf(1.15f * zf, 0.98f);
+        const float S = 1.0f + (P->squeeze - 1.0f) * P->ovals;
+        const float4 own = _tex2DVec4(low, x, y);
+        float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float ws = 0.0f, cover = 0.0f;
+        if (own.w >= back && S > 1.0f)
+        {
+            const int R = (int)(0.8f * S * P->maxLight * (float)P->ls) + 2;
+            for (int i = -R; i <= R; i++)
+            {
+                const int q = y + i;
+                if (q < 0 || q >= P->dh) continue;
+                const float4 L0 = _tex2DVec4(discs, x, q);
+                if (L0.w <= 0.02f) continue;
+                float h = 0.0f, mid = 0.0f, m = 0.0f;                            // neighbouring columns agree, or the rim gets teeth
+                for (int k = -2; k <= 2; k++)
+                {
+                    const float4 L = tex(discs, 0, 0, P->dw, P->dh, x + k, q);
+                    const float w = L.w * _expf(-0.35f * (float)(k * k));
+                    h += w * L.y; mid += w * L.x; m += w;
+                }
+                h /= m; mid = (float)q + mid / m;
+                const float off = (float)y - mid, a = L0.w * sat1(0.5f * S * h - _fabs(off) + 0.5f);
+                if (a <= 0.0f) continue;
+                const float4 c = bil(low, 0, 0, P->lw, P->lh, (float)x + 0.5f, mid + off / S + 0.5f);
+                const float a2 = P->depthMode == 3 ? a : a * ramp(back, 1.6f * back, c.w);       // a face is no light
+                if (a2 <= 0.0f) continue;
+                const float l = a2 * peak(c), w = l * l * l * l * l * l + 1e-12f;     // the brightest light wins, without a hard switch
+                s.x += w * c.x; s.y += w * c.y; s.z += w * c.z; ws += w; cover = _fmaxf(cover, a2);
+            }
+            if (ws > 0.0f)
+            {
+                s = v4(s.x / ws, s.y / ws, s.z / ws, cover);
+                const float inside = _tex2DVec4(discs, x, y).w;
+                s.w *= _fmaxf(ramp(0.98f, 1.10f, peak(s) / _fmaxf(peak(own), 1e-5f)), inside) * (P->depthMode == 3 ? 1.0f : ramp(back, 1.6f * back, own.w));
+            }
+        }
+        _tex2DVec4Write(dst, x, y, s);
+    }
+}
+]==],
+Soften = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Lights that overlap have ragged columns: one small blur, premultiplied
+__KERNEL__ void ZolaqSoften(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ ovals, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float n = 0.0f;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 c = tex(ovals, 0, 0, P->dw, P->dh, x + i, y + j);
+                const float g = _expf(-0.45f * (float)(i * i + j * j)), w = g * c.w;
+                s.x += w * c.x; s.y += w * c.y; s.z += w * c.z; s.w += w; n += g;
+            }
+        const float k = 1.0f / _fmaxf(s.w, 1e-6f);
+        _tex2DVec4Write(dst, x, y, v4(s.x * k, s.y * k, s.z * k, s.w / n));
+    }
+}
+]==],
+Coc = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+__DEVICE__ float peak(float4 c) { return _fmaxf(c.x, _fmaxf(c.y, c.z)); }
+__DEVICE__ float lamp_mask(float4 c, float mean, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float m = peak(c), t = P->threshold;
+    float w = ramp(t * (1.0f - 0.6f * P->knee), t + 0.02f + 0.5f * P->knee * (1.0f - 0.5f * _fminf(t, 1.0f)), m) * ramp(1.5f, 2.6f, m / (mean + 0.02f));
+    if (P->ignoreNear > 0.0f) w *= ramp(P->ignoreNear * 0.7f, P->ignoreNear * 1.3f, c.w);
+    return w;
+}
+__DEVICE__ float around_at(__TEXTURE2D__ around, int x, int y, __CONSTANTREF__ ZolaqParams *P)
+{
+    return bil(around, 0, 0, P->mw, P->mh, ((float)x + 0.5f) * (float)P->mw / (float)P->lw, ((float)y + 0.5f) * (float)P->mh / (float)P->lh).x;
+}
+__KERNEL__ void ZolaqCoc(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ focus, __TEXTURE2D__ lamps, __TEXTURE2D__ ovals, __TEXTURE2D__ around, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float4 c = _tex2DVec4(low, x, y);
+        const float z = c.w;
+        float found = _tex2DVec4(lamps, x, y).w;
+        if (P->ovals > 0.0f)
+        {
+            const float4 g = _tex2DVec4(ovals, x, y);
+            c.x += (g.x - c.x) * g.w; c.y += (g.y - c.y) * g.w; c.z += (g.z - c.z) * g.w;
+            found = _fmaxf(found, g.w * lamp_mask(v4(g.x, g.y, g.z, 1.0f), around_at(around, x, y, P), P));
+        }
+        const float most = P->maxBlur * (float)icl(P->lw, P->lh, 1 << 20);
+        const float D = _clampf(P->cocK * (_tex2DVec4(focus, 0, 0).x - 1.0f / z), -most, most);
+        const float hot = ramp(0.72f, 1.0f, _fmaxf(c.x, _fmaxf(c.y, c.z))), k = 1.0f + 9.0f * P->recover * hot * hot * hot * found;
+        _tex2DVec4Write(dst, x, y, v4(c.x * k, c.y * k, c.z * k, D));
+    }
+}
+]==],
+Down = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Half size. Colours of a sharp person and a blurred wall may not mix: the more blurred one wins.
+__KERNEL__ void ZolaqDown(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ pic, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int W = (P->lw + (1 << (P->lv - 1)) - 1) >> (P->lv - 1), H = (P->lh + (1 << (P->lv - 1)) - 1) >> (P->lv - 1);
+        float4 c[4];
+        float D = 0.0f;
+        for (int k = 0; k < 4; k++) { c[k] = tex(pic, 0, 0, W, H, 2 * x + (k & 1), 2 * y + (k >> 1)); if (_fabs(c[k].w) > _fabs(D)) D = c[k].w; }
+        float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        float ws = 0.0f;
+        for (int k = 0; k < 4; k++)
+        {
+            const float d = (c[k].w - D) / (0.15f * _fabs(D) + 0.5f), w = _expf(-d * d) + 1e-5f;
+            s.x += w * c[k].x; s.y += w * c[k].y; s.z += w * c[k].z; s.w += w * c[k].w; ws += w;
+        }
+        ws = 1.0f / ws;
+        _tex2DVec4Write(dst, x, y, v4(s.x * ws, s.y * ws, s.z * ws, s.w * ws));
+    }
+}
+]==],
+Tile = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Blur radii in working pixels for a point with thin-lens blur D (+ behind the focus, - in front of it).
+// Focus errors are S times taller than wide; the lens's own errors arise behind the cylinders and are S times wider.
+typedef struct { float x, y; } Rad;
+__DEVICE__ Rad radii(float D, float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float fx = 2.0f * u - 1.0f, fy = 2.0f * v - 1.0f, hh = 0.5f * (float)P->lh, S = P->group == 0 ? P->squeeze : 1.0f;
+    const float E = (D < 0.0f ? -1.0f : 1.0f) * 0.009f * P->edge * (0.45f * fx * fx + 0.55f * fy * fy) * (1.0f + fx * fx * fy * fy);
+    const float C = 0.022f * P->curv * (0.6f * fx * fx + 0.4f * fy * fy);
+    Rad r;
+    r.y = D + hh * (0.4f * E + C);
+    r.x = D / S + hh * S * (E + 1.2f * C);
+    return r;
+}
+// Light that passes the pupil at p (1 = rim), for a lamp at field position (u, v). side: +1 behind the focus, -1 in front.
+__DEVICE__ float3 pupil(float px, float py, float u, float v, float side, float soft, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float r2 = px * px + py * py, r = _sqrtf(r2);
+    float q = r;
+    if (P->blades >= 3 && r > 1e-4f)
+    {
+        const float seg = 6.2831853f / (float)P->blades;
+        float t = _atan2f(py, px) / seg; t -= _floorf(t);
+        q = r * _cosf(t * seg - 0.5f * seg) / _cosf(0.5f * seg);
+    }
+    float w = 1.0f - ramp(1.0f - soft, 1.0f + soft, q);
+    if (P->cat > 0.0f && w > 0.0f)
+    {   // the pupil is cut from two sides, by the front and by the rear glass
+        const float cx = 0.55f * P->cat * (2.0f * u - 1.0f), cy = 0.75f * P->cat * (2.0f * v - 1.0f);
+        const float a = _sqrtf((px + cx) * (px + cx) + (py + cy) * (py + cy)), b = _sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+        w *= (1.0f - ramp(1.0f - soft, 1.0f + soft, a)) * (1.0f - ramp(1.0f - soft, 1.0f + soft, b));
+    }
+    const float rim = side * (2.0f * _fminf(r2, 1.0f) * _fminf(r2, 1.0f) - 0.667f);
+    w *= _fmaxf(0.05f, 1.0f + P->ring * rim);
+    if (P->onion > 0.0f) w *= 1.0f + 0.6f * P->onion * _cosf(34.0f * r);
+    const float f = P->fringe * rim;
+    return v3(w * _fmaxf(1.0f - 0.5f * f, 0.0f), w * _fmaxf(1.0f + 0.7f * f, 0.0f), w * _fmaxf(1.0f - 0.35f * f, 0.0f));
+}
+__KERNEL__ void ZolaqTile(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ pic, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float mx = 0.0f, my = 0.0f;
+        for (int j = 0; j < P->tile; j++)
+            for (int i = 0; i < P->tile; i++)
+            {
+                const int qx = icl(x * P->tile + i, 0, P->lw - 1), qy = icl(y * P->tile + j, 0, P->lh - 1);
+                const Rad r = radii(_tex2DVec4(pic, qx, qy).w, ((float)qx + 0.5f) / (float)P->lw, ((float)qy + 0.5f) / (float)P->lh, P);
+                if (r.y < 0.0f) { mx = _fmaxf(mx, _fabs(r.x)); my = _fmaxf(my, -r.y); }
+            }
+        _tex2DVec4Write(dst, x, y, v4(mx, my, 0.0f, 1.0f));
+    }
+}
+]==],
+Spread2 = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+__KERNEL__ void ZolaqSpread2(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ tiles, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float4 m = v4(0.0f, 0.0f, 0.0f, 1.0f);
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++)
+            {
+                const float4 c = tex(tiles, 0, 0, P->dw, P->dh, x + i, y + j);
+                m.x = _fmaxf(m.x, c.x); m.y = _fmaxf(m.y, c.y);
+            }
+        _tex2DVec4Write(dst, x, y, m);
+    }
+}
+]==],
+Far = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Blur radii in working pixels for a point with thin-lens blur D (+ behind the focus, - in front of it).
+// Focus errors are S times taller than wide; the lens's own errors arise behind the cylinders and are S times wider.
+typedef struct { float x, y; } Rad;
+__DEVICE__ Rad radii(float D, float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float fx = 2.0f * u - 1.0f, fy = 2.0f * v - 1.0f, hh = 0.5f * (float)P->lh, S = P->group == 0 ? P->squeeze : 1.0f;
+    const float E = (D < 0.0f ? -1.0f : 1.0f) * 0.009f * P->edge * (0.45f * fx * fx + 0.55f * fy * fy) * (1.0f + fx * fx * fy * fy);
+    const float C = 0.022f * P->curv * (0.6f * fx * fx + 0.4f * fy * fy);
+    Rad r;
+    r.y = D + hh * (0.4f * E + C);
+    r.x = D / S + hh * S * (E + 1.2f * C);
+    return r;
+}
+// Light that passes the pupil at p (1 = rim), for a lamp at field position (u, v). side: +1 behind the focus, -1 in front.
+__DEVICE__ float3 pupil(float px, float py, float u, float v, float side, float soft, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float r2 = px * px + py * py, r = _sqrtf(r2);
+    float q = r;
+    if (P->blades >= 3 && r > 1e-4f)
+    {
+        const float seg = 6.2831853f / (float)P->blades;
+        float t = _atan2f(py, px) / seg; t -= _floorf(t);
+        q = r * _cosf(t * seg - 0.5f * seg) / _cosf(0.5f * seg);
+    }
+    float w = 1.0f - ramp(1.0f - soft, 1.0f + soft, q);
+    if (P->cat > 0.0f && w > 0.0f)
+    {   // the pupil is cut from two sides, by the front and by the rear glass
+        const float cx = 0.55f * P->cat * (2.0f * u - 1.0f), cy = 0.75f * P->cat * (2.0f * v - 1.0f);
+        const float a = _sqrtf((px + cx) * (px + cx) + (py + cy) * (py + cy)), b = _sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+        w *= (1.0f - ramp(1.0f - soft, 1.0f + soft, a)) * (1.0f - ramp(1.0f - soft, 1.0f + soft, b));
+    }
+    const float rim = side * (2.0f * _fminf(r2, 1.0f) * _fminf(r2, 1.0f) - 0.667f);
+    w *= _fmaxf(0.05f, 1.0f + P->ring * rim);
+    if (P->onion > 0.0f) w *= 1.0f + 0.6f * P->onion * _cosf(34.0f * r);
+    const float f = P->fringe * rim;
+    return v3(w * _fmaxf(1.0f - 0.5f * f, 0.0f), w * _fmaxf(1.0f + 0.7f * f, 0.0f), w * _fmaxf(1.0f - 0.35f * f, 0.0f));
+}
+// The background as the lens draws it: which points of the scene send light through the pupil to this place?
+__KERNEL__ void ZolaqFar(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ pic, __TEXTURE2D__ pic1, __TEXTURE2D__ pic2, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 o = _tex2DVec4(pic, x, y);
+        const float iw = 1.0f / (float)P->lw, ih = 1.0f / (float)P->lh, px = (float)x + 0.5f, py = (float)y + 0.5f;
+        const Rad r0 = radii(o.w, px * iw, py * ih, P);
+        const float ax = _fmaxf(_fabs(r0.x), 0.5f), ay = _fmaxf(_fabs(r0.y), 0.5f), big = _fmaxf(_fabs(r0.x), _fabs(r0.y));
+        float4 res = o;                                            // alpha keeps the signed blur
+        if (big > 0.45f)
+        {
+            const int N = P->quality == 0 ? 40 : (P->quality == 1 ? 90 : 220);
+            const float gap = _sqrtf(3.14159265f * ax * ay / (float)N), soft = _clampf(0.8f * gap / _fminf(ax, ay), 0.05f, 0.5f);
+            const int lev = gap < 1.4f ? 0 : (gap < 3.0f ? 1 : 2);
+            const float ls = lev == 0 ? 1.0f : (lev == 1 ? 0.5f : 0.25f);
+            const int W = (P->lw + (1 << lev) - 1) >> lev, H = (P->lh + (1 << lev) - 1) >> lev;
+            float3 s = v3(1e-4f * o.x, 1e-4f * o.y, 1e-4f * o.z), w = v3(1e-4f, 1e-4f, 1e-4f);
+            for (int i = 0; i < N; i++)
+            {
+                const float r = _sqrtf(((float)i + 0.5f) / (float)N) * (1.0f + 0.5f * soft), t = 2.39996323f * (float)i;
+                const float dx = r * _cosf(t) * ax, dy = r * _sinf(t) * ay, qx = px + dx, qy = py + dy;
+                const float4 c = lev == 0 ? bil(pic, 0, 0, W, H, qx, qy) : (lev == 1 ? bil(pic1, 0, 0, W, H, qx * ls, qy * ls) : bil(pic2, 0, 0, W, H, qx * ls, qy * ls));
+                const Rad q = radii(c.w, qx * iw, qy * ih, P);
+                // a point nearer than this one uses its own small blur, so a sharp person does not leak into the background
+                float bx = ax, by = ay;
+                if (c.w < o.w) { bx = _fminf(_fmaxf(_fabs(q.x), 0.4f), ax); by = _fminf(_fmaxf(_fabs(q.y), 0.4f), ay); }
+                if (o.w >= 0.0f && q.y < -0.3f) continue;          // foreground blur has its own layer
+                const float3 k = pupil(dx / bx, dy / by, qx * iw, qy * ih, r0.y < 0.0f ? -1.0f : 1.0f, soft, P);
+                const float a = ax * ay / (bx * by);
+                s.x += a * k.x * c.x; s.y += a * k.y * c.y; s.z += a * k.z * c.z; w.x += a * k.x; w.y += a * k.y; w.z += a * k.z;
+            }
+            res = v4(s.x / w.x, s.y / w.y, s.z / w.z, o.w);
+        }
+        _tex2DVec4Write(dst, x, y, res);
+    }
+}
+]==],
+Near = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Blur radii in working pixels for a point with thin-lens blur D (+ behind the focus, - in front of it).
+// Focus errors are S times taller than wide; the lens's own errors arise behind the cylinders and are S times wider.
+typedef struct { float x, y; } Rad;
+__DEVICE__ Rad radii(float D, float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float fx = 2.0f * u - 1.0f, fy = 2.0f * v - 1.0f, hh = 0.5f * (float)P->lh, S = P->group == 0 ? P->squeeze : 1.0f;
+    const float E = (D < 0.0f ? -1.0f : 1.0f) * 0.009f * P->edge * (0.45f * fx * fx + 0.55f * fy * fy) * (1.0f + fx * fx * fy * fy);
+    const float C = 0.022f * P->curv * (0.6f * fx * fx + 0.4f * fy * fy);
+    Rad r;
+    r.y = D + hh * (0.4f * E + C);
+    r.x = D / S + hh * S * (E + 1.2f * C);
+    return r;
+}
+// Light that passes the pupil at p (1 = rim), for a lamp at field position (u, v). side: +1 behind the focus, -1 in front.
+__DEVICE__ float3 pupil(float px, float py, float u, float v, float side, float soft, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float r2 = px * px + py * py, r = _sqrtf(r2);
+    float q = r;
+    if (P->blades >= 3 && r > 1e-4f)
+    {
+        const float seg = 6.2831853f / (float)P->blades;
+        float t = _atan2f(py, px) / seg; t -= _floorf(t);
+        q = r * _cosf(t * seg - 0.5f * seg) / _cosf(0.5f * seg);
+    }
+    float w = 1.0f - ramp(1.0f - soft, 1.0f + soft, q);
+    if (P->cat > 0.0f && w > 0.0f)
+    {   // the pupil is cut from two sides, by the front and by the rear glass
+        const float cx = 0.55f * P->cat * (2.0f * u - 1.0f), cy = 0.75f * P->cat * (2.0f * v - 1.0f);
+        const float a = _sqrtf((px + cx) * (px + cx) + (py + cy) * (py + cy)), b = _sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+        w *= (1.0f - ramp(1.0f - soft, 1.0f + soft, a)) * (1.0f - ramp(1.0f - soft, 1.0f + soft, b));
+    }
+    const float rim = side * (2.0f * _fminf(r2, 1.0f) * _fminf(r2, 1.0f) - 0.667f);
+    w *= _fmaxf(0.05f, 1.0f + P->ring * rim);
+    if (P->onion > 0.0f) w *= 1.0f + 0.6f * P->onion * _cosf(34.0f * r);
+    const float f = P->fringe * rim;
+    return v3(w * _fmaxf(1.0f - 0.5f * f, 0.0f), w * _fmaxf(1.0f + 0.7f * f, 0.0f), w * _fmaxf(1.0f - 0.35f * f, 0.0f));
+}
+// The foreground: blurred things in front spread over what is sharp behind them. Alpha = how much they cover.
+__KERNEL__ void ZolaqNear(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ pic, __TEXTURE2D__ pic1, __TEXTURE2D__ pic2, __TEXTURE2D__ tiles, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 T = _tex2DVec4(tiles, x / P->tile, y / P->tile);
+        float4 res = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (T.y > 0.6f)
+        {
+            const float iw = 1.0f / (float)P->lw, ih = 1.0f / (float)P->lh, px = (float)x + 0.5f, py = (float)y + 0.5f;
+            const float ax = _fmaxf(T.x, 0.7f), ay = T.y;
+            const int N = P->quality == 0 ? 36 : (P->quality == 1 ? 80 : 180);
+            const float gap = _sqrtf(3.14159265f * ax * ay / (float)N);
+            const int lev = gap < 1.4f ? 0 : (gap < 3.0f ? 1 : 2);
+            const float ls = lev == 0 ? 1.0f : (lev == 1 ? 0.5f : 0.25f);
+            const int W = (P->lw + (1 << lev) - 1) >> lev, H = (P->lh + (1 << lev) - 1) >> lev;
+            float3 s = v3(0.0f, 0.0f, 0.0f), w = v3(1e-6f, 1e-6f, 1e-6f);
+            float cover = 0.0f;
+            for (int i = 0; i < N; i++)
+            {
+                const float r = _sqrtf(((float)i + 0.5f) / (float)N) * 1.06f, t = 2.39996323f * (float)i;
+                const float dx = r * _cosf(t) * ax, dy = r * _sinf(t) * ay, qx = px + dx, qy = py + dy;
+                const float4 c = lev == 0 ? bil(pic, 0, 0, W, H, qx, qy) : (lev == 1 ? bil(pic1, 0, 0, W, H, qx * ls, qy * ls) : bil(pic2, 0, 0, W, H, qx * ls, qy * ls));
+                const Rad q = radii(c.w, qx * iw, qy * ih, P);
+                const float in = ramp(0.3f, 1.3f, -q.y);
+                if (in <= 0.0f) continue;
+                const float bx = _fmaxf(_fabs(q.x), 0.7f * gap), by = _fmaxf(-q.y, 0.7f * gap), soft = _clampf(0.8f * gap / _fminf(bx, by), 0.05f, 0.5f);
+                const float3 k = pupil(dx / bx, dy / by, qx * iw, qy * ih, -1.0f, soft, P);
+                const float a = in * ax * ay / (bx * by);
+                s.x += a * k.x * c.x; s.y += a * k.y * c.y; s.z += a * k.z * c.z; w.x += a * k.x; w.y += a * k.y; w.z += a * k.z;
+                cover += a * ((dx / bx) * (dx / bx) + (dy / by) * (dy / by) < 1.0f ? 1.0f : 0.0f);
+            }
+            res = v4(s.x / w.x, s.y / w.y, s.z / w.z, sat1(1.12f * cover / (float)N));
+        }
+        _tex2DVec4Write(dst, x, y, res);
+    }
+}
+]==],
+Fill = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Blur radii in working pixels for a point with thin-lens blur D (+ behind the focus, - in front of it).
+// Focus errors are S times taller than wide; the lens's own errors arise behind the cylinders and are S times wider.
+typedef struct { float x, y; } Rad;
+__DEVICE__ Rad radii(float D, float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float fx = 2.0f * u - 1.0f, fy = 2.0f * v - 1.0f, hh = 0.5f * (float)P->lh, S = P->group == 0 ? P->squeeze : 1.0f;
+    const float E = (D < 0.0f ? -1.0f : 1.0f) * 0.009f * P->edge * (0.45f * fx * fx + 0.55f * fy * fy) * (1.0f + fx * fx * fy * fy);
+    const float C = 0.022f * P->curv * (0.6f * fx * fx + 0.4f * fy * fy);
+    Rad r;
+    r.y = D + hh * (0.4f * E + C);
+    r.x = D / S + hh * S * (E + 1.2f * C);
+    return r;
+}
+// Light that passes the pupil at p (1 = rim), for a lamp at field position (u, v). side: +1 behind the focus, -1 in front.
+__DEVICE__ float3 pupil(float px, float py, float u, float v, float side, float soft, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float r2 = px * px + py * py, r = _sqrtf(r2);
+    float q = r;
+    if (P->blades >= 3 && r > 1e-4f)
+    {
+        const float seg = 6.2831853f / (float)P->blades;
+        float t = _atan2f(py, px) / seg; t -= _floorf(t);
+        q = r * _cosf(t * seg - 0.5f * seg) / _cosf(0.5f * seg);
+    }
+    float w = 1.0f - ramp(1.0f - soft, 1.0f + soft, q);
+    if (P->cat > 0.0f && w > 0.0f)
+    {   // the pupil is cut from two sides, by the front and by the rear glass
+        const float cx = 0.55f * P->cat * (2.0f * u - 1.0f), cy = 0.75f * P->cat * (2.0f * v - 1.0f);
+        const float a = _sqrtf((px + cx) * (px + cx) + (py + cy) * (py + cy)), b = _sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+        w *= (1.0f - ramp(1.0f - soft, 1.0f + soft, a)) * (1.0f - ramp(1.0f - soft, 1.0f + soft, b));
+    }
+    const float rim = side * (2.0f * _fminf(r2, 1.0f) * _fminf(r2, 1.0f) - 0.667f);
+    w *= _fmaxf(0.05f, 1.0f + P->ring * rim);
+    if (P->onion > 0.0f) w *= 1.0f + 0.6f * P->onion * _cosf(34.0f * r);
+    const float f = P->fringe * rim;
+    return v3(w * _fmaxf(1.0f - 0.5f * f, 0.0f), w * _fmaxf(1.0f + 0.7f * f, 0.0f), w * _fmaxf(1.0f - 0.35f * f, 0.0f));
+}
+// Closes the gaps between the samples: a small disc, as large as the distance between two of them.
+__KERNEL__ void ZolaqFill(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ blur, __TEXTURE2D__ pic, __TEXTURE2D__ tiles, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 o = _tex2DVec4(blur, x, y);
+        const float D = _tex2DVec4(pic, x, y).w;
+        float ax, ay;
+        if (P->lv == 0)
+        {
+            const Rad r = radii(D, ((float)x + 0.5f) / (float)P->lw, ((float)y + 0.5f) / (float)P->lh, P);
+            ax = _fabs(r.x); ay = _fabs(r.y);
+        }
+        else { const float4 T = _tex2DVec4(tiles, x / P->tile, y / P->tile); ax = T.x; ay = T.y; }
+        const float N = P->lv == 0 ? (P->quality == 0 ? 40.0f : (P->quality == 1 ? 90.0f : 220.0f)) : (P->quality == 0 ? 36.0f : (P->quality == 1 ? 80.0f : 180.0f));
+        const float gap = 0.72f * _sqrtf(3.14159265f * ax * ay / N);
+        float4 res = o;
+        if (gap > 0.35f)
+        {
+            float3 s = v3(0.0f, 0.0f, 0.0f);
+            float w = 0.0f, a = 0.0f, n = 0.0f;
+            for (int i = 0; i < 13; i++)
+            {
+                const float r = gap * _sqrtf(((float)i + 0.3f) / 13.0f) * 1.15f, t = 2.39996323f * (float)i;
+                const float qx = (float)x + 0.5f + r * _cosf(t), qy = (float)y + 0.5f + r * _sinf(t);
+                const float4 c = bil(blur, 0, 0, P->lw, P->lh, qx, qy);
+                float k = c.w + 1e-5f;
+                if (P->lv == 0)
+                {
+                    const float d = (tex(pic, 0, 0, P->lw, P->lh, (int)qx, (int)qy).w - D) / (0.25f * _fabs(D) + 0.4f);
+                    k = _expf(-d * d);
+                }
+                s.x += k * c.x; s.y += k * c.y; s.z += k * c.z; w += k; a += c.w; n += 1.0f;
+            }
+            if (w > 1e-4f) { w = 1.0f / w; res = v4(s.x * w, s.y * w, s.z * w, P->lv == 0 ? o.w : a / n); }
+        }
+        _tex2DVec4Write(dst, x, y, res);
+    }
+}
+]==],
+Seed = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Level k of a map lies at (ax, ay) with size (w, h); its exact width is aw / 2^k, also when that is not whole.
+typedef struct { int x, y, w, h; float fw, fh; } Lev;
+__DEVICE__ Lev level(int aw, int ah, int k)
+{
+    Lev L;
+    L.x = 0; L.y = 0; L.w = aw; L.h = ah; L.fw = (float)aw; L.fh = (float)ah;
+    int y = 0;
+    for (int i = 1; i <= k; i++)
+    {
+        if (i > 1) y += L.h + 1;
+        L.w = (L.w + 1) / 2; L.h = (L.h + 1) / 2;
+        L.fw *= 0.5f; L.fh *= 0.5f;
+        L.x = aw + 1; L.y = y;
+    }
+    return L;
+}
+// distance in pixels between the two maps in the atlas
+__DEVICE__ int half_x(int aw) { return aw + (aw + 1) / 2 + 2; }
+// Place in the finished frame -> place in the picture that came in. The numbers come from two traced lenses (src/lens_lab).
+__DEVICE__ float3 lens_map(float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float asp = P->aspect, q2 = 1.0f / (asp * asp + 1.0f);
+    float x = (2.0f * u - 1.0f) * asp * P->gfill / P->gbx, y = (2.0f * v - 1.0f) * P->gfill / P->gby;
+    const float a = x * x * q2, b = y * y * q2;
+    x *= 1.0f + 0.35f * P->barX * (0.93f * a + 0.374f * b + 0.26f * a * a + 0.106f * a * b + 0.986f * b * b);
+    y *= 1.0f + 0.35f * P->barY * (0.93f * a + 0.263f * b + 0.247f * a * a + 0.158f * a * b + 0.385f * b * b);
+    return v3(0.5f + 0.5f * (P->gm00 * x + P->gm01 * y) / asp, 0.5f + 0.5f * (P->gm10 * x + P->gm11 * y), 0.0f);
+}
+// Two maps at half size, already in the geometry of the finished frame: the picture | its lamps, with the small ones in alpha
+__KERNEL__ void ZolaqSeed(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ lamps, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int hx = half_x(P->aw), side = x >= hx ? 1 : 0, lx = side ? x - hx : x;
+        float4 o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (lx < P->aw && y < P->ah)
+            for (int k = 0; k < 4; k++)
+            {
+                const float3 m = lens_map(((float)lx + 0.25f + 0.5f * (float)(k & 1)) / (float)P->aw, ((float)y + 0.25f + 0.5f * (float)(k >> 1)) / (float)P->ah, P);
+                if (m.x < 0.0f || m.y < 0.0f || m.x > 1.0f || m.y > 1.0f) continue;
+                const float4 c = bil(low, 0, 0, P->lw, P->lh, m.x * (float)P->lw, m.y * (float)P->lh);
+                float w = 0.25f, small = 1.0f;
+                const float pk = _fmaxf(c.x, _fmaxf(c.y, c.z));
+                if (side)
+                {
+                    const float hot = ramp(0.75f, 1.0f, pk), most = P->maxLight * (float)P->ls;
+                    const float4 L = tex(lamps, 0, 0, P->lw, P->lh, (int)(m.x * (float)P->lw), (int)(m.y * (float)P->lh));
+                    w *= L.w * (1.0f + 6.0f * P->recover * hot * hot); small = 1.0f - ramp(0.6f * most, 1.2f * most, _fmaxf(L.y, L.z));
+                }
+                o.x += w * c.x; o.y += w * c.y; o.z += w * c.z; o.w += w * pk * small;
+            }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+]==],
+Pyramid = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Level k of a map lies at (ax, ay) with size (w, h); its exact width is aw / 2^k, also when that is not whole.
+typedef struct { int x, y, w, h; float fw, fh; } Lev;
+__DEVICE__ Lev level(int aw, int ah, int k)
+{
+    Lev L;
+    L.x = 0; L.y = 0; L.w = aw; L.h = ah; L.fw = (float)aw; L.fh = (float)ah;
+    int y = 0;
+    for (int i = 1; i <= k; i++)
+    {
+        if (i > 1) y += L.h + 1;
+        L.w = (L.w + 1) / 2; L.h = (L.h + 1) / 2;
+        L.fw *= 0.5f; L.fh *= 0.5f;
+        L.x = aw + 1; L.y = y;
+    }
+    return L;
+}
+// distance in pixels between the two maps in the atlas
+__DEVICE__ int half_x(int aw) { return aw + (aw + 1) / 2 + 2; }
+// Adds level lv of both maps to the atlas: binomial 6 x 6 filter, half the size of the level before.
+__KERNEL__ void ZolaqPyramid(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ atlas, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const int hx = half_x(P->aw), ox = x >= hx ? hx : 0;
+        const Lev L = level(P->aw, P->ah, P->lv), M = level(P->aw, P->ah, P->lv - 1);
+        const int lx = x - ox - L.x, ly = y - L.y;
+        float4 o = _tex2DVec4(atlas, x, y);
+        if (lx >= 0 && ly >= 0 && lx < L.w && ly < L.h)
+        {
+            float b[6];
+            b[0] = 1.0f; b[1] = 5.0f; b[2] = 10.0f; b[3] = 10.0f; b[4] = 5.0f; b[5] = 1.0f;
+            o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+            for (int j = 0; j < 6; j++)
+                for (int i = 0; i < 6; i++)
+                {
+                    const float4 c = tex(atlas, ox + M.x, M.y, M.w, M.h, 2 * lx + i - 2, 2 * ly + j - 2);
+                    const float w = b[i] * b[j] * (1.0f / 1024.0f);
+                    o.x += w * c.x; o.y += w * c.y; o.z += w * c.z; o.w += w * c.w;
+                }
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+]==],
+Line = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// Place in the finished frame -> place in the picture that came in. The numbers come from two traced lenses (src/lens_lab).
+__DEVICE__ float3 lens_map(float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float asp = P->aspect, q2 = 1.0f / (asp * asp + 1.0f);
+    float x = (2.0f * u - 1.0f) * asp * P->gfill / P->gbx, y = (2.0f * v - 1.0f) * P->gfill / P->gby;
+    const float a = x * x * q2, b = y * y * q2;
+    x *= 1.0f + 0.35f * P->barX * (0.93f * a + 0.374f * b + 0.26f * a * a + 0.106f * a * b + 0.986f * b * b);
+    y *= 1.0f + 0.35f * P->barY * (0.93f * a + 0.263f * b + 0.247f * a * a + 0.158f * a * b + 0.385f * b * b);
+    return v3(0.5f + 0.5f * (P->gm00 * x + P->gm01 * y) / asp, 0.5f + 0.5f * (P->gm10 * x + P->gm11 * y), 0.0f);
+}
+// A strip of sky or a window from floor to ceiling has no middle: it makes haze, not a line
+__DEVICE__ float tall(float h, __CONSTANTREF__ ZolaqParams *P) { const float most = P->maxLight * (float)P->ls; return 1.0f - ramp(1.2f * most, 1.9f * most, h); }
+// Each lamp becomes a thin line through its middle, however large the lamp is: between the cylinders the light stays
+// focused from top to bottom.
+__KERNEL__ void ZolaqLine(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ low, __TEXTURE2D__ lamps, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        float4 o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (x < P->aw)
+        {
+            const float thick = _fmaxf(P->sThick * (float)P->ls / 1080.0f, 0.75f * (float)P->lh / (float)P->dh);      // working pixels
+            const float full = 0.018f * (float)P->ls;
+            for (int k = 0; k < 2; k++)
+            {
+                const float3 m = lens_map(((float)x + 0.25f + 0.5f * (float)k) / (float)P->aw, ((float)y + 0.5f) / (float)P->dh, P);
+                if (m.x < 0.0f || m.y < 0.0f || m.x > 1.0f || m.y > 1.0f) continue;
+                const float gy = m.y * (float)P->lh - 0.5f;
+                const int qx = icl((int)(m.x * (float)P->lw), 0, P->lw - 1), iy = (int)_floorf(gy), reach = (int)(8.0f * thick) + 1;        // a core with a faint skirt
+                float3 c = v3(0.0f, 0.0f, 0.0f);
+                for (int j = -reach; j <= reach + 1; j++)
+                {
+                    const int row = iy + j;
+                    if (row < 0 || row >= P->lh) continue;
+                    const float4 L = _tex2DVec4(lamps, qx, row);
+                    if (L.w <= 0.0f || _fabs(L.x) >= 1.0f) continue;          // only the two rows around the middle of the lamp speak
+                    const float d = (gy - ((float)row + L.x)) / thick, g = L.w * tall(L.y, P) * (_expf(-d * d) + 0.035f / (1.0f + 0.12f * d * d)) * (1.0f - _fabs(L.x));
+                    if (g > 0.0f)
+                    {
+                        const float4 q = _tex2DVec4(low, qx, row);
+                        const float hot = ramp(0.75f, 1.0f, _fmaxf(q.x, _fmaxf(q.y, q.z))), e = g * L.y / (1.0f + L.y / full) * (0.12f + 0.88f * hot * hot) * (1.0f + 6.0f * P->recover * hot * hot);
+                        c.x += e * q.x; c.y += e * q.y; c.z += e * q.z;
+                    }
+                }
+                o.x += 0.5f * c.x; o.y += 0.5f * c.y; o.z += 0.5f * c.z;
+            }
+            o.x /= full; o.y /= full; o.z /= full;
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+]==],
+LinePyr = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// 1D pyramid: level k of every row lies at x with width w
+typedef struct { int x, w; float fw; } Row;
+__DEVICE__ Row row_level(int aw, int k)
+{
+    Row L;
+    L.x = 0; L.w = aw; L.fw = (float)aw;
+    for (int i = 1; i <= k; i++) { L.x += L.w + 1; L.w = (L.w + 1) / 2; L.fw *= 0.5f; }
+    return L;
+}
+__KERNEL__ void ZolaqLinePyr(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ line, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const Row L = row_level(P->aw, P->lv), M = row_level(P->aw, P->lv - 1);
+        const int lx = x - L.x;
+        float4 o = _tex2DVec4(line, x, y);
+        if (lx >= 0 && lx < L.w)
+        {
+            o = v4(0.0f, 0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < 6; i++)
+            {
+                const int q = 2 * lx + i - 2;
+                if (q < 0 || q >= M.w) continue;                 // nothing shines outside the frame
+                const float4 c = _tex2DVec4(line, M.x + q, y);
+                const float w = (i == 0 || i == 5 ? 1.0f : (i == 1 || i == 4 ? 5.0f : 10.0f)) / 32.0f;
+                o.x += w * c.x; o.y += w * c.y; o.z += w * c.z;
+            }
+        }
+        _tex2DVec4Write(dst, x, y, o);
+    }
+}
+]==],
+Streak = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// 1D pyramid: level k of every row lies at x with width w
+typedef struct { int x, w; float fw; } Row;
+__DEVICE__ Row row_level(int aw, int k)
+{
+    Row L;
+    L.x = 0; L.w = aw; L.fw = (float)aw;
+    for (int i = 1; i <= k; i++) { L.x += L.w + 1; L.w = (L.w + 1) / 2; L.fw *= 0.5f; }
+    return L;
+}
+__DEVICE__ float3 kelvin(float k)
+{
+    const float t = _clampf(k, 1500.0f, 20000.0f) * 0.01f;
+    float r = 1.0f, g, b = 1.0f;
+    if (t <= 66.0f)
+    {
+        g = _clampf(0.3900815788f * _logf(t) - 0.6318414438f, 0.0f, 1.0f);
+        b = t <= 19.0f ? 0.0f : _clampf(0.5432067891f * _logf(t - 10.0f) - 1.1962540891f, 0.0f, 1.0f);
+    }
+    else
+    {
+        r = _clampf(1.2929361861f * _powf(t - 60.0f, -0.1332047592f), 0.0f, 1.0f);
+        g = _clampf(1.1298908609f * _powf(t - 60.0f, -0.0755148492f), 0.0f, 1.0f);
+    }
+    return v3(_powf(r, 2.2f), _powf(g, 2.2f), _powf(b, 2.2f));
+}
+// What the coating of a cylinder throws back
+__DEVICE__ float3 coating(__CONSTANTREF__ ZolaqParams *P)
+{
+    if (P->coat == 1) return v3(1.0f, 0.52f, 0.14f);
+    if (P->coat == 2) return v3(1.0f, 1.0f, 1.0f);
+    if (P->coat == 3) return v3(P->coatTint_r, P->coatTint_g, P->coatTint_b);
+    if (P->coat == 4)
+    {   // one layer of magnesium fluoride on glass of index 1.7, reflected twice
+        const float a = -0.1597f, b = -0.1039f, pi = 3.14159265f;
+        const float cr = 2.0f * a * b * _cosf(pi * P->coatNm / 610.0f), cg = 2.0f * a * b * _cosf(pi * P->coatNm / 546.0f), cb = 2.0f * a * b * _cosf(pi * P->coatNm / 465.0f);
+        const float r = (a * a + b * b + cr) / (1.0f + a * a * b * b + cr), g = (a * a + b * b + cg) / (1.0f + a * a * b * b + cg), c = (a * a + b * b + cb) / (1.0f + a * a * b * b + cb);
+        const float top = _fmaxf(r, _fmaxf(g, c));
+        return v3(r * r / (top * top), g * g / (top * top), c * c / (top * top));
+    }
+    return v3(0.10f, 0.42f, 1.0f);
+}
+// Streak brightness at distance d (1 = streak length) for one colour; with rainbow the colours die at different lengths
+__DEVICE__ float tail(float d, float rain, int ch)
+{
+    const float e = d * (1.0f + rain * (ch == 0 ? 0.9f : (ch == 1 ? 0.2f : -0.45f)));
+    return 1.0f / (1.0f + 6.0f * e + 30.0f * e * e);
+}
+// The six reflections between pairs of cylinders in the traced lens, and the four that come back from the sensor:
+// x = place as a part of the lamp's place, y = half length, z = brightness
+__DEVICE__ float3 piece(int k, int mirrored)
+{
+    if (!mirrored)
+    {
+        if (k == 0) return v3(0.0f, 4.1f, 0.19f);
+        if (k == 1) return v3(-0.98f, 0.40f, 1.42f);
+        if (k == 2) return v3(-0.52f, 2.10f, 0.20f);
+        if (k == 3) return v3(0.185f, 0.58f, 0.25f);
+        if (k == 4) return v3(-0.12f, 0.55f, 0.25f);
+        return v3(-0.70f, 1.46f, 0.043f);
+    }
+    if (k == 0) return v3(-1.25f, 1.45f, 0.55f);
+    if (k == 1) return v3(-0.53f, 1.55f, 0.40f);
+    if (k == 2) return v3(0.60f, 1.30f, 0.375f);
+    if (k == 3) return v3(0.45f, 1.00f, 0.025f);
+    return v3(0.0f, 1.0f, 0.0f);
+}
+__DEVICE__ float piece_shape(float d) { d = _fabs(d); return (1.0f - ramp(0.55f, 1.2f, d)) * (0.8f + 0.4f * d * d); }
+// Ghosts: field scale, radius, strength. 0-3 mirror through the axis, 4-6 bounce between two cylinders and stay on the lamp's row.
+__DEVICE__ float3 ghost(int g)
+{
+    if (g == 0) return v3(-1.35f, 0.050f, 0.10f);
+    if (g == 1) return v3(-2.30f, 0.100f, 0.12f);
+    if (g == 2) return v3(1.90f, 0.070f, 0.06f);
+    if (g == 3) return v3(-0.75f, 0.160f, 0.05f);
+    if (g == 4) return v3(-1.10f, 0.055f, 0.16f);
+    if (g == 5) return v3(-2.00f, 0.085f, 0.12f);
+    return v3(1.60f, 0.070f, 0.10f);
+}
+__DEVICE__ float3 ghost_colour(int g, float3 t)
+{
+    const int c = g < 4 ? g : (g == 4 ? 1 : (g == 5 ? 3 : 2));
+    return v3((0.4f + 0.6f * t.x) * (c == 2 ? 0.5f : 1.0f), (0.4f + 0.6f * t.y) * (c == 1 ? 0.6f : 1.0f), (0.4f + 0.6f * t.z) * (c == 3 ? 0.5f : 1.0f));
+}
+__DEVICE__ float3 along(__TEXTURE2D__ line, int aw, int k, float u, int row)
+{   // cubic B-spline along the row, black outside
+    const Row L = row_level(aw, k);
+    const float x = u * L.fw - 0.5f;
+    const int ix = (int)_floorf(x);
+    const float f = x - (float)ix;
+    float w[4];
+    w[0] = (1.0f - f) * (1.0f - f) * (1.0f - f) / 6.0f; w[1] = (4.0f - 6.0f * f * f + 3.0f * f * f * f) / 6.0f; w[3] = f * f * f / 6.0f; w[2] = 1.0f - w[0] - w[1] - w[3];
+    float3 s = v3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 4; i++)
+    {
+        const int q = ix - 1 + i;
+        if (q < 0 || q >= L.w) continue;
+        const float4 c = _tex2DVec4(line, L.x + q, row);
+        s.x += w[i] * c.x; s.y += w[i] * c.y; s.z += w[i] * c.z;
+    }
+    return s;
+}
+__KERNEL__ void ZolaqStreak(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ line, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float u = ((float)x + 0.5f) / (float)P->dw, len = 0.5f * P->sLen * (float)P->aw;
+        const Row top = row_level(P->aw, P->rows - 1);
+        const float3 t = coating(P);
+        float3 S = v3(0.0f, 0.0f, 0.0f), H = v3(0.0f, 0.0f, 0.0f);
+        // the lamp's own row, the parallel lines above and below it
+        const float gap = P->sGap * _fmaxf(P->sThick, 0.8f) * (float)(P->dh * P->ls) / (1080.0f * (float)P->lh);
+        for (int ln = 0; ln < P->sLines; ln++)
+        {
+            const int side = (ln + 1) / 2, row = y - (int)(ln == 0 ? 0.0f : ((ln & 1) ? 1.0f : -1.15f) * (float)side * gap);
+            if (row < 0 || row >= P->dh) continue;
+            const float4 any = _tex2DVec4(line, top.x, row);
+            if (any.x + any.y + any.z <= 1e-9f) continue;
+            const float amp = ln == 0 ? 1.0f : 0.55f / (float)(side * side + (ln & 1));
+            if (P->traced < 1.0f)
+            {   // every octave of the tail comes from one level of the pyramid
+                float3 s = v3(0.0f, 0.0f, 0.0f), n = v3(0.0f, 0.0f, 0.0f);
+                for (int k = 0; k < P->rows; k++)
+                {
+                    const float width = 1.1f * _exp2f((float)k), d = 0.8f * width / len;
+                    const float3 f = v3(tail(d, P->sRain, 0), tail(d, P->sRain, 1), tail(d, P->sRain, 2));
+                    n.x += f.x; n.y += f.y; n.z += f.z;
+                    if (f.x + f.y + f.z < 1e-3f) continue;
+                    const float3 c = along(line, P->aw, k, u, row);
+                    s.x += f.x * width * c.x; s.y += f.y * width * c.y; s.z += f.z * width * c.z;
+                }
+                const float a = amp * (1.0f - P->traced);
+                S.x += a * s.x / n.x; S.y += a * s.y / n.y; S.z += a * s.z / n.z;
+            }
+            if (P->sCore > 0.0f)
+            {
+                float n = 0.0f;
+                float3 s = v3(0.0f, 0.0f, 0.0f);
+                for (int k = 0; k < P->rows; k++)
+                {
+                    const float width = 1.1f * _exp2f((float)k), f = _expf(-9.0f * width / len);
+                    n += f;
+                    if (f < 1e-3f) continue;
+                    const float3 c = along(line, P->aw, k, u, row);
+                    s.x += f * width * c.x; s.y += f * width * c.y; s.z += f * width * c.z;
+                }
+                n = amp * 0.6f * P->sCore / _fmaxf(n, 1e-4f);
+                H.x += n * s.x; H.y += n * s.y; H.z += n * s.z;
+            }
+        }
+        // the traced lens: pieces with a place and a length of their own; the second set returns from the sensor, upside down
+        for (int mir = 0; mir < 2; mir++)
+        {
+            const float amount = mir ? P->sens : P->traced;
+            const int row = mir ? P->dh - 1 - y : y;
+            if (amount <= 0.0f) continue;
+            const float4 any = _tex2DVec4(line, top.x, row);
+            if (any.x + any.y + any.z <= 1e-9f) continue;
+            const float X = 2.0f * u - 1.0f, unit = 0.885f * P->sLen;           // half frame widths
+            for (int k = 0; k < 6; k++)
+            {
+                const float3 q = piece(k, mir);
+                if (q.z <= 0.0f) break;
+                const float b = q.y * unit;
+                if (_fabs(q.x) < 0.02f || b / _fabs(q.x) > 6.0f)
+                {
+                    const float g = 0.28f * amount * q.z * piece_shape(X / b) * top.fw * _exp2f((float)(P->rows - 1));
+                    S.x += g * any.x; S.y += g * any.y; S.z += g * any.z;
+                    continue;
+                }
+                const int n = 11;
+                const float dt = 2.4f / (float)n, step = b * dt / _fabs(q.x) * 0.5f * (float)P->aw;      // distance of the samples in cells
+                const int lev = icl((int)(_log2f(_fmaxf(step, 1.0f)) + 0.5f), 0, P->rows - 1);
+                float3 s = v3(0.0f, 0.0f, 0.0f);
+                for (int i = 0; i < n; i++)
+                {
+                    const float d = -1.2f + dt * ((float)i + 0.5f), at = 0.5f + 0.5f * (X - b * d) / q.x;
+                    if (at < -0.3f || at > 1.3f) continue;
+                    const float3 c = along(line, P->aw, lev, at, row);
+                    const float w = piece_shape(d);
+                    s.x += w * c.x; s.y += w * c.y; s.z += w * c.z;
+                }
+                const float g = 0.28f * amount * q.z * step;
+                S.x += g * s.x; S.y += g * s.y; S.z += g * s.z;
+            }
+        }
+        // the coating replaces most of the lamp's own colour
+        const float pk = _fmaxf(S.x, _fmaxf(S.y, S.z)), own = P->coat == 2 ? 1.0f : P->ownColour, k = 0.9f * P->streak;
+        _tex2DVec4Write(dst, x, y, v4(k * (t.x * (pk + (S.x - pk) * own) + H.x), k * (t.y * (pk + (S.y - pk) * own) + H.y), k * (t.z * (pk + (S.z - pk) * own) + H.z), 1.0f));
+    }
+}
+]==],
+Flare = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// cubic B-spline: the smoothest way to enlarge a small map, no blocks and no stars
+__DEVICE__ float4 cub(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float f = x - (float)ix, g = y - (float)iy;
+    float wx[4], wy[4];
+    wx[0] = (1.0f - f) * (1.0f - f) * (1.0f - f) / 6.0f; wx[1] = (4.0f - 6.0f * f * f + 3.0f * f * f * f) / 6.0f;
+    wx[3] = f * f * f / 6.0f; wx[2] = 1.0f - wx[0] - wx[1] - wx[3];
+    wy[0] = (1.0f - g) * (1.0f - g) * (1.0f - g) / 6.0f; wy[1] = (4.0f - 6.0f * g * g + 3.0f * g * g * g) / 6.0f;
+    wy[3] = g * g * g / 6.0f; wy[2] = 1.0f - wy[0] - wy[1] - wy[3];
+    float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++)
+        {
+            const float4 c = tex(t, ox, oy, w, h, ix - 1 + i, iy - 1 + j);
+            const float k = wx[i] * wy[j];
+            s.x += k * c.x; s.y += k * c.y; s.z += k * c.z; s.w += k * c.w;
+        }
+    return s;
+}
+// Level k of a map lies at (ax, ay) with size (w, h); its exact width is aw / 2^k, also when that is not whole.
+typedef struct { int x, y, w, h; float fw, fh; } Lev;
+__DEVICE__ Lev level(int aw, int ah, int k)
+{
+    Lev L;
+    L.x = 0; L.y = 0; L.w = aw; L.h = ah; L.fw = (float)aw; L.fh = (float)ah;
+    int y = 0;
+    for (int i = 1; i <= k; i++)
+    {
+        if (i > 1) y += L.h + 1;
+        L.w = (L.w + 1) / 2; L.h = (L.h + 1) / 2;
+        L.fw *= 0.5f; L.fh *= 0.5f;
+        L.x = aw + 1; L.y = y;
+    }
+    return L;
+}
+// distance in pixels between the two maps in the atlas
+__DEVICE__ int half_x(int aw) { return aw + (aw + 1) / 2 + 2; }
+__DEVICE__ float3 kelvin(float k)
+{
+    const float t = _clampf(k, 1500.0f, 20000.0f) * 0.01f;
+    float r = 1.0f, g, b = 1.0f;
+    if (t <= 66.0f)
+    {
+        g = _clampf(0.3900815788f * _logf(t) - 0.6318414438f, 0.0f, 1.0f);
+        b = t <= 19.0f ? 0.0f : _clampf(0.5432067891f * _logf(t - 10.0f) - 1.1962540891f, 0.0f, 1.0f);
+    }
+    else
+    {
+        r = _clampf(1.2929361861f * _powf(t - 60.0f, -0.1332047592f), 0.0f, 1.0f);
+        g = _clampf(1.1298908609f * _powf(t - 60.0f, -0.0755148492f), 0.0f, 1.0f);
+    }
+    return v3(_powf(r, 2.2f), _powf(g, 2.2f), _powf(b, 2.2f));
+}
+// What the coating of a cylinder throws back
+__DEVICE__ float3 coating(__CONSTANTREF__ ZolaqParams *P)
+{
+    if (P->coat == 1) return v3(1.0f, 0.52f, 0.14f);
+    if (P->coat == 2) return v3(1.0f, 1.0f, 1.0f);
+    if (P->coat == 3) return v3(P->coatTint_r, P->coatTint_g, P->coatTint_b);
+    if (P->coat == 4)
+    {   // one layer of magnesium fluoride on glass of index 1.7, reflected twice
+        const float a = -0.1597f, b = -0.1039f, pi = 3.14159265f;
+        const float cr = 2.0f * a * b * _cosf(pi * P->coatNm / 610.0f), cg = 2.0f * a * b * _cosf(pi * P->coatNm / 546.0f), cb = 2.0f * a * b * _cosf(pi * P->coatNm / 465.0f);
+        const float r = (a * a + b * b + cr) / (1.0f + a * a * b * b + cr), g = (a * a + b * b + cg) / (1.0f + a * a * b * b + cg), c = (a * a + b * b + cb) / (1.0f + a * a * b * b + cb);
+        const float top = _fmaxf(r, _fmaxf(g, c));
+        return v3(r * r / (top * top), g * g / (top * top), c * c / (top * top));
+    }
+    return v3(0.10f, 0.42f, 1.0f);
+}
+// Streak brightness at distance d (1 = streak length) for one colour; with rainbow the colours die at different lengths
+__DEVICE__ float tail(float d, float rain, int ch)
+{
+    const float e = d * (1.0f + rain * (ch == 0 ? 0.9f : (ch == 1 ? 0.2f : -0.45f)));
+    return 1.0f / (1.0f + 6.0f * e + 30.0f * e * e);
+}
+// The six reflections between pairs of cylinders in the traced lens, and the four that come back from the sensor:
+// x = place as a part of the lamp's place, y = half length, z = brightness
+__DEVICE__ float3 piece(int k, int mirrored)
+{
+    if (!mirrored)
+    {
+        if (k == 0) return v3(0.0f, 4.1f, 0.19f);
+        if (k == 1) return v3(-0.98f, 0.40f, 1.42f);
+        if (k == 2) return v3(-0.52f, 2.10f, 0.20f);
+        if (k == 3) return v3(0.185f, 0.58f, 0.25f);
+        if (k == 4) return v3(-0.12f, 0.55f, 0.25f);
+        return v3(-0.70f, 1.46f, 0.043f);
+    }
+    if (k == 0) return v3(-1.25f, 1.45f, 0.55f);
+    if (k == 1) return v3(-0.53f, 1.55f, 0.40f);
+    if (k == 2) return v3(0.60f, 1.30f, 0.375f);
+    if (k == 3) return v3(0.45f, 1.00f, 0.025f);
+    return v3(0.0f, 1.0f, 0.0f);
+}
+__DEVICE__ float piece_shape(float d) { d = _fabs(d); return (1.0f - ramp(0.55f, 1.2f, d)) * (0.8f + 0.4f * d * d); }
+// Ghosts: field scale, radius, strength. 0-3 mirror through the axis, 4-6 bounce between two cylinders and stay on the lamp's row.
+__DEVICE__ float3 ghost(int g)
+{
+    if (g == 0) return v3(-1.35f, 0.050f, 0.10f);
+    if (g == 1) return v3(-2.30f, 0.100f, 0.12f);
+    if (g == 2) return v3(1.90f, 0.070f, 0.06f);
+    if (g == 3) return v3(-0.75f, 0.160f, 0.05f);
+    if (g == 4) return v3(-1.10f, 0.055f, 0.16f);
+    if (g == 5) return v3(-2.00f, 0.085f, 0.12f);
+    return v3(1.60f, 0.070f, 0.10f);
+}
+__DEVICE__ float3 ghost_colour(int g, float3 t)
+{
+    const int c = g < 4 ? g : (g == 4 ? 1 : (g == 5 ? 3 : 2));
+    return v3((0.4f + 0.6f * t.x) * (c == 2 ? 0.5f : 1.0f), (0.4f + 0.6f * t.y) * (c == 1 ? 0.6f : 1.0f), (0.4f + 0.6f * t.z) * (c == 3 ? 0.5f : 1.0f));
+}
+__KERNEL__ void ZolaqFlare(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ atlas, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float u = ((float)x + 0.5f) / (float)P->dw, v = ((float)y + 0.5f) / (float)P->dh, asp = P->aspect, S = P->squeeze;
+        const float X = (2.0f * u - 1.0f) * asp, Y = 2.0f * v - 1.0f;
+        const int hx = half_x(P->aw);
+        const float3 t = coating(P);
+        float3 F = v3(0.0f, 0.0f, 0.0f);
+        const int N = P->quality == 0 ? 24 : (P->quality == 1 ? 44 : 90);
+        for (int g = 0; g < 7; g++)
+        {
+            const float amount = g < 4 ? P->ghosts : P->cylGhosts;
+            if (amount <= 0.0f) continue;
+            // round on the sensor, so wide after the desqueeze; between two cylinders narrow
+            const float3 G = ghost(g);
+            const float kx = G.x, ky = g < 4 ? G.x : 1.0f, rx = G.y * (g < 4 ? 0.9f * S : 0.45f / S), ry = G.y;
+            const float gap = _sqrtf(3.14159265f * rx * ry / (float)N) * 0.5f * (float)P->ah;
+            const int lev = icl((int)(_log2f(_fmaxf(gap, 1.0f)) + 0.5f), 0, P->levels - 1);
+            const Lev L = level(P->aw, P->ah, lev);
+            float3 s = v3(0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < N; i++)
+            {
+                const float r = _sqrtf(((float)i + 0.5f) / (float)N), a = 2.39996323f * (float)i;
+                const float qu = 0.5f + 0.5f * (kx * X + r * _cosf(a) * rx) / asp, qv = 0.5f + 0.5f * (ky * Y + r * _sinf(a) * ry);
+                if (qu < 0.0f || qv < 0.0f || qu > 1.0f || qv > 1.0f) continue;
+                const float4 c = bil(atlas, hx + L.x, L.y, L.w, L.h, qu * L.fw, qv * L.fh);
+                const float w = (0.55f + 0.9f * r * r * r * r) * _fmaxf(c.w, 0.0f) / _fmaxf(_fmaxf(c.x, _fmaxf(c.y, c.z)), 1e-6f);
+                s.x += w * c.x; s.y += w * c.y; s.z += w * c.z;
+            }
+            const float3 col = ghost_colour(g, t);
+            const float pk = _fmaxf(s.x, _fmaxf(s.y, s.z)) / (float)N, k = 5.0f * G.z * amount / ((float)N * (1.0f + 5.0f * pk));
+            F.x += k * col.x * s.x; F.y += k * col.y * s.y; F.z += k * col.z * s.z;
+        }
+        if (P->glow > 0.0f)
+        {   // wider than tall, for the same reason as the ghosts
+            const float finer = _log2f((float)(P->aw > P->ah ? P->aw : P->ah) / 480.0f);      // the same size in the frame at every quality
+            const float wide = P->group == 0 ? 0.6f * (S - 1.0f) + 0.2f : 0.2f;
+            for (int k = 1; k < P->levels - 1; k++)
+            {
+                const Lev L = level(P->aw, P->ah, k);
+                const float w = P->glow * 0.30f * _exp2f(-(0.9f - 0.75f * P->glowSize) * ((float)k - finer));
+                for (int i = -1; i <= 1; i++)
+                {
+                    const float4 c = cub(atlas, hx + L.x, L.y, L.w, L.h, u * L.fw + 1.6f * wide * (float)i, v * L.fh);
+                    const float q = w * (i == 0 ? 0.4f : 0.3f);
+                    F.x += q * c.x; F.y += q * c.y; F.z += q * c.z;
+                }
+            }
+        }
+        if (P->veil > 0.0f)
+        {
+            const Lev L = level(P->aw, P->ah, icl(P->levels - 3, 0, 11));
+            const float4 c = cub(atlas, L.x, L.y, L.w, L.h, u * L.fw, v * L.fh);
+            const float k = 0.22f * P->veil;
+            F.x += k * c.x * (0.65f + 0.35f * t.x); F.y += k * c.y * (0.65f + 0.35f * t.y); F.z += k * c.z * (0.65f + 0.35f * t.z);
+        }
+        _tex2DVec4Write(dst, x, y, v4(F.x, F.y, F.z, 1.0f));
+    }
+}
+]==],
+Final = [==[
+__DEVICE__ float3 v3(float a, float b, float c) { float3 r; r.x = a; r.y = b; r.z = c; return r; }
+__DEVICE__ float4 v4(float a, float b, float c, float d) { float4 r; r.x = a; r.y = b; r.z = c; r.w = d; return r; }
+__DEVICE__ float lum3(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+__DEVICE__ int icl(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
+__DEVICE__ float sat1(float x) { return _clampf(x, 0.0f, 1.0f); }
+__DEVICE__ float ramp(float a, float b, float x)
+{
+    const float t = sat1((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+// texel (x, y) of the region (ox, oy, w, h), clamped inside the region
+__DEVICE__ float4 tex(__TEXTURE2D__ t, int ox, int oy, int w, int h, int x, int y)
+{
+    return _tex2DVec4(t, ox + icl(x, 0, w - 1), oy + icl(y, 0, h - 1));
+}
+// bilinear; (x, y) in pixels, pixel centres at .5
+__DEVICE__ float4 bil(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float fx = x - (float)ix, fy = y - (float)iy;
+    const float4 a = tex(t, ox, oy, w, h, ix, iy), b = tex(t, ox, oy, w, h, ix + 1, iy);
+    const float4 c = tex(t, ox, oy, w, h, ix, iy + 1), d = tex(t, ox, oy, w, h, ix + 1, iy + 1);
+    const float wa = (1.0f - fx) * (1.0f - fy), wb = fx * (1.0f - fy), wc = (1.0f - fx) * fy, wd = fx * fy;
+    return v4(wa * a.x + wb * b.x + wc * c.x + wd * d.x, wa * a.y + wb * b.y + wc * c.y + wd * d.y,
+              wa * a.z + wb * b.z + wc * c.z + wd * d.z, wa * a.w + wb * b.w + wc * c.w + wd * d.w);
+}
+// cubic B-spline: the smoothest way to enlarge a small map, no blocks and no stars
+__DEVICE__ float4 cub(__TEXTURE2D__ t, int ox, int oy, int w, int h, float x, float y)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x), iy = (int)_floorf(y);
+    const float f = x - (float)ix, g = y - (float)iy;
+    float wx[4], wy[4];
+    wx[0] = (1.0f - f) * (1.0f - f) * (1.0f - f) / 6.0f; wx[1] = (4.0f - 6.0f * f * f + 3.0f * f * f * f) / 6.0f;
+    wx[3] = f * f * f / 6.0f; wx[2] = 1.0f - wx[0] - wx[1] - wx[3];
+    wy[0] = (1.0f - g) * (1.0f - g) * (1.0f - g) / 6.0f; wy[1] = (4.0f - 6.0f * g * g + 3.0f * g * g * g) / 6.0f;
+    wy[3] = g * g * g / 6.0f; wy[2] = 1.0f - wy[0] - wy[1] - wy[3];
+    float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++)
+        {
+            const float4 c = tex(t, ox, oy, w, h, ix - 1 + i, iy - 1 + j);
+            const float k = wx[i] * wy[j];
+            s.x += k * c.x; s.y += k * c.y; s.z += k * c.z; s.w += k * c.w;
+        }
+    return s;
+}
+__DEVICE__ float to_lin(float v, int s)
+{
+    if (s == 0) return v;
+    if (s == 1) return _copysignf(_powf(_fabs(v), 2.4f), v);
+    if (s == 2) return v <= 0.04045f ? v / 12.92f : _powf((v + 0.055f) / 1.055f, 2.4f);
+    if (s == 3) return v <= 0.02740668f ? v / 10.44426855f : _exp2f(v / 0.07329248f - 7.0f) - 0.0075f;
+    if (s == 4) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : _exp2f(v * 17.52f - 9.72f);
+    if (s == 5) return v > 0.149658f ? (_exp10f((v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+    if (s == 6) return v < 0.0f ? v * 0.1135972086f - 0.0180569961f : (_exp2f(14.0f * (v - 0.0928641251f) / 0.9071358749f + 6.0f) - 64.0f) / 2231.826309f;
+    if (s == 7) return v >= 0.1673609920f ? _exp10f((v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f : (v * 1023.0f - 95.0f) * 0.01125f / 76.2102946929f;
+    if (s == 8) return v < 0.181f ? (v - 0.125f) / 5.6f : _exp10f((v - 0.598206f) / 0.241514f) - 0.00873f;
+    return (v < 0.0f ? v / 15.1927f : (_exp10f(v / 0.224282f) - 1.0f) / 155.975327f) - 0.01f;
+}
+__DEVICE__ float from_lin(float x, int s)
+{
+    if (s == 0) return x;
+    if (s == 1) return _copysignf(_powf(_fabs(x), 1.0f / 2.4f), x);
+    if (s == 2) return x <= 0.0031308f ? x * 12.92f : 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+    if (s == 3) return x <= 0.00262409f ? x * 10.44426855f : (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+    if (s == 4) return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+    if (s == 5) return x > 0.010591f ? 0.247190f * _log10f(5.555556f * x + 0.052272f) + 0.385537f : 5.367655f * x + 0.092809f;
+    if (s == 6) return x < -0.0180569961f ? (x + 0.0180569961f) / 0.1135972086f : (_log2f(2231.826309f * x + 64.0f) - 6.0f) / 14.0f * 0.9071358749f + 0.0928641251f;
+    if (s == 7) return x >= 0.01125f ? (420.0f + _log10f((x + 0.01f) / 0.19f) * 261.5f) / 1023.0f : (x * 76.2102946929f / 0.01125f + 95.0f) / 1023.0f;
+    if (s == 8) return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * _log10f(x + 0.00873f) + 0.598206f;
+    return x + 0.01f < 0.0f ? (x + 0.01f) * 15.1927f : 0.224282f * _log10f((x + 0.01f) * 155.975327f + 1.0f);
+}
+__DEVICE__ float3 lin3(float4 c, int s) { return v3(to_lin(c.x, s), to_lin(c.y, s), to_lin(c.z, s)); }
+// Place in the finished frame -> place in the picture that came in. The numbers come from two traced lenses (src/lens_lab).
+__DEVICE__ float3 lens_map(float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float asp = P->aspect, q2 = 1.0f / (asp * asp + 1.0f);
+    float x = (2.0f * u - 1.0f) * asp * P->gfill / P->gbx, y = (2.0f * v - 1.0f) * P->gfill / P->gby;
+    const float a = x * x * q2, b = y * y * q2;
+    x *= 1.0f + 0.35f * P->barX * (0.93f * a + 0.374f * b + 0.26f * a * a + 0.106f * a * b + 0.986f * b * b);
+    y *= 1.0f + 0.35f * P->barY * (0.93f * a + 0.263f * b + 0.247f * a * a + 0.158f * a * b + 0.385f * b * b);
+    return v3(0.5f + 0.5f * (P->gm00 * x + P->gm01 * y) / asp, 0.5f + 0.5f * (P->gm10 * x + P->gm11 * y), 0.0f);
+}
+// Blur radii in working pixels for a point with thin-lens blur D (+ behind the focus, - in front of it).
+// Focus errors are S times taller than wide; the lens's own errors arise behind the cylinders and are S times wider.
+typedef struct { float x, y; } Rad;
+__DEVICE__ Rad radii(float D, float u, float v, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float fx = 2.0f * u - 1.0f, fy = 2.0f * v - 1.0f, hh = 0.5f * (float)P->lh, S = P->group == 0 ? P->squeeze : 1.0f;
+    const float E = (D < 0.0f ? -1.0f : 1.0f) * 0.009f * P->edge * (0.45f * fx * fx + 0.55f * fy * fy) * (1.0f + fx * fx * fy * fy);
+    const float C = 0.022f * P->curv * (0.6f * fx * fx + 0.4f * fy * fy);
+    Rad r;
+    r.y = D + hh * (0.4f * E + C);
+    r.x = D / S + hh * S * (E + 1.2f * C);
+    return r;
+}
+// Light that passes the pupil at p (1 = rim), for a lamp at field position (u, v). side: +1 behind the focus, -1 in front.
+__DEVICE__ float3 pupil(float px, float py, float u, float v, float side, float soft, __CONSTANTREF__ ZolaqParams *P)
+{
+    const float r2 = px * px + py * py, r = _sqrtf(r2);
+    float q = r;
+    if (P->blades >= 3 && r > 1e-4f)
+    {
+        const float seg = 6.2831853f / (float)P->blades;
+        float t = _atan2f(py, px) / seg; t -= _floorf(t);
+        q = r * _cosf(t * seg - 0.5f * seg) / _cosf(0.5f * seg);
+    }
+    float w = 1.0f - ramp(1.0f - soft, 1.0f + soft, q);
+    if (P->cat > 0.0f && w > 0.0f)
+    {   // the pupil is cut from two sides, by the front and by the rear glass
+        const float cx = 0.55f * P->cat * (2.0f * u - 1.0f), cy = 0.75f * P->cat * (2.0f * v - 1.0f);
+        const float a = _sqrtf((px + cx) * (px + cx) + (py + cy) * (py + cy)), b = _sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+        w *= (1.0f - ramp(1.0f - soft, 1.0f + soft, a)) * (1.0f - ramp(1.0f - soft, 1.0f + soft, b));
+    }
+    const float rim = side * (2.0f * _fminf(r2, 1.0f) * _fminf(r2, 1.0f) - 0.667f);
+    w *= _fmaxf(0.05f, 1.0f + P->ring * rim);
+    if (P->onion > 0.0f) w *= 1.0f + 0.6f * P->onion * _cosf(34.0f * r);
+    const float f = P->fringe * rim;
+    return v3(w * _fmaxf(1.0f - 0.5f * f, 0.0f), w * _fmaxf(1.0f + 0.7f * f, 0.0f), w * _fmaxf(1.0f - 0.35f * f, 0.0f));
+}
+__DEVICE__ float3 kelvin(float k)
+{
+    const float t = _clampf(k, 1500.0f, 20000.0f) * 0.01f;
+    float r = 1.0f, g, b = 1.0f;
+    if (t <= 66.0f)
+    {
+        g = _clampf(0.3900815788f * _logf(t) - 0.6318414438f, 0.0f, 1.0f);
+        b = t <= 19.0f ? 0.0f : _clampf(0.5432067891f * _logf(t - 10.0f) - 1.1962540891f, 0.0f, 1.0f);
+    }
+    else
+    {
+        r = _clampf(1.2929361861f * _powf(t - 60.0f, -0.1332047592f), 0.0f, 1.0f);
+        g = _clampf(1.1298908609f * _powf(t - 60.0f, -0.0755148492f), 0.0f, 1.0f);
+    }
+    return v3(_powf(r, 2.2f), _powf(g, 2.2f), _powf(b, 2.2f));
+}
+// What the coating of a cylinder throws back
+__DEVICE__ float3 coating(__CONSTANTREF__ ZolaqParams *P)
+{
+    if (P->coat == 1) return v3(1.0f, 0.52f, 0.14f);
+    if (P->coat == 2) return v3(1.0f, 1.0f, 1.0f);
+    if (P->coat == 3) return v3(P->coatTint_r, P->coatTint_g, P->coatTint_b);
+    if (P->coat == 4)
+    {   // one layer of magnesium fluoride on glass of index 1.7, reflected twice
+        const float a = -0.1597f, b = -0.1039f, pi = 3.14159265f;
+        const float cr = 2.0f * a * b * _cosf(pi * P->coatNm / 610.0f), cg = 2.0f * a * b * _cosf(pi * P->coatNm / 546.0f), cb = 2.0f * a * b * _cosf(pi * P->coatNm / 465.0f);
+        const float r = (a * a + b * b + cr) / (1.0f + a * a * b * b + cr), g = (a * a + b * b + cg) / (1.0f + a * a * b * b + cg), c = (a * a + b * b + cb) / (1.0f + a * a * b * b + cb);
+        const float top = _fmaxf(r, _fmaxf(g, c));
+        return v3(r * r / (top * top), g * g / (top * top), c * c / (top * top));
+    }
+    return v3(0.10f, 0.42f, 1.0f);
+}
+// Streak brightness at distance d (1 = streak length) for one colour; with rainbow the colours die at different lengths
+__DEVICE__ float tail(float d, float rain, int ch)
+{
+    const float e = d * (1.0f + rain * (ch == 0 ? 0.9f : (ch == 1 ? 0.2f : -0.45f)));
+    return 1.0f / (1.0f + 6.0f * e + 30.0f * e * e);
+}
+// The six reflections between pairs of cylinders in the traced lens, and the four that come back from the sensor:
+// x = place as a part of the lamp's place, y = half length, z = brightness
+__DEVICE__ float3 piece(int k, int mirrored)
+{
+    if (!mirrored)
+    {
+        if (k == 0) return v3(0.0f, 4.1f, 0.19f);
+        if (k == 1) return v3(-0.98f, 0.40f, 1.42f);
+        if (k == 2) return v3(-0.52f, 2.10f, 0.20f);
+        if (k == 3) return v3(0.185f, 0.58f, 0.25f);
+        if (k == 4) return v3(-0.12f, 0.55f, 0.25f);
+        return v3(-0.70f, 1.46f, 0.043f);
+    }
+    if (k == 0) return v3(-1.25f, 1.45f, 0.55f);
+    if (k == 1) return v3(-0.53f, 1.55f, 0.40f);
+    if (k == 2) return v3(0.60f, 1.30f, 0.375f);
+    if (k == 3) return v3(0.45f, 1.00f, 0.025f);
+    return v3(0.0f, 1.0f, 0.0f);
+}
+__DEVICE__ float piece_shape(float d) { d = _fabs(d); return (1.0f - ramp(0.55f, 1.2f, d)) * (0.8f + 0.4f * d * d); }
+// Ghosts: field scale, radius, strength. 0-3 mirror through the axis, 4-6 bounce between two cylinders and stay on the lamp's row.
+__DEVICE__ float3 ghost(int g)
+{
+    if (g == 0) return v3(-1.35f, 0.050f, 0.10f);
+    if (g == 1) return v3(-2.30f, 0.100f, 0.12f);
+    if (g == 2) return v3(1.90f, 0.070f, 0.06f);
+    if (g == 3) return v3(-0.75f, 0.160f, 0.05f);
+    if (g == 4) return v3(-1.10f, 0.055f, 0.16f);
+    if (g == 5) return v3(-2.00f, 0.085f, 0.12f);
+    return v3(1.60f, 0.070f, 0.10f);
+}
+__DEVICE__ float3 ghost_colour(int g, float3 t)
+{
+    const int c = g < 4 ? g : (g == 4 ? 1 : (g == 5 ? 3 : 2));
+    return v3((0.4f + 0.6f * t.x) * (c == 2 ? 0.5f : 1.0f), (0.4f + 0.6f * t.y) * (c == 1 ? 0.6f : 1.0f), (0.4f + 0.6f * t.z) * (c == 3 ? 0.5f : 1.0f));
+}
+__DEVICE__ float cr(float x)                                       // Catmull-Rom
+{
+    x = _fabs(x);
+    if (x < 1.0f) return (1.5f * x - 2.5f) * x * x + 1.0f;
+    if (x < 2.0f) return ((-0.5f * x + 2.5f) * x - 4.0f) * x + 2.0f;
+    return 0.0f;
+}
+__DEVICE__ int sane(float3 c) { return c.x > -1e6f && c.x < 1e6f && c.y > -1e6f && c.y < 1e6f && c.z > -1e6f && c.z < 1e6f; }
+__DEVICE__ float4 sharp(__TEXTURE2D__ src, float x, float y, __CONSTANTREF__ ZolaqParams *P)
+{
+    x -= 0.5f; y -= 0.5f;
+    const int ix = (int)_floorf(x + 1e-4f), iy = (int)_floorf(y + 1e-4f);
+    const float ax = x - (float)ix, ay = y - (float)iy;
+    if (_fabs(ax) < 2e-4f && _fabs(ay) < 2e-4f) return tex(src, 0, 0, P->sw, P->sh, ix, iy);
+    float4 s = v4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (int j = -1; j <= 2; j++)
+        for (int i = -1; i <= 2; i++)
+        {
+            const float w = cr(ax - (float)i) * cr(ay - (float)j);
+            const float4 c = tex(src, 0, 0, P->sw, P->sh, ix + i, iy + j);
+            s.x += w * c.x; s.y += w * c.y; s.z += w * c.z; s.w += w * c.w;
+        }
+    return s;
+}
+__KERNEL__ void ZolaqFinal(__CONSTANTREF__ ZolaqParams *P, __TEXTURE2D__ src, __TEXTURE2D__ low, __TEXTURE2D__ bgd, __TEXTURE2D__ fgd,
+    __TEXTURE2D__ ovals, __TEXTURE2D__ streak, __TEXTURE2D__ flare, __TEXTURE2D_WRITE__ dst)
+{
+    DEFINE_KERNEL_ITERATORS_XY(x, y)
+    if (x < P->dw && y < P->dh)
+    {
+        const float4 o = _tex2DVec4(src, x, y);
+        const float u = ((float)x + 0.5f) / (float)P->dw, v = ((float)y + 0.5f) / (float)P->dh, W = (float)P->sw, H = (float)P->sh;
+        const float asp = P->aspect, fx = 2.0f * u - 1.0f, fy = 2.0f * v - 1.0f;
+        float3 m = lens_map(u, v, P);
+        const int inside = m.x >= 0.0f && m.y >= 0.0f && m.x <= 1.0f && m.y <= 1.0f;
+        float4 e = sharp(src, m.x * W, m.y * H, P);
+        if (P->caL > 0.0f)
+        {   // colours have slightly different sizes, more so along the squeeze
+            const float kx = 0.0035f * P->caL * P->squeeze, ky = 0.0035f * P->caL;
+            e.x = sharp(src, (m.x - kx * (m.x - 0.5f)) * W, (m.y - ky * (m.y - 0.5f)) * H, P).x;
+            e.z = sharp(src, (m.x + kx * (m.x - 0.5f)) * W, (m.y + ky * (m.y - 0.5f)) * H, P).z;
+        }
+        float3 C = lin3(e, P->space);
+        if (!sane(C) || !sane(v3(e.x, e.y, e.z)))
+        {   // a broken pixel of the camera: the working picture knows its neighbours
+            const float4 l = bil(low, 0, 0, P->lw, P->lh, m.x * (float)P->lw, m.y * (float)P->lh);
+            C = v3(l.x, l.y, l.z); e.w = 1.0f;
+        }
+        const float3 clean = C;
+
+        // --- the blurred background, brought to full size along the edges of the picture
+        const float gx = m.x * (float)P->lw - 0.5f, gy = m.y * (float)P->lh - 0.5f, scale = W / (float)P->lw;
+        const int ix = (int)_floorf(gx), iy = (int)_floorf(gy);
+        const float sr = _sqrtf(_fmaxf(C.x, 0.0f)), sg = _sqrtf(_fmaxf(C.y, 0.0f)), sb = _sqrtf(_fmaxf(C.z, 0.0f));
+        float3 B = v3(0.0f, 0.0f, 0.0f);
+        float D = 0.0f, z = 0.0f, w = 0.0f;
+        for (int j = -1; j <= 2; j++)
+            for (int i = -1; i <= 2; i++)
+            {
+                const float4 l = tex(low, 0, 0, P->lw, P->lh, ix + i, iy + j), f = tex(bgd, 0, 0, P->lw, P->lh, ix + i, iy + j);
+                const float dx = (float)(ix + i) - gx, dy = (float)(iy + j) - gy, dr = _sqrtf(l.x) - sr, dg = _sqrtf(l.y) - sg, db = _sqrtf(l.z) - sb;
+                const float k = _expf(-1.0f * (dx * dx + dy * dy) - 60.0f * _fminf(dr * dr + dg * dg + db * db, 0.10f));
+                B.x += k * f.x; B.y += k * f.y; B.z += k * f.z; D += k * f.w; z += k * l.w; w += k;
+            }
+        w = 1.0f / w;
+        B.x *= w; B.y *= w; B.z *= w; D *= w; z *= w;
+        const Rad r = radii(D, m.x, m.y, P);
+        const float big = _fmaxf(_fabs(r.x), _fabs(r.y));
+        float soft = 0.0f;
+        if (big * scale > 0.35f)
+        {
+            if (big < 2.6f)
+            {   // small blurs are made at full size, or they would be softer than the lens
+                const float ax = _fmaxf(_fabs(r.x) * scale, 0.35f), ay = _fmaxf(_fabs(r.y) * scale, 0.35f);
+                const int N = P->quality == 0 ? 10 : (P->quality == 1 ? 18 : 40);
+                float3 s = C;
+                float n = 1.0f;
+                for (int i = 0; i < N; i++)
+                {
+                    const float q = _sqrtf(((float)i + 0.6f) / (float)N), t = 2.39996323f * (float)i + 0.7f;
+                    const float3 c = lin3(bil(src, 0, 0, P->sw, P->sh, m.x * W + q * _cosf(t) * ax, m.y * H + q * _sinf(t) * ay), P->space);
+                    if (!sane(c)) continue;
+                    s.x += c.x; s.y += c.y; s.z += c.z; n += 1.0f;
+                }
+                C = v3(s.x / n, s.y / n, s.z / n);
+            }
+        }
+        if (P->ovals > 0.0f)
+        {
+            const float4 g = bil(ovals, 0, 0, P->lw, P->lh, gx + 0.5f, gy + 0.5f);
+            C.x += (g.x - C.x) * g.w; C.y += (g.y - C.y) * g.w; C.z += (g.z - C.z) * g.w; soft = g.w;
+        }
+        if (P->blurOn && big * scale > 0.35f)
+        {
+            const float k = ramp(1.1f, 2.6f, big);
+            C.x += (B.x - C.x) * k; C.y += (B.y - C.y) * k; C.z += (B.z - C.z) * k;
+            soft = _fmaxf(soft, ramp(0.35f, 2.0f, big * scale));
+        }
+        const float4 n = bil(fgd, 0, 0, P->lw, P->lh, gx + 0.5f, gy + 0.5f);
+        if (P->blurOn && n.w > 0.0f)
+        {
+            const float a = n.w;
+            C.x += (n.x - C.x) * a; C.y += (n.y - C.y) * a; C.z += (n.z - C.z) * a;
+            soft = _fmaxf(soft, a);
+        }
+        if (!inside) C = v3(0.0f, 0.0f, 0.0f);
+
+        // --- light that wandered through the glass
+        const float3 tint = coating(P);
+        float3 S = v3(0.0f, 0.0f, 0.0f);
+        if (P->streak > 0.0f)
+        {
+            const float4 c = cub(streak, 0, 0, P->aw, P->ch, u * (float)P->aw, v * (float)P->ch);
+            S = v3(c.x, c.y, c.z);
+        }
+        {
+            const float4 c = cub(flare, 0, 0, P->aw, P->ah, u * (float)P->aw, v * (float)P->ah);
+            S.x += c.x; S.y += c.y; S.z += c.z;
+        }
+        if (P->lamp > 0.0f)
+        {   // a lamp put there by hand, also outside the frame: everything about it has a closed form
+            const float3 lc = kelvin(P->lampTemp);
+            const float own = P->coat == 2 ? 1.0f : P->ownColour, sq = P->squeeze;
+            const float3 st = v3(tint.x * (1.0f + (lc.x - 1.0f) * own), tint.y * (1.0f + (lc.y - 1.0f) * own), tint.z * (1.0f + (lc.z - 1.0f) * own));
+            const float X = fx * asp, Y = fy, lx = (2.0f * P->lampX - 1.0f) * asp, ly = 2.0f * P->lampY - 1.0f, dx = X - lx, dy = Y - ly;
+            const float th = _fmaxf(1.4f / H, 2.0f * P->sThick * (float)P->ls / (1080.0f * (float)P->lh)) * 1.3f, d = _fabs(dx) / (P->sLen * asp * 1.8f);
+            for (int q = 0; q < 2; q++)
+            {
+                const float am = P->lamp * P->streak * (q ? P->sens : 1.0f);
+                if (am <= 0.0f) continue;
+                const float a = (q ? Y + ly : dy) / th, line = am * (_expf(-a * a) + 0.03f / (1.0f + 0.2f * a * a));
+                float pc = 0.0f;
+                if (q || P->traced > 0.0f)
+                    for (int k = 0; k < 6; k++)
+                    {
+                        const float3 c = piece(k, q);
+                        if (c.z <= 0.0f) break;
+                        pc += c.z * piece_shape((X - c.x * lx) / (c.y * 0.885f * P->sLen * asp));
+                    }
+                if (q == 0)
+                {
+                    const float cl = 1.0f - P->traced, co = 0.6f * P->sCore * line * _expf(-22.0f * d);
+                    S.x += st.x * line * (pc * P->traced + cl * tail(d, P->sRain, 0)) + lc.x * co; S.y += st.y * line * (pc * P->traced + cl * tail(d, P->sRain, 1)) + lc.y * co;
+                    S.z += st.z * line * (pc * P->traced + cl * tail(d, P->sRain, 2)) + lc.z * co;
+                }
+                else { S.x += st.x * line * pc; S.y += st.y * line * pc; S.z += st.z * line * pc; }
+            }
+            for (int g = 0; g < 7; g++)
+            {
+                const float amount = g < 4 ? P->ghosts : P->cylGhosts;
+                if (amount <= 0.0f) continue;
+                const float3 G = ghost(g), col = ghost_colour(g, tint);
+                const float rad = g < 4 ? G.y / _fabs(G.x) * 1.5f : G.y, ox = (X - lx / G.x) / (rad * (g < 4 ? 0.9f * sq : 0.45f / sq)), oy = (Y - (g < 4 ? ly / G.x : ly)) / rad;
+                const float q = _sqrtf(ox * ox + oy * oy), k = 0.8f * G.z * amount * P->lamp * (1.0f - ramp(0.88f, 1.05f, q)) * (0.45f + 0.75f * q * q * q * q);
+                S.x += k * col.x * lc.x; S.y += k * col.y * lc.y; S.z += k * col.z * lc.z;
+            }
+            const float gr = dx * dx / _sqrtf(sq) + dy * dy * _sqrtf(sq);
+            const float k = P->lamp * (0.0012f / (gr + 0.0012f) + 0.14f * (0.1f + P->glow) * _expf(-3.5f * _sqrtf(gr)) + 0.05f * P->veil * _expf(-0.9f * _sqrtf(gr)));
+            S.x += k * lc.x; S.y += k * lc.y; S.z += k * lc.z;
+        }
+        const float3 added = S;
+        const float vg = 1.0f / (1.0f + P->vig * (0.85f * fx * fx + 0.65f * fy * fy) * (1.0f + 0.55f * fx * fx));
+        C.x *= vg; C.y *= vg; C.z *= vg;
+        const int display = P->space == 1 || P->space == 2;
+        if (display)
+        {   // on a display-referred picture light adds up to white and no further, softly
+            const float mr = _fmaxf(1.0f - C.x, 1e-3f), mg = _fmaxf(1.0f - C.y, 1e-3f), mb = _fmaxf(1.0f - C.z, 1e-3f);
+            S.x = mr * (1.0f - _expf(-S.x / mr)); S.y = mg * (1.0f - _expf(-S.y / mg)); S.z = mb * (1.0f - _expf(-S.z / mb));
+        }
+        C.x += S.x; C.y += S.y; C.z += S.z;
+
+        float4 out = v4(from_lin(C.x, P->space), from_lin(C.y, P->space), from_lin(C.z, P->space), inside ? e.w : 0.0f);
+        if (P->keepGrain > 0.0f && soft > 0.0f)
+        {   // the blur took the grain of the camera with it: it belongs back on top
+            float3 a = v3(0.0f, 0.0f, 0.0f);
+            for (int j = -1; j <= 1; j++)
+                for (int i = -1; i <= 1; i++)
+                {
+                    const float4 c = tex(src, 0, 0, P->sw, P->sh, x + i, y + j);
+                    const float k = (i == 0 ? 0.5f : 0.25f) * (j == 0 ? 0.5f : 0.25f);
+                    a.x += k * c.x; a.y += k * c.y; a.z += k * c.z;
+                }
+            const float g = P->keepGrain * soft, hr = o.x - a.x, hg = o.y - a.y, hb = o.z - a.z;
+            if (sane(v3(hr, hg, hb))) {
+            out.x += g * hr / (1.0f + 1600.0f * hr * hr); out.y += g * hg / (1.0f + 1600.0f * hg * hg); out.z += g * hb / (1.0f + 1600.0f * hb * hb); }
+        }
+
+        const float a = o.w;
+        if (P->view == 1) { const float g = sat1((1.0f / z - 1.0f) / (1.0f / _fmaxf(P->nearest, 0.01f) - 1.0f)); out = v4(g, g, g, a); }
+        else if (P->view == 2)
+        {   // sharp = as it is, behind = warm, in front = blue
+            const float g = 0.6f * from_lin(sat1(lum3(clean)), 1), q = _fabs(D) * scale, k = sat1(q / 6.0f), t = 0.25f + 0.75f * sat1(q / 30.0f);
+            out = D >= 0.0f ? v4(g + k * t * 0.75f, g + k * t * 0.22f, g * (1.0f - 0.5f * k), a) : v4(g * (1.0f - 0.5f * k), g + k * t * 0.30f, g + k * t * 0.8f, a);
+            if (k < 0.12f) out = v4(g, g + 0.18f, g, a);
+        }
+        else if (P->view == 3)
+        {
+            const float k = 0.06f + 0.94f * n.w;             // the host passes the lamps here
+            out = v4(from_lin(clean.x * k, P->space), from_lin(clean.y * k, P->space), from_lin(clean.z * k, P->space), a);
+        }
+        else if (P->view == 4) out = v4(from_lin(added.x, P->space), from_lin(added.y, P->space), from_lin(added.z, P->space), a);
+        else if (P->view == 5)
+        {
+            const float X = 4.0f * (2.0f * m.x - 1.0f) * asp + 0.5f, Y = 4.0f * (2.0f * m.y - 1.0f) + 0.5f, ln = 10.0f / H;
+            const float g = _fabs(X - _floorf(X) - 0.5f) < ln || _fabs(Y - _floorf(Y) - 0.5f) < ln ? 0.65f : 0.0f;
+            out = v4(0.35f * e.x + g, 0.35f * e.y + g, 0.35f * e.z + g, a);
+        }
+        else if (P->amount < 1.0f)
+            out = v4(o.x + (out.x - o.x) * P->amount, o.y + (out.y - o.y) * P->amount, o.z + (out.z - o.z) * P->amount, o.w + (out.w - o.w) * P->amount);
+        const float bar = P->bars == 1 ? 2.39f : (P->bars == 2 ? 2.55f : (P->bars == 3 ? 2.66f : (P->bars == 4 ? 2.0f : (P->bars == 5 ? 1.85f : 0.0f))));
+        if (bar > 0.0f && (bar >= asp ? _fabs(fy) > asp / bar : _fabs(fx) * asp > bar)) { const float k = from_lin(0.0f, P->space); out = v4(k, k, k, 1.0f); }
+        _tex2DVec4Write(dst, x, y, out);
+    }
+}
+]==],
+}
+TEXTURES = { Prep = { "src", "depth" }, Guess = { "low" }, Spread = { "low", "cue" }, Join = { "low", "cue" }, Refine = { "low" }, Steady = { "low", "prev", "next" }, Focus = { "low" }, Around = { "low" }, Lamps = { "low", "around" }, Ovals = { "low", "discs", "focus" }, Soften = { "ovals" }, Coc = { "low", "focus", "lamps", "ovals", "around" }, Down = { "pic" }, Tile = { "pic" }, Spread2 = { "tiles" }, Far = { "pic", "pic1", "pic2" }, Near = { "pic", "pic1", "pic2", "tiles" }, Fill = { "blur", "pic", "tiles" }, Seed = { "low", "lamps" }, Pyramid = { "atlas" }, Line = { "low", "lamps" }, LinePyr = { "line" }, Streak = { "line" }, Flare = { "atlas" }, Final = { "src", "low", "bgd", "fgd", "ovals", "streak", "flare" } }
+
+LOOKS = {
+    { name = "Classic 2x", values = { tstop = 2.0, squeeze = 2.0, group = 0, barX = 0.2, barY = 0.12, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.3, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.45, ring = 0.35, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.5, sLen = 0.45, sThick = 1.2, traced = 0.35, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.22, cylGhosts = 0.0, glow = 0.35, glowSize = 0.45, veil = 0.08, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Clean Modern 1.8x", values = { tstop = 2.0, squeeze = 1.8, group = 0, barX = 0.12, barY = 0.1, breath = 0.3, mumps = 0.0, fill = 1, edge = 0.12, curv = 0.0, caL = 0.05, vig = 0.06, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.3, ring = 0.15, onion = 0.0, fringe = 0.0, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.22, sLen = 0.35, sThick = 1.2, traced = 0.6, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 4, coatNm = 600, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.1, cylGhosts = 0.0, glow = 0.12, glowSize = 0.45, veil = 0.0, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Night Street", values = { tstop = 1.6, squeeze = 2.0, group = 0, barX = 0.2, barY = 0.12, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.3, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.7, cat = 0.45, ring = 0.35, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.5, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.9, sLen = 0.6, sThick = 1.2, traced = 0.35, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.5, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.5, cylGhosts = 0.0, glow = 0.5, glowSize = 0.45, veil = 0.08, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Portrait T1.3", values = { tstop = 1.3, squeeze = 2.0, group = 0, barX = 0.2, barY = 0.12, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.4, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.3, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.6, ring = 0.5, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.25, sLen = 0.45, sThick = 1.2, traced = 0.35, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.22, cylGhosts = 0.0, glow = 0.25, glowSize = 0.45, veil = 0.08, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Oval City Lights", values = { tstop = 1.4, squeeze = 2.0, group = 0, barX = 0.2, barY = 0.12, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.3, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.0, maxBlur = 0.045, ovals = 1.0, recover = 0.8, cat = 0.5, ring = 0.6, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.45, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.15, sLen = 0.45, sThick = 1.2, traced = 0.35, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.22, cylGhosts = 0.0, glow = 0.3, glowSize = 0.45, veil = 0.08, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Vintage Blue", values = { tstop = 1.8, squeeze = 2.0, group = 0, barX = 0.35, barY = 0.22, breath = 0.6, mumps = 0.4, fill = 1, edge = 0.9, curv = 0.0, caL = 0.45, vig = 0.3, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.45, ring = 0.35, onion = 0.25, fringe = 0.35, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.9, sLen = 0.6, sThick = 1.2, traced = 0.2, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.8, cylGhosts = 0.0, glow = 0.8, glowSize = 0.6, veil = 0.3, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Vintage Amber", values = { tstop = 1.8, squeeze = 2.0, group = 0, barX = 0.35, barY = 0.22, breath = 0.6, mumps = 0.4, fill = 1, edge = 0.9, curv = 0.0, caL = 0.45, vig = 0.3, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.45, ring = 0.35, onion = 0.0, fringe = 0.3, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.8, sLen = 0.5, sThick = 1.2, traced = 0.2, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 1, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.4, ghosts = 0.8, cylGhosts = 0.0, glow = 0.9, glowSize = 0.65, veil = 0.35, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Traced Lens", values = { tstop = 2.0, squeeze = 2.0, group = 0, barX = 0.27, barY = 0.17, breath = 1.0, mumps = 1.0, fill = 1, edge = 0.3, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.45, ring = 0.35, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.5, sLen = 0.5, sThick = 1.2, traced = 1.0, sens = 0.25, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.5, cylGhosts = 0.0, glow = 0.35, glowSize = 0.45, veil = 0.08, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Uncoated Glass", values = { tstop = 1.8, squeeze = 2.0, group = 0, barX = 0.2, barY = 0.12, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.6, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.45, ring = 0.35, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.45, sLen = 0.5, sThick = 1.2, traced = 0.6, sens = 0.25, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 2, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 1.4, cylGhosts = 0.8, glow = 0.7, glowSize = 0.45, veil = 0.4, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Against the Light", values = { tstop = 2.0, squeeze = 2.0, group = 0, barX = 0.2, barY = 0.12, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.3, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.45, ring = 0.35, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.55, sLen = 0.6, sThick = 1.2, traced = 0.5, sens = 0.25, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 1.6, cylGhosts = 0.8, glow = 0.7, glowSize = 0.45, veil = 0.4, lamp = 1.2, LampAt = { 0.86, 0.82 }, lampTemp = 4600, keepGrain = 0.7 } },
+    { name = "Wide and Bent", values = { tstop = 2.8, squeeze = 2.0, group = 0, barX = 0.75, barY = 0.5, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.8, curv = 0.25, caL = 0.4, vig = 0.35, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.7, ring = 0.35, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.45, sLen = 0.45, sThick = 1.2, traced = 0.35, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.22, cylGhosts = 0.0, glow = 0.35, glowSize = 0.45, veil = 0.08, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Rainbow Lines", values = { tstop = 1.8, squeeze = 2.0, group = 0, barX = 0.2, barY = 0.12, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.3, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.45, ring = 0.35, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 1.0, sLen = 0.55, sThick = 1.2, traced = 0.0, sens = 0.0, sLines = 3, sGap = 6, sCore = 0.6, sRain = 0.9, coat = 2, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.22, cylGhosts = 0.0, glow = 0.4, glowSize = 0.45, veil = 0.08, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Rear Zoom", values = { tstop = 2.8, squeeze = 2.0, group = 1, barX = 0.3, barY = 0.25, breath = 0.6, mumps = 0.0, fill = 1, edge = 0.35, curv = 0.0, caL = 0.15, vig = 0.12, blur = 1.0, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.2, ring = 0.1, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.35, sLen = 0.45, sThick = 1.2, traced = 0.35, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.22, cylGhosts = 0.0, glow = 0.35, glowSize = 0.45, veil = 0.08, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+    { name = "Barely There", values = { tstop = 2.8, squeeze = 2.0, group = 0, barX = 0.08, barY = 0.05, breath = 0.4, mumps = 0.0, fill = 1, edge = 0.12, curv = 0.0, caL = 0.06, vig = 0.05, blur = 0.7, maxBlur = 0.045, ovals = 0.0, recover = 0.5, cat = 0.45, ring = 0.35, onion = 0.0, fringe = 0.1, blades = 0, threshold = 0.6, knee = 0.35, maxLight = 0.1, ignoreNear = 0.0, streak = 0.18, sLen = 0.35, sThick = 1.2, traced = 0.35, sens = 0.0, sLines = 1, sGap = 5.0, sCore = 0.35, sRain = 0.0, coat = 0, coatNm = 640, coatTint_r = 0.2, coatTint_g = 0.8, coatTint_b = 1.0, ownColour = 0.25, ghosts = 0.0, cylGhosts = 0.0, glow = 0.15, glowSize = 0.45, veil = 0.0, lamp = 0.0, LampAt = { 0.8, 0.75 }, lampTemp = 4300, keepGrain = 0.7 } },
+}
+
+I = {}
+
+-- Controls that only matter for some settings hide themselves.
+HIDE = {
+    { "FocusA", function(n, x) return n('focusFrom') == 0 end },
+    { "FocusB", function(n, x) return n('focusFrom') == 0 end },
+    { "Subject", function(n, x) return n('depthFrom') == 0 or n('depthFrom') == 3 end },
+    { "subjectSize", function(n, x) return n('depthFrom') == 0 or n('depthFrom') == 3 end },
+    { "nearM", function(n, x) return n('depthFrom') < 3 end },
+    { "sLen", function(n, x) return x('streak') > 0 end },
+    { "sThick", function(n, x) return x('streak') > 0 end },
+    { "traced", function(n, x) return x('streak') > 0 end },
+    { "sens", function(n, x) return x('streak') > 0 end },
+    { "sLines", function(n, x) return x('streak') > 0 end },
+    { "sCore", function(n, x) return x('streak') > 0 end },
+    { "sRain", function(n, x) return x('streak') > 0 end },
+    { "sGap", function(n, x) return n('sLines') > 1 end },
+    { "coatNm", function(n, x) return n('coat') == 4 end },
+    { "coatTint", function(n, x) return n('coat') == 3 end },
+    { "ownColour", function(n, x) return n('coat') ~= 2 end },
+    { "glowSize", function(n, x) return x('glow') > 0 end },
+    { "LampAt", function(n, x) return x('lamp') > 0 end },
+    { "lampTemp", function(n, x) return x('lamp') > 0 end },
+}
+local function parts(name)
+    if I[name] then return { I[name] } end
+    return { I[name .. "_r"], I[name .. "_g"], I[name .. "_b"] }
+end
+function UpdateVisibility(time, inp, param)
+    local function x(name)
+        if I[name] == inp and inp ~= nil and param ~= nil then return param.Value or 0 end
+        local v = I[name]:GetSource(time)
+        return v and v.Value or 0
+    end
+    local function n(name) return math.floor(x(name) + 0.5) end
+    for _, r in ipairs(HIDE) do
+        local ok, show = pcall(r[2], n, x)
+        show = not ok or (show and true or false)
+        for _, c in ipairs(parts(r[1])) do c:SetAttrs({ IC_Visible = show, PC_Visible = show }) end
+    end
+end
+
+function Create()
+    I.Title = self:AddInput("<font color=\"#c9d4de\"><b>ZOLAQ 3.0</b></font> <font color=\"#8d969e\">anamorphic lens with real focus</font>", "Title", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true, })
+    I.Look = self:AddInput("Look", "Look", { INPS_StatusText = "A starting point for all pages. Depth and Output keep your settings.", LINKID_DataType = "Number",
+        INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0, INP_External = false, INP_Passive = true, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Classic 2x", },
+        { CCS_AddString = "Clean Modern 1.8x", },
+        { CCS_AddString = "Night Street", },
+        { CCS_AddString = "Portrait T1.3", },
+        { CCS_AddString = "Oval City Lights", },
+        { CCS_AddString = "Vintage Blue", },
+        { CCS_AddString = "Vintage Amber", },
+        { CCS_AddString = "Traced Lens", },
+        { CCS_AddString = "Uncoated Glass", },
+        { CCS_AddString = "Against the Light", },
+        { CCS_AddString = "Wide and Bent", },
+        { CCS_AddString = "Rainbow Lines", },
+        { CCS_AddString = "Rear Zoom", },
+        { CCS_AddString = "Barely There", },
+    })
+    I.LoadLook = self:AddInput("Load Look", "LoadLook", { INPS_StatusText = "Copies the chosen look into the controls.", LINKID_DataType = "Number",
+        INPID_InputControl = "ButtonControl", INP_External = false, INP_DoNotifyChanged = true, INP_InitialNotify = false, ICD_Width = 1.0, })
+    I.LensIntro = self:AddInput("<font color=\"#8d969e\"><i>The glass. Focal length, T-stop and focus decide the blur, as on a real camera.</i></font>", "LensIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true, })
+    self:BeginControlNest("Glass", "LensGlassNest", true)
+    I.tele = self:AddInput("Focal Length (mm)", "tele", { INPS_StatusText = "Lens the shot was taken with, full frame. Longer lenses blur more.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 50, INP_MinScale = 12, INP_MaxScale = 200, INP_MinAllowed = 12, INP_MaxAllowed = 200, })
+    I.tstop = self:AddInput("T-Stop", "tstop", { INPS_StatusText = "Opening of the lens. T1.4 throws the background far out of focus, T8 keeps it sharp.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 2.0, INP_MinScale = 0.7, INP_MaxScale = 16, INP_MinAllowed = 0.7, INP_MaxAllowed = 16, })
+    I.squeeze = self:AddInput("Squeeze", "squeeze", { INPS_StatusText = "2 is the classic scope lens, 1.8, 1.5 and 1.33 are modern ones. Sets the shape of the ovals.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 2.0, INP_MinScale = 1, INP_MaxScale = 2, INP_MinAllowed = 1, INP_MaxAllowed = 2, })
+    I.group = self:AddInput("Cylinders", "group", { INPS_StatusText = "Front cylinders give oval bokeh. Rear ones, as in many zooms, leave it round.", LINKID_DataType = "Number",
+        INPID_InputControl = "MultiButtonControl", INP_Integer = true, INP_Default = 0, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Front", MBTNCD_ButtonWidth = 0.5, },
+        { MBTNC_AddButton = "Rear", MBTNCD_ButtonWidth = 0.5, },
+    })
+    self:EndControlNest()
+    self:BeginControlNest("Shape of the Picture", "LensShapeofthePictureNest", true)
+    I.barX = self:AddInput("Barrel Sideways", "barX", { INPS_StatusText = "Bends vertical lines outwards. The traced classic lens has 0.27, the modern one 0.36.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.2, INP_MinScale = -0.5, INP_MaxScale = 1, INP_MinAllowed = -0.5, INP_MaxAllowed = 1, })
+    I.barY = self:AddInput("Barrel Upright", "barY", { INPS_StatusText = "Bends horizontal lines. The traced classic lens has 0.17, the modern one 0.30.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.12, INP_MinScale = -0.5, INP_MaxScale = 1, INP_MinAllowed = -0.5, INP_MaxAllowed = 1, })
+    I.breath = self:AddInput("Breathing", "breath", { INPS_StatusText = "The picture changes its size with the focus distance. 1 is the traced lens.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.6, INP_MinScale = 0, INP_MaxScale = 2, INP_MinAllowed = 0, INP_MaxAllowed = 2, })
+    I.mumps = self:AddInput("Mumps", "mumps", { INPS_StatusText = "Faces get wider when the focus is close. 1 is the traced classic lens.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 2, INP_MinAllowed = 0, INP_MaxAllowed = 2, })
+    I.rot = self:AddInput("Cylinder Tilt", "rot", { INPS_StatusText = "Cylinders turned against the sensor, in degrees. The frame leans.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = -5, INP_MaxScale = 5, INP_MinAllowed = -5, INP_MaxAllowed = 5, })
+    I.fill = self:AddInput("Fill Frame", "fill", { INPS_StatusText = "Enlarges the picture so that no black edge shows.", LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = 1, })
+    self:EndControlNest()
+    self:BeginControlNest("Edges of the Glass", "LensEdgesoftheGlassNest", true)
+    I.edge = self:AddInput("Edge Softness", "edge", { INPS_StatusText = "Blur of the lens itself towards the corners. It is wider than tall.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.3, INP_MinScale = 0, INP_MaxScale = 2, INP_MinAllowed = 0, INP_MaxAllowed = 2, })
+    I.curv = self:AddInput("Field Curvature", "curv", { INPS_StatusText = "The plane of focus is bent: the corners focus nearer or farther than the middle.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = -1, INP_MaxScale = 1, INP_MinAllowed = -1, INP_MaxAllowed = 1, })
+    I.caL = self:AddInput("Colour Fringes", "caL", { INPS_StatusText = "Red and blue have slightly different sizes, mostly sideways.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.15, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.vig = self:AddInput("Vignette", "vig", { INPS_StatusText = "The corners get less light.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.12, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    self:EndControlNest()
+    self:AddControlPage("Focus")
+    I.FocusIntro = self:AddInput("<font color=\"#8d969e\"><i>Put the cross on what should be sharp. The distance is read from the depth of the shot.</i></font>", "FocusIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true, })
+    self:BeginControlNest("Focus", "FocusFocusNest", true)
+    I.focusFrom = self:AddInput("Focus", "focusFrom", { INPS_StatusText = "On a Point reads the distance under the cross, Distance uses metres.", LINKID_DataType = "Number", INP_DoNotifyChanged = true,
+        INPID_InputControl = "MultiButtonControl", INP_Integer = true, INP_Default = 0, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "On a Point", MBTNCD_ButtonWidth = 0.5, },
+        { MBTNC_AddButton = "Distance", MBTNCD_ButtonWidth = 0.5, },
+    })
+    I.FocusA = self:AddInput("Focus Point", "FocusA", { INPS_StatusText = "What should be sharp. A tracker may move it.", LINKID_DataType = "Point",
+        INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl", CHC_Style = "NormalCross", INP_DefaultX = 0.5, INP_DefaultY = 0.62, })
+    I.FocusB = self:AddInput("Second Point", "FocusB", { INPS_StatusText = "Where a focus pull goes to.", LINKID_DataType = "Point",
+        INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl", CHC_Style = "NormalCross", INP_DefaultX = 0.2, INP_DefaultY = 0.5, })
+    I.rack = self:AddInput("Focus Pull", "rack", { INPS_StatusText = "0 is the first point or distance, 1 the second. Animate it to pull focus.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.focusM = self:AddInput("Focus Distance (m)", "focusM", { INPS_StatusText = "Distance in metres. On a Point it only drives breathing and mumps.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 2.5, INP_MinScale = 0.3, INP_MaxScale = 50, INP_MinAllowed = 0.3, INP_MaxAllowed = 50, })
+    I.focusMB = self:AddInput("Second Distance (m)", "focusMB", { INPS_StatusText = "Distance at the end of the focus pull.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 10.0, INP_MinScale = 0.3, INP_MaxScale = 50, INP_MinAllowed = 0.3, INP_MaxAllowed = 50, })
+    self:EndControlNest()
+    self:BeginControlNest("Amount", "FocusAmountNest", true)
+    I.blur = self:AddInput("Blur", "blur", { INPS_StatusText = "1 is what the lens above really does. 0 switches the blur off.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 1.0, INP_MinScale = 0, INP_MaxScale = 4, INP_MinAllowed = 0, INP_MaxAllowed = 4, })
+    I.maxBlur = self:AddInput("Largest Blur", "maxBlur", { INPS_StatusText = "Limit for the radius, as a part of the frame.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.045, INP_MinScale = 0.005, INP_MaxScale = 0.08, INP_MinAllowed = 0.005, INP_MaxAllowed = 0.08, })
+    self:EndControlNest()
+    self:AddControlPage("Bokeh")
+    I.BokehIntro = self:AddInput("<font color=\"#8d969e\"><i>Shape of lights that are out of focus.</i></font>", "BokehIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true, })
+    self:BeginControlNest("Lights in the Shot", "BokehLightsintheShotNest", true)
+    I.ovals = self:AddInput("Oval Existing Lights", "ovals", { INPS_StatusText = "Round lights that are already blurred in the footage become ovals. For city lights at night.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.recover = self:AddInput("Highlight Recovery", "recover", { INPS_StatusText = "Gives clipped lamps back some of the energy the camera lost, so their blur stays bright.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.5, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    self:EndControlNest()
+    self:BeginControlNest("Shape", "BokehShapeNest", true)
+    I.cat = self:AddInput("Cat Eye", "cat", { INPS_StatusText = "Towards the edge of the frame the ovals are cut by the barrel of the lens.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.45, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.ring = self:AddInput("Bright Rim", "ring", { INPS_StatusText = "Light gathers at the rim of the oval behind the focus, and in its middle in front of it.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.35, INP_MinScale = -1, INP_MaxScale = 1, INP_MinAllowed = -1, INP_MaxAllowed = 1, })
+    I.onion = self:AddInput("Rings Inside", "onion", { INPS_StatusText = "Fine rings from polished glass.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.fringe = self:AddInput("Rim Colour", "fringe", { INPS_StatusText = "Green rim behind the focus, magenta in front.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.1, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.blades = self:AddInput("Iris Blades", "blades", { INPS_StatusText = "0 is round, 5 to 11 show the corners of the iris.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0, INP_MinScale = 0, INP_MaxScale = 11, INP_MinAllowed = 0, INP_MaxAllowed = 11, INP_Integer = true, })
+    self:EndControlNest()
+    self:AddControlPage("Streak")
+    I.StreakIntro = self:AddInput("<font color=\"#8d969e\"><i>One thin line per lamp. View: Lamps shows which lights were found.</i></font>", "StreakIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true, })
+    self:BeginControlNest("Which Lamps", "StreakWhichLampsNest", true)
+    I.threshold = self:AddInput("Threshold", "threshold", { INPS_StatusText = "Brightness from which something counts as a lamp.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.6, INP_MinScale = 0, INP_MaxScale = 2, INP_MinAllowed = 0, INP_MaxAllowed = 2, })
+    I.knee = self:AddInput("Softness", "knee", { INPS_StatusText = "Soft or hard selection around the threshold.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.35, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.maxLight = self:AddInput("Largest Lamp", "maxLight", { INPS_StatusText = "Bright things taller and wider than this part of the frame (its short side) are no lamps: windows, sky, a white shirt.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.1, INP_MinScale = 0.01, INP_MaxScale = 0.4, INP_MinAllowed = 0.01, INP_MaxAllowed = 0.4, })
+    I.ignoreNear = self:AddInput("Ignore Near Lights", "ignoreNear", { INPS_StatusText = "Bright things nearer than this do not flare.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    self:EndControlNest()
+    self:BeginControlNest("Line", "StreakLineNest", true)
+    I.streak = self:AddInput("Streak", "streak", { INPS_StatusText = "Strength of the lines.", LINKID_DataType = "Number", INP_DoNotifyChanged = true,
+        INPID_InputControl = "SliderControl", INP_Default = 0.5, INP_MinScale = 0, INP_MaxScale = 4, INP_MinAllowed = 0, INP_MaxAllowed = 4, })
+    I.sLen = self:AddInput("Length", "sLen", { INPS_StatusText = "How far they reach.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.45, INP_MinScale = 0.02, INP_MaxScale = 1, INP_MinAllowed = 0.02, INP_MaxAllowed = 1, })
+    I.sThick = self:AddInput("Thickness", "sThick", { INPS_StatusText = "In pixels of a 1080 frame.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 1.2, INP_MinScale = 0.4, INP_MaxScale = 8, INP_MinAllowed = 0.4, INP_MaxAllowed = 8, })
+    I.traced = self:AddInput("Traced Lens", "traced", { INPS_StatusText = "0 is one line through the lamp. 1 is the lens calculated from its patent: pieces of light, some of them on the other side of the frame.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.35, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.sens = self:AddInput("Sensor Reflection", "sens", { INPS_StatusText = "A second line at the opposite height of the frame: light that the sensor throws back.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.sLines = self:AddInput("Lines", "sLines", { INPS_StatusText = "Parallel lines per lamp.", LINKID_DataType = "Number", INP_DoNotifyChanged = true,
+        INPID_InputControl = "SliderControl", INP_Default = 1, INP_MinScale = 1, INP_MaxScale = 7, INP_MinAllowed = 1, INP_MaxAllowed = 7, INP_Integer = true, })
+    I.sGap = self:AddInput("Line Spacing", "sGap", { INPS_StatusText = "Distance of the parallel lines.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 5.0, INP_MinScale = 1, INP_MaxScale = 20, INP_MinAllowed = 1, INP_MaxAllowed = 20, })
+    I.sCore = self:AddInput("White Core", "sCore", { INPS_StatusText = "The line is white near the lamp.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.35, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.sRain = self:AddInput("Rainbow", "sRain", { INPS_StatusText = "The colours of the line end at different lengths.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    self:EndControlNest()
+    self:BeginControlNest("Colour", "StreakColourNest", true)
+    I.coat = self:AddInput("Coating", "coat", { INPS_StatusText = "The coating of the cylinders gives the line its colour.", LINKID_DataType = "Number", INP_DoNotifyChanged = true,
+        INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Classic Blue", },
+        { CCS_AddString = "Warm Amber", },
+        { CCS_AddString = "Colour of the Lamp", },
+        { CCS_AddString = "Custom", },
+        { CCS_AddString = "Real Layer", },
+    })
+    I.coatNm = self:AddInput("Layer (nm)", "coatNm", { INPS_StatusText = "What the coating was made for. 450 to 500 gives orange, 550 purple, 600 and more blue.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 640, INP_MinScale = 400, INP_MaxScale = 750, INP_MinAllowed = 400, INP_MaxAllowed = 750, })
+    I.coatTint_r = self:AddInput("Red", "coatTintRed", { ICS_Name = "Custom Colour", CLRC_ShowWheel = false, INPS_StatusText = "Colour of the line when Coating is Custom.", LINKID_DataType = "Number",
+        INPID_InputControl = "ColorControl", INP_Default = 0.2, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 938, IC_ControlID = 0, })
+    I.coatTint_g = self:AddInput("Green", "coatTintGreen", { INPS_StatusText = "Colour of the line when Coating is Custom.", LINKID_DataType = "Number",
+        INPID_InputControl = "ColorControl", INP_Default = 0.8, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 938, IC_ControlID = 1, })
+    I.coatTint_b = self:AddInput("Blue", "coatTintBlue", { INPS_StatusText = "Colour of the line when Coating is Custom.", LINKID_DataType = "Number",
+        INPID_InputControl = "ColorControl", INP_Default = 1.0, INP_MinScale = 0.0, INP_MaxScale = 1.0, IC_ControlGroup = 938, IC_ControlID = 2, })
+    I.ownColour = self:AddInput("Lamp Colour", "ownColour", { INPS_StatusText = "How much of the lamp's own colour survives in the line.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.25, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    self:EndControlNest()
+    self:AddControlPage("Flare")
+    I.FlareIntro = self:AddInput("<font color=\"#8d969e\"><i>Ghosts, glow, stray light, and a lamp that was not on the set.</i></font>", "FlareIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true, })
+    self:BeginControlNest("From the Lamps of the Shot", "FlareFromtheLampsoftheShotNest", true)
+    I.ghosts = self:AddInput("Oval Ghosts", "ghosts", { INPS_StatusText = "Reflections on the other side of the frame.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.22, INP_MinScale = 0, INP_MaxScale = 4, INP_MinAllowed = 0, INP_MaxAllowed = 4, })
+    I.cylGhosts = self:AddInput("Cylinder Ghosts", "cylGhosts", { INPS_StatusText = "Narrow reflections in the row of the lamp.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 4, INP_MinAllowed = 0, INP_MaxAllowed = 4, })
+    I.glow = self:AddInput("Glow", "glow", { INPS_StatusText = "Soft light around the lamps, wider than tall.", LINKID_DataType = "Number", INP_DoNotifyChanged = true,
+        INPID_InputControl = "SliderControl", INP_Default = 0.35, INP_MinScale = 0, INP_MaxScale = 3, INP_MinAllowed = 0, INP_MaxAllowed = 3, })
+    I.glowSize = self:AddInput("Glow Size", "glowSize", { INPS_StatusText = "How far the glow reaches.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.45, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.veil = self:AddInput("Stray Light", "veil", { INPS_StatusText = "Light from the whole scene that lifts the blacks, as in old glass.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.08, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    self:EndControlNest()
+    self:BeginControlNest("Extra Lamp", "FlareExtraLampNest", true)
+    I.lamp = self:AddInput("Lamp", "lamp", { INPS_StatusText = "A lamp added by hand. It goes through the same glass: streak, ghosts, glow.", LINKID_DataType = "Number", INP_DoNotifyChanged = true,
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 5, INP_MinAllowed = 0, INP_MaxAllowed = 5, })
+    I.LampAt = self:AddInput("Position", "LampAt", { INPS_StatusText = "It may lie outside the frame.", LINKID_DataType = "Point",
+        INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl", CHC_Style = "NormalCross", INP_DefaultX = 0.8, INP_DefaultY = 0.75, })
+    I.lampTemp = self:AddInput("Temperature (K)", "lampTemp", { INPS_StatusText = "Colour temperature of the lamp.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 4300, INP_MinScale = 1800, INP_MaxScale = 14000, INP_MinAllowed = 1800, INP_MaxAllowed = 14000, })
+    self:EndControlNest()
+    self:AddControlPage("Depth")
+    I.DepthIntro = self:AddInput("<font color=\"#8d969e\"><i>Blur is only as good as the depth. Best: connect a Depth Map node, or use the effect with AI depth.</i></font>", "DepthIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true, })
+    self:BeginControlNest("Depth", "DepthDepthNest", true)
+    I.depthFrom = self:AddInput("Depth From", "depthFrom", { INPS_StatusText = "Where the distances come from.", LINKID_DataType = "Number", INP_DoNotifyChanged = true,
+        INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Automatic: input if connected, else Subject", },
+        { CCS_AddString = "Depth input", },
+        { CCS_AddString = "Alpha of the picture", },
+        { CCS_AddString = "Subject marked by hand", },
+        { CCS_AddString = "Flat: everything far", },
+    })
+    I.depthWhite = self:AddInput("White Is", "depthWhite", { INPS_StatusText = "Meaning of white in the depth map. Resolve's Depth Map is white when near.", LINKID_DataType = "Number",
+        INPID_InputControl = "MultiButtonControl", INP_Integer = true, INP_Default = 0, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Near", MBTNCD_ButtonWidth = 0.5, },
+        { MBTNC_AddButton = "Far", MBTNCD_ButtonWidth = 0.5, },
+    })
+    I.nearM = self:AddInput("Nearest Thing (m)", "nearM", { INPS_StatusText = "Distance of the nearest thing in the depth map.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 1.5, INP_MinScale = 0.2, INP_MaxScale = 30, INP_MinAllowed = 0.2, INP_MaxAllowed = 30, })
+    I.farM = self:AddInput("Farthest Thing (m)", "farM", { INPS_StatusText = "Distance of the farthest thing: a room 6, a street 60.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 40.0, INP_MinScale = 1, INP_MaxScale = 300, INP_MinAllowed = 1, INP_MaxAllowed = 300, })
+    I.nearLimit = self:AddInput("Near Limit", "nearLimit", { INPS_StatusText = "Value of the depth map that is nearest.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 1.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.farLimit = self:AddInput("Far Limit", "farLimit", { INPS_StatusText = "Value of the depth map that is farthest.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.depthCurve = self:AddInput("Curve", "depthCurve", { INPS_StatusText = "Pushes the middle distances nearer or farther.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 1.0, INP_MinScale = 0.2, INP_MaxScale = 4, INP_MinAllowed = 0.2, INP_MaxAllowed = 4, })
+    self:EndControlNest()
+    self:BeginControlNest("Without a Depth Map", "DepthWithoutaDepthMapNest", true)
+    I.Subject = self:AddInput("Subject", "Subject", { INPS_StatusText = "Put this on the head of the person who should stay sharp. A tracker may move it.", LINKID_DataType = "Point",
+        INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl", CHC_Style = "NormalCross", INP_DefaultX = 0.5, INP_DefaultY = 0.62, })
+    I.subjectSize = self:AddInput("Head Size", "subjectSize", { INPS_StatusText = "Height of the head in the frame. Also tells how far the person stands. 0 when nobody is in front.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.24, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    self:EndControlNest()
+    self:BeginControlNest("Edges", "DepthEdgesNest", true)
+    I.edgeSnap = self:AddInput("Snap to Edges", "edgeSnap", { INPS_StatusText = "Pulls the edge of the depth map onto the edge in the picture: hair, shoulders.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.55, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.grow = self:AddInput("Grow Subject", "grow", { INPS_StatusText = "Widens or narrows what is near.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = -1, INP_MaxScale = 1, INP_MinAllowed = -1, INP_MaxAllowed = 1, })
+    I.steady = self:AddInput("Calm Flicker", "steady", { INPS_StatusText = "Uses the frames before and after to calm a flickering depth map. Costs time.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    self:EndControlNest()
+    self:AddControlPage("Output")
+    I.OutputIntro = self:AddInput("<font color=\"#8d969e\"><i>Colour space of the clip, quality, and views that explain what the engine sees.</i></font>", "OutputIntro", {
+        LINKID_DataType = "Text", INPID_InputControl = "LabelControl", INP_External = false, INP_Passive = true, })
+    self:BeginControlNest("Picture", "OutputPictureNest", true)
+    I.space = self:AddInput("Colour Space", "space", { INPS_StatusText = "How the clip is encoded where this tool sits. Wrong here means wrong everywhere.", LINKID_DataType = "Number",
+        INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 1, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Linear", },
+        { CCS_AddString = "Rec.709 (Gamma 2.4)", },
+        { CCS_AddString = "sRGB", },
+        { CCS_AddString = "DaVinci Intermediate", },
+        { CCS_AddString = "ACEScct", },
+        { CCS_AddString = "ARRI LogC3", },
+        { CCS_AddString = "ARRI LogC4", },
+        { CCS_AddString = "Sony S-Log3", },
+        { CCS_AddString = "Panasonic V-Log", },
+        { CCS_AddString = "RED Log3G10", },
+    })
+    I.view = self:AddInput("View", "view", { INPS_StatusText = "Shows single steps. Focus: green is sharp, warm lies behind, blue in front.", LINKID_DataType = "Number",
+        INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Result", },
+        { CCS_AddString = "Depth", },
+        { CCS_AddString = "Focus", },
+        { CCS_AddString = "Lamps", },
+        { CCS_AddString = "Only the Flare", },
+        { CCS_AddString = "Grid", },
+    })
+    I.amount = self:AddInput("Mix", "amount", { INPS_StatusText = "Blends with the untouched picture.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 1.0, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.keepGrain = self:AddInput("Keep Grain", "keepGrain", { INPS_StatusText = "Puts the grain of the camera back on what was blurred.", LINKID_DataType = "Number",
+        INPID_InputControl = "SliderControl", INP_Default = 0.7, INP_MinScale = 0, INP_MaxScale = 1, INP_MinAllowed = 0, INP_MaxAllowed = 1, })
+    I.bars = self:AddInput("Frame Mask", "bars", { INPS_StatusText = "Black bars in the shape of a cinema frame.", LINKID_DataType = "Number",
+        INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = 0, CC_LabelPosition = "Horizontal",
+        { CCS_AddString = "Off", },
+        { CCS_AddString = "2.39 Scope", },
+        { CCS_AddString = "2.55 Classic Scope", },
+        { CCS_AddString = "2.66 Full Width", },
+        { CCS_AddString = "2.00", },
+        { CCS_AddString = "1.85", },
+    })
+    I.qualityCtl = self:AddInput("Quality", "qualityCtl", { INPS_StatusText = "Auto: Standard in the viewer, Final on render.", LINKID_DataType = "Number",
+        INPID_InputControl = "MultiButtonControl", INP_Integer = true, INP_Default = 3, MBTNC_StretchToFit = true,
+        { MBTNC_AddButton = "Draft", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Standard", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Final", MBTNCD_ButtonWidth = 0.25, },
+        { MBTNC_AddButton = "Auto", MBTNCD_ButtonWidth = 0.25, },
+    })
+    self:EndControlNest()
+
+    InImage = self:AddInput("Input", "Input", { LINKID_DataType = "Image", LINK_Main = 1 })
+    InDepth = self:AddInput("Depth", "Depth", { LINKID_DataType = "Image", LINK_Main = 2, INP_Required = false })
+    OutImage = self:AddOutput("Output", "Output", { LINKID_DataType = "Image", LINK_Main = 1 })
+end
+
+function OnAddToFlow()
+    UpdateVisibility(0)
+end
+
+function NotifyChanged(inp, param, time)
+    if inp == nil then return end
+    if param ~= nil and inp == I.LoadLook then
+        local look = LOOKS[math.floor(I.Look:GetSource(time).Value + 0.5) + 1]
+        for k, v in pairs(look and look.values or {}) do
+            if type(v) == "table" then I[k]:SetSource(Point(v[1], v[2]), time) else I[k]:SetSource(Number(v), time) end
+        end
+        UpdateVisibility(time)
+    else
+        UpdateVisibility(time, inp, param)
+    end
+end
+
+-- One GPU pass: kernel, size of its output, input pictures, parameters that differ from the panel.
+local function pass(req, base, name, w, h, inputs, extra, out)
+    local node = DVIPComputeNode(req, "Zolaq" .. name, KERNELS[name], "ZolaqParams", ParamsDecl)
+    if not node then error("kernel " .. name .. " could not be created") end
+    local p = node:GetParamBlock(ParamsDecl)
+    for k, v in pairs(base) do p[k] = v end
+    p.dw, p.dh = w, h
+    for k, v in pairs(extra or {}) do p[k] = v end
+    node:SetParamBlock(p)
+    out = out or Image({
+        IMG_Document = self.Comp, IMG_Width = w, IMG_Height = h, IMG_Depth = 8, IMG_ProxyScale = 1,
+        IMAT_OriginalWidth = w, IMAT_OriginalHeight = h, IMG_Quality = true, IMG_MotionBlurQuality = true,
+    })
+    for i, t in ipairs(TEXTURES[name]) do node:AddInput(t, inputs[i]) end
+    node:AddOutput("dst", out)
+    if not node:RunSession(req) then error("kernel " .. name .. " failed") end
+    return out
+end
+
+-- frame and depth -> working picture with a clean distance channel
+local function working(req, base, img, depth)
+    local w, h = base.lw, base.lh
+    local set = { sw = img.DataWindow:Width(), sh = img.DataWindow:Height(), zw = 1, zh = 1 }
+    if depth then set.zw, set.zh = depth.DataWindow:Width(), depth.DataWindow:Height() end
+    local low = pass(req, base, "Prep", w, h, { img, depth or img }, set)
+    if base.depthMode == 0 then
+        local cue, unit = pass(req, base, "Guess", w, h, { low }), math.max(w, h) / 960
+        for _, s in ipairs({ 32, 16, 8, 24, 12, 4, 16, 8, 2, 1 }) do cue = pass(req, base, "Spread", w, h, { low, cue }, { lv = math.max(1, math.floor(s * unit + 0.5)) }) end
+        low = pass(req, base, "Join", w, h, { low, cue })
+    elseif base.depthMode < 3 and (base.edgeSnap > 0 or base.grow ~= 0) then
+        for _, s in ipairs({ 4, 2, 1 }) do low = pass(req, base, "Refine", w, h, { low }, { lv = s }) end
+    end
+    return low
+end
+
+-- How the glass bends the frame: breathing, mumps, tilted cylinders, and the enlargement that hides the black edge.
+local function geometry(b, S, metres, breath, mumps, rot, fill)
+    local power = math.min(1 / metres, 2.5)
+    local by = 0.061 * breath * power / (1 + 0.04 * power)
+    b.gby = 1 + by
+    b.gbx = (1 + by) * (1 + 0.1765 * mumps * (S - 1) * power / (1 + 0.21 * power))
+    local a, q = math.rad(rot), 1 / S
+    local c, s = math.cos(a), math.sin(a)
+    local a00, a01, a11 = c * c * q + s * s, c * s * (q - 1), s * s * q + c * c
+    local f00, f01, f10, f11 = S * a00, S * a01, a01, a11
+    local det = f00 * f11 - f01 * f10
+    b.gm00, b.gm01, b.gm10, b.gm11 = f11 / det, -f01 / det, -f10 / det, f00 / det
+    local asp, k = b.aspect, 1
+    local q2 = 1 / (asp * asp + 1)
+    local function reach(X, Y)
+        local x, y = X * asp * k / b.gbx, Y * k / b.gby
+        local u, v = x * x * q2, y * y * q2
+        x = x * (1 + 0.35 * b.barX * (0.93 * u + 0.374 * v + 0.26 * u * u + 0.106 * u * v + 0.986 * v * v))
+        y = y * (1 + 0.35 * b.barY * (0.93 * u + 0.263 * v + 0.247 * u * u + 0.158 * u * v + 0.385 * v * v))
+        return math.max(math.abs(b.gm00 * x + b.gm01 * y) / asp, math.abs(b.gm10 * x + b.gm11 * y))
+    end
+    if fill then
+        for _ = 1, 12 do
+            local e = 0
+            for i = -8, 8 do e = math.max(e, reach(i / 8, 1), reach(1, i / 8), reach(i / 8, -1), reach(-1, i / 8)) end
+            if math.abs(e - 1) < 1e-7 then break end
+            k = math.min(math.max(k / e, 0.3), 2)
+        end
+    end
+    b.gfill = k
+end
+
+local function render(req, img, out)
+    local W, H = img.DataWindow:Width(), img.DataWindow:Height()
+    local base = { sw = W, sh = H, zw = 1, zh = 1, lv = 0, levels = 1, rows = 1, tile = 16, blurOn = 0, frame = math.floor(req.Time + 0.5) }
+    local pt
+    base.squeeze = I.squeeze:GetValue(req).Value
+    base.group = math.floor(I.group:GetValue(req).Value + 0.5)
+    base.barX = I.barX:GetValue(req).Value
+    base.barY = I.barY:GetValue(req).Value
+    base.edge = I.edge:GetValue(req).Value
+    base.curv = I.curv:GetValue(req).Value
+    base.caL = I.caL:GetValue(req).Value
+    base.vig = I.vig:GetValue(req).Value
+    base.focusFrom = math.floor(I.focusFrom:GetValue(req).Value + 0.5)
+    pt = I.FocusA:GetValue(req); base.focusAX, base.focusAY = pt.X, pt.Y
+    pt = I.FocusB:GetValue(req); base.focusBX, base.focusBY = pt.X, pt.Y
+    base.rack = I.rack:GetValue(req).Value
+    base.focusM = I.focusM:GetValue(req).Value
+    base.focusMB = I.focusMB:GetValue(req).Value
+    base.maxBlur = I.maxBlur:GetValue(req).Value
+    base.ovals = I.ovals:GetValue(req).Value
+    base.recover = I.recover:GetValue(req).Value
+    base.cat = I.cat:GetValue(req).Value
+    base.ring = I.ring:GetValue(req).Value
+    base.onion = I.onion:GetValue(req).Value
+    base.fringe = I.fringe:GetValue(req).Value
+    base.blades = math.floor(I.blades:GetValue(req).Value + 0.5)
+    base.threshold = I.threshold:GetValue(req).Value
+    base.knee = I.knee:GetValue(req).Value
+    base.maxLight = I.maxLight:GetValue(req).Value
+    base.ignoreNear = I.ignoreNear:GetValue(req).Value
+    base.streak = I.streak:GetValue(req).Value
+    base.sLen = I.sLen:GetValue(req).Value
+    base.sThick = I.sThick:GetValue(req).Value
+    base.traced = I.traced:GetValue(req).Value
+    base.sens = I.sens:GetValue(req).Value
+    base.sLines = math.floor(I.sLines:GetValue(req).Value + 0.5)
+    base.sGap = I.sGap:GetValue(req).Value
+    base.sCore = I.sCore:GetValue(req).Value
+    base.sRain = I.sRain:GetValue(req).Value
+    base.coat = math.floor(I.coat:GetValue(req).Value + 0.5)
+    base.coatNm = I.coatNm:GetValue(req).Value
+    base.coatTint_r = I.coatTint_r:GetValue(req).Value
+    base.coatTint_g = I.coatTint_g:GetValue(req).Value
+    base.coatTint_b = I.coatTint_b:GetValue(req).Value
+    base.ownColour = I.ownColour:GetValue(req).Value
+    base.ghosts = I.ghosts:GetValue(req).Value
+    base.cylGhosts = I.cylGhosts:GetValue(req).Value
+    base.glow = I.glow:GetValue(req).Value
+    base.glowSize = I.glowSize:GetValue(req).Value
+    base.veil = I.veil:GetValue(req).Value
+    base.lamp = I.lamp:GetValue(req).Value
+    pt = I.LampAt:GetValue(req); base.lampX, base.lampY = pt.X, pt.Y
+    base.lampTemp = I.lampTemp:GetValue(req).Value
+    base.depthWhite = math.floor(I.depthWhite:GetValue(req).Value + 0.5)
+    base.farM = I.farM:GetValue(req).Value
+    base.nearLimit = I.nearLimit:GetValue(req).Value
+    base.farLimit = I.farLimit:GetValue(req).Value
+    base.depthCurve = I.depthCurve:GetValue(req).Value
+    pt = I.Subject:GetValue(req); base.subjectX, base.subjectY = pt.X, pt.Y
+    base.subjectSize = I.subjectSize:GetValue(req).Value
+    base.edgeSnap = I.edgeSnap:GetValue(req).Value
+    base.grow = I.grow:GetValue(req).Value
+    base.steady = I.steady:GetValue(req).Value
+    base.space = math.floor(I.space:GetValue(req).Value + 0.5)
+    base.view = math.floor(I.view:GetValue(req).Value + 0.5)
+    base.amount = I.amount:GetValue(req).Value
+    base.keepGrain = I.keepGrain:GetValue(req).Value
+    base.bars = math.floor(I.bars:GetValue(req).Value + 0.5)
+    local function x(n) return I[n]:GetValue(req).Value end
+    base.aspect = (W * (img.XScale or 1)) / (H * (img.YScale or 1))
+    local S = base.squeeze
+    local metres = 1 / ((1 - base.rack) / base.focusM + base.rack / base.focusMB)
+    geometry(base, S, metres, x("breath"), x("mumps"), x("rot"), x("fill") > 0.5)
+
+    local quality = math.floor(x("qualityCtl") + 0.5)
+    if quality > 2 then quality = req:IsQuick() and 1 or 2 end
+    base.quality = quality
+
+    local depth = InDepth:GetValue(req)
+    local from = math.floor(x("depthFrom") + 0.5)
+    if from == 0 then from = depth and 1 or 3 end
+    if from == 1 and not depth then from = 3 end
+    base.depthMode = ({ 1, 2, 0, 3 })[from]
+    if from ~= 1 then depth = nil end
+
+    local long = math.min(math.max(W, H), ({ 640, 960, 1440 })[quality + 1])
+    base.lw = math.max(2, math.floor(W * long / math.max(W, H) / 2 + 0.5) * 2)
+    base.lh = math.max(2, math.floor(H * long / math.max(W, H) / 2 + 0.5) * 2)
+    base.ls = math.min(base.lw, base.lh)
+    base.aw, base.ah = base.lw / 2, base.lh / 2
+    base.mw, base.mh = math.ceil(base.lw / 8), math.ceil(base.lh / 8)
+    base.ch = math.min(H, math.floor(base.lh * 1.5 + 0.5))
+    local n, m = 1, math.max(base.aw, base.ah)
+    while m > 1 do m = math.ceil(m / 2); n = n + 1 end
+    base.levels = math.min(n, 12)
+    n, m = 1, base.aw
+    while m > 1 do m = math.ceil(m / 2); n = n + 1 end
+    base.rows = math.min(n, 12)
+    base.tile = math.max(1, math.ceil(math.max(base.lw, base.lh) * math.max(base.maxBlur, 0.02) / 2.6))
+
+    -- distances: the head of a marked person tells how far away they are (a head is 24 cm tall)
+    local f, near = x("tele"), x("nearM")
+    if base.depthMode == 0 then
+        -- the guess fades from the person to the background; a lens needs the whole person at one distance
+        local a, b = base.farLimit, base.nearLimit
+        base.farLimit, base.nearLimit = a + 0.16 * (b - a), a + 0.52 * (b - a)
+        near = base.subjectSize > 0 and 0.24 / (base.subjectSize * 36 / f / math.max(base.aspect, 1)) or base.farM * 0.5
+    end
+    base.nearest = math.min(math.max(near / base.farM, 0.01), 0.8)
+    -- thin lens: diameter of the blur = f^2 / N * (1 / focus - 1 / distance), on 36 mm of film along the long side
+    base.cocK = 0.5 * (f / 1000) ^ 2 / x("tstop") / base.farM / 0.036 * math.max(base.lw, base.lh) * x("blur")
+
+    local low = working(req, base, img, depth)
+    if base.steady > 0 and base.depthMode < 3 then
+        pcall(function()
+            local near = {}
+            for i, d in ipairs({ -1, 1 }) do
+                local im = InImage:GetSource(req.Time + d, req:GetFlags())
+                local dp = depth and InDepth:GetSource(req.Time + d, req:GetFlags()) or nil
+                near[i] = (im and (dp or not depth)) and working(req, base, im, dp) or low
+            end
+            low = pass(req, base, "Steady", base.lw, base.lh, { low, near[1], near[2] })
+        end)
+    end
+
+    local lw, lh = base.lw, base.lh
+    local focus = pass(req, base, "Focus", 1, 1, { low })
+    local around = pass(req, base, "Around", base.mw, base.mh, { low })
+    local lamps = pass(req, base, "Lamps", lw, lh, { low, around })
+    local ovals = lamps
+    if base.ovals > 0 then ovals = pass(req, base, "Ovals", lw, lh, { low, pass(req, base, "Lamps", lw, lh, { low, around }, { lv = 1 }), focus }); ovals = pass(req, base, "Soften", lw, lh, { ovals }) end
+
+    -- blur
+    local pic = pass(req, base, "Coc", lw, lh, { low, focus, lamps, ovals, around })
+    local far, near = pic, lamps                    -- View: Lamps shows them through the unused input
+    local blurred = base.view ~= 3 and (base.cocK > 0 and (base.depthMode < 3 or base.focusFrom == 1) or base.edge > 0 or base.curv ~= 0)
+    local tw, th = math.ceil(lw / base.tile), math.ceil(lh / base.tile)
+    local tiles = pass(req, base, "Tile", tw, th, { pic })
+    if blurred then
+        base.blurOn = 1
+        local half = pass(req, base, "Down", math.ceil(lw / 2), math.ceil(lh / 2), { pic }, { lv = 1 })
+        local quarter = pass(req, base, "Down", math.ceil(lw / 4), math.ceil(lh / 4), { half }, { lv = 2 })
+        for _ = 1, 2 do tiles = pass(req, base, "Spread2", tw, th, { tiles }) end
+        far = pass(req, base, "Fill", lw, lh, { pass(req, base, "Far", lw, lh, { pic, half, quarter }), pic, tiles }, { lv = 0 })
+        near = pass(req, base, "Fill", lw, lh, { pass(req, base, "Near", lw, lh, { pic, half, quarter, tiles }), pic, tiles }, { lv = 1 })
+    end
+
+    -- light inside the glass
+    local atw, ath = 2 * (base.aw + math.floor((base.aw + 1) / 2) + 2), base.ah + 24
+    local atlas = pass(req, base, "Seed", atw, ath, { low, lamps })
+    for k = 1, base.levels - 1 do atlas = pass(req, base, "Pyramid", atw, ath, { atlas }, { lv = k }) end
+    local flare = pass(req, base, "Flare", base.aw, base.ah, { atlas })
+    local streak = flare
+    if base.streak > 0 then
+        local lnw = 2 * base.aw + 2 * base.rows
+        local line = pass(req, base, "Line", lnw, base.ch, { low, lamps })
+        for k = 1, base.rows - 1 do line = pass(req, base, "LinePyr", lnw, base.ch, { line }, { lv = k }) end
+        streak = pass(req, base, "Streak", base.aw, base.ch, { line })
+    end
+    return pass(req, base, "Final", W, H, { img, low, far, near, ovals, streak, flare }, nil, out)
+end
+
+function Process(req)
+    local img = InImage:GetValue(req)
+    local out = Image({ IMG_Like = img })
+    local ok, res = pcall(render, req, img, out)
+    if ok then
+        OutImage:Set(req, res)
+    else
+        print("ZOLAQ: " .. tostring(res))
+        OutImage:Set(req, img)
+    end
+end

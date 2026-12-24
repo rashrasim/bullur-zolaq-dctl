@@ -1,6 +1,6 @@
 # Fuse versiyaları: tam idarəetmə paneli
 
-> **DUMAN 3** ayrıca plugindir və yalnız Fuse kimi var: [DUMAN.md](DUMAN.md). Bu səhifədə "DUMAN" əvvəlki versiyadır ([DUMAN_DCTL.md](DUMAN_DCTL.md)).
+> **DUMAN 3** və **ZOLAQ 3** ayrıca pluginlərdir və yalnız Fuse kimi var: [DUMAN.md](DUMAN.md), [ZOLAQ.md](ZOLAQ.md). Bu səhifədə "DUMAN" və "ZOLAQ" əvvəlki versiyalardır ([DUMAN_DCTL.md](DUMAN_DCTL.md), [ZOLAQ_DCTL.md](ZOLAQ_DCTL.md)).
 
 BÜLLUR, ZOLAQ, DUMAN, SINMA və TİKİŞ Fusion **Fuse** kimi də gəlir. İkisinin təlimatı ayrıcadır: [SINMA.md](SINMA.md) keçiddir, [TIKIS.md](TIKIS.md) isə iki şəkli birləşdirir. Optik kod DCTL versiyası ilə eynidir, nəticə də piksel-piksel eynidir. Fərq idarəetmədədir.
 
@@ -27,8 +27,8 @@ Edit səhifəsindəki effektlərdə bütün idarəetmə elementləri görünür,
 
 ## Harada tapmaq olar
 
-- **Edit səhifəsi:** Effects → Fusion Effects → **BULLUR Glass**, **ZOLAQ Anamorphic**, **DUMAN 3**, **DUMAN 3 AI Depth** və ya **DUMAN Atmosphere**. Klipin üzərinə atın, Inspector-da tablar görünəcək.
-- **Fusion səhifəsi:** Shift+Space (Select Tool) → `BULLUR`, `ZOLAQ`, `DUMAN 3`, `DUMAN`, `SINMA` və ya `TIKIS` yazın. Və ya: Add Tool → Fuses.
+- **Edit səhifəsi:** Effects → Fusion Effects → **BULLUR Glass**, **ZOLAQ 3**, **ZOLAQ 3 AI Depth**, **ZOLAQ Anamorphic**, **DUMAN 3**, **DUMAN 3 AI Depth** və ya **DUMAN Atmosphere**. Klipin üzərinə atın, Inspector-da tablar görünəcək.
+- **Fusion səhifəsi:** Shift+Space (Select Tool) → `BULLUR`, `ZOLAQ 3`, `ZOLAQ`, `DUMAN 3`, `DUMAN`, `SINMA` və ya `TIKIS` yazın. Və ya: Add Tool → Fuses.
 - **TİKİŞ** yalnız Fusion və Color səhifəsindədir, çünki Edit effekti ikinci şəkli qəbul etmir.
 
 Viewer-də vidjetləri görmək üçün aləti seçin. Edit səhifəsində isə viewer-in aşağı sol küncündəki menyudan **Fusion Overlay** seçin.
@@ -57,7 +57,7 @@ Tablar: **Glass** (forma, yerləşdirmə, massiv), **Optics** (material, kamera 
 
 `motion/` qovluğunda iki orijinal nümunə var: `handheld_walk.csv` (gəzinti zamanı əldə tutulmuş şüşə, bucaqlar) və `gyro_example.csv` (giroskop formatı).
 
-## ZOLAQ: viewer-də idarə
+## ZOLAQ 2: viewer-də idarə
 
 - **Dairə (Focus Center):** kəskin sahənin mərkəzini sürükləyin.
 - **Kvadrat (Focus Size):** kəskin sahənin ölçüsü.
